@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod aoc_vcp;
+mod asus_laptop;
 mod asus_vcp;
 mod automation;
 mod ddc;
@@ -740,6 +741,29 @@ fn to_ui_monitor(m: &MonitorInfo, vcps_probing: bool) -> UiMonitor {
         aoc_dsub_avail: m.aoc.dsub_available,
         aoc_usb_charge_sup: m.aoc.usb_charge_supported,
         aoc_light_fx_sup: m.aoc.light_fx_supported,
+        dpi_scale_pct: m.os_info.dpi_scale_pct.max(100) as i32,
+        available_dpi_scales: ModelRc::from(Rc::new(VecModel::from(
+            m.os_info
+                .available_dpi_scales
+                .iter()
+                .map(|&p| p as i32)
+                .collect::<Vec<_>>(),
+        ))),
+        uniform_brightness: m.asus.uniform_brightness,
+        uniform_brightness_sup: m.asus.uniform_brightness_supported,
+        input_options: ModelRc::from(Rc::new(VecModel::from(
+            (if m.aoc.is_aoc {
+                &m.aoc.input_options
+            } else {
+                &m.asus.input_options
+            })
+            .iter()
+            .map(|o| UiVcpOption {
+                value: o.value as i32,
+                label: SharedString::from(o.label.as_str()),
+            })
+            .collect::<Vec<_>>(),
+        ))),
     }
 }
 
@@ -1057,6 +1081,7 @@ fn apply_gamevisual_setting_key(
             let code = target.map(|m| m.asus.vrr_vcp).unwrap_or(avcp::VRR_ENABLE);
             ddc.send_discrete_vcp(monitor_id, code, val.min(1));
         }
+        "uniform_brightness" => ddc.send_discrete_vcp(monitor_id, avcp::UNIFORM_BRIGHTNESS, val.min(1)),
         "aspect_control" => ddc.send_discrete_vcp(monitor_id, avcp::ASPECT_CONTROL, val),
         "color_space" => ddc.send_discrete_vcp(monitor_id, avcp::COLOR_SPACE, val),
         "saturation" => ddc.set_vcp_value(monitor_id, avcp::SATURATION, val, sync_all),
@@ -1090,6 +1115,7 @@ fn apply_gamevisual_setting_key(
                             "dynamic_shadow_boost" => row.dynamic_shadow_boost = value != 0,
                             "frame_rate_boost" => row.frame_rate_boost = value != 0,
                             "vrr_enabled" => row.vrr_enabled = value != 0,
+                            "uniform_brightness" => row.uniform_brightness = value != 0,
                             "aspect_control" => row.aspect_control = value,
                             "color_space" => row.color_space = value,
                             "saturation" => row.saturation = value,
@@ -1192,6 +1218,7 @@ fn main() {
         (mutex_handle, ev_handle)
     };
     let shutting_down = Arc::new(AtomicBool::new(false));
+    let window_visible = Arc::new(AtomicBool::new(!env::args().any(|a| a == "--minimized")));
 
     updater::cleanup_old_executable();
 
@@ -1259,6 +1286,16 @@ fn main() {
         let aoc = aoc_state.lock().unwrap();
         sync_aoc_config_to_ui(&ui, &aoc);
     }
+    {
+        let nl = win_display::get_windows_night_light();
+        ui.set_night_light_enabled(nl.enabled);
+        ui.set_night_light_strength(nl.strength_pct);
+        let laptop = asus_laptop::detect_asus_laptop_info();
+        ui.set_asus_laptop_detected(laptop.is_asus_laptop);
+        ui.set_asus_laptop_model(SharedString::from(laptop.model_name.as_str()));
+        ui.set_asus_panel_od_sup(laptop.panel_overdrive_supported);
+        ui.set_asus_panel_od_en(laptop.panel_overdrive_enabled);
+    }
 
     // Callback di resync hardware automatico da DDC worker (es. cambio GameVisual -> reload slider reali)
     {
@@ -1308,6 +1345,7 @@ fn main() {
         let uw_wake = ui.as_weak();
         let s_wake = Arc::clone(&settings_state);
         let sd_wake = Arc::clone(&shutting_down);
+        let wv_wake = Arc::clone(&window_visible);
         let ev_int = wake_event as isize;
         thread::spawn(move || {
             use windows_sys::Win32::Foundation::HANDLE;
@@ -1322,8 +1360,10 @@ fn main() {
                 }
                 let uw_c = uw_wake.clone();
                 let s_c = Arc::clone(&s_wake);
+                let wv_c = Arc::clone(&wv_wake);
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(u) = uw_c.upgrade() {
+                        wv_c.store(true, Ordering::Relaxed);
                         let acrylic = s_c.lock().unwrap().acrylic_transparency;
                         show_and_focus_window(&u, acrylic);
                     }
@@ -1337,12 +1377,15 @@ fn main() {
     let ddc_menu = Arc::clone(&ddc_engine);
     let settings_menu = Arc::clone(&settings_state);
     let sd_menu_quit = Arc::clone(&shutting_down);
+    let wv_menu = Arc::clone(&window_visible);
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
         if event.id == open_id {
             let uw = ui_weak_menu.clone();
             let s_menu = Arc::clone(&settings_menu);
+            let wv_c = Arc::clone(&wv_menu);
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(u) = uw.upgrade() {
+                    wv_c.store(true, Ordering::Relaxed);
                     let acrylic = s_menu.lock().unwrap().acrylic_transparency;
                     show_and_focus_window(&u, acrylic);
                 }
@@ -1351,6 +1394,7 @@ fn main() {
             let uw = ui_weak_menu.clone();
             let ddc_c = Arc::clone(&ddc_menu);
             let s_c = Arc::clone(&settings_menu);
+            let wv_c = Arc::clone(&wv_menu);
             thread::spawn(move || {
                 let order = s_c.lock().unwrap().monitor_order.clone();
                 let uw_show = uw.clone();
@@ -1358,6 +1402,7 @@ fn main() {
                 run_two_phase_scan(&ddc_c, &order, &uw);
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(u) = uw_show.upgrade() {
+                        wv_c.store(true, Ordering::Relaxed);
                         let acrylic = s_show.lock().unwrap().acrylic_transparency;
                         show_and_focus_window(&u, acrylic);
                     }
@@ -1375,6 +1420,7 @@ fn main() {
     // Click sinistro sull'icona della System Tray riapre immediatamente la finestra
     let ui_weak_tray = ui.as_weak();
     let settings_tray = Arc::clone(&settings_state);
+    let wv_tray = Arc::clone(&window_visible);
     TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
         let should_open = matches!(
             event,
@@ -1390,8 +1436,10 @@ fn main() {
         if should_open {
             let uw = ui_weak_tray.clone();
             let s_tr = Arc::clone(&settings_tray);
+            let wv_c = Arc::clone(&wv_tray);
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(u) = uw.upgrade() {
+                    wv_c.store(true, Ordering::Relaxed);
                     let acrylic = s_tr.lock().unwrap().acrylic_transparency;
                     show_and_focus_window(&u, acrylic);
                 }
@@ -1403,9 +1451,11 @@ fn main() {
     let settings_close = Arc::clone(&settings_state);
     let ui_weak_close = ui.as_weak();
     let sd_close_req = Arc::clone(&shutting_down);
+    let wv_close = Arc::clone(&window_visible);
     ui.window().on_close_requested(move || {
         let close_to_tray = settings_close.lock().unwrap().close_to_tray;
         if close_to_tray {
+            wv_close.store(false, Ordering::Relaxed);
             if let Some(u) = ui_weak_close.upgrade() {
                 let _ = u.hide();
             }
@@ -1421,7 +1471,9 @@ fn main() {
 
     // Callback barra superiore borderless: Riduci a icona (—)
     let ui_weak_min = ui.as_weak();
+    let wv_min = Arc::clone(&window_visible);
     ui.on_minimize_window(move || {
+        wv_min.store(false, Ordering::Relaxed);
         if let Some(u) = ui_weak_min.upgrade() {
             u.window().set_minimized(true);
             trim_process_working_set();
@@ -1461,9 +1513,11 @@ fn main() {
     let settings_btn_close = Arc::clone(&settings_state);
     let ui_weak_btn_close = ui.as_weak();
     let sd_btn_close = Arc::clone(&shutting_down);
+    let wv_btn_close = Arc::clone(&window_visible);
     ui.on_close_window(move || {
         let close_to_tray = settings_btn_close.lock().unwrap().close_to_tray;
         if close_to_tray {
+            wv_btn_close.store(false, Ordering::Relaxed);
             if let Some(u) = ui_weak_btn_close.upgrade() {
                 let _ = u.hide();
             }
@@ -3593,31 +3647,152 @@ fn main() {
         });
     }
 
-    // Worker di Automazione in Background (1.5s poll, saltato a costo zero in Risparmio Energetico)
+    {
+        let uw_nl = ui.as_weak();
+        ui.on_set_windows_night_light(move |enabled, strength| {
+            let s = strength.clamp(0, 100);
+            if let Some(u) = uw_nl.upgrade() {
+                u.set_night_light_enabled(enabled);
+                u.set_night_light_strength(s);
+            }
+            thread::spawn(move || {
+                let _ = win_display::set_windows_night_light(enabled, s);
+            });
+        });
+    }
+
+    {
+        let ddc_dpi = Arc::clone(&ddc_engine);
+        let uw_dpi = ui.as_weak();
+        ui.on_set_dpi_scale(move |monitor_id, pct| {
+            let ddc_c = Arc::clone(&ddc_dpi);
+            let uw_c = uw_dpi.clone();
+            thread::spawn(move || {
+                if let Ok(updated) = ddc_c.set_monitor_dpi_scale(monitor_id as usize, pct as u32) {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(u) = uw_c.upgrade() {
+                            push_monitors_to_ui(&u, &updated, false);
+                        }
+                    });
+                }
+            });
+        });
+    }
+
+    {
+        let uw_od = ui.as_weak();
+        ui.on_set_asus_panel_overdrive(move |enabled| {
+            if let Some(u) = uw_od.upgrade() {
+                u.set_asus_panel_od_en(enabled);
+            }
+            thread::spawn(move || {
+                let _ = asus_laptop::set_asus_panel_overdrive(enabled);
+            });
+        });
+    }
+
+    // Watcher istantaneo WMI per tasti Fn / Centro Notifiche Windows su pannelli interni
+    {
+        let ddc_wmi = Arc::clone(&ddc_engine);
+        let uw_wmi = ui.as_weak();
+        let sd_wmi = Arc::clone(&shutting_down);
+        wmi_brightness::spawn_wmi_brightness_watcher(
+            move |inst, level| {
+                if let Some(updated) = ddc_wmi.update_wmi_brightness_cached(&inst, level) {
+                    let uw_c = uw_wmi.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(u) = uw_c.upgrade() {
+                            push_monitors_to_ui(&u, &updated, false);
+                        }
+                    });
+                }
+            },
+            sd_wmi,
+        );
+    }
+
+    // Worker di Automazione & Sync Bidirezionale Intelligente in Background
     {
         let ddc_auto = Arc::clone(&ddc_engine);
         let dwc_auto = Arc::clone(&dwc_state);
         let aoc_auto = Arc::clone(&aoc_state);
         let sd_auto = Arc::clone(&shutting_down);
+        let wv_auto = Arc::clone(&window_visible);
         let uw_auto = ui.as_weak();
         thread::spawn(move || {
             let mut last_rule_key = String::new();
             let mut last_ai_mode: i32 = -1;
             let mut last_night_active = false;
             let mut last_ext_bright: i32 = -1;
+            let mut tick_count: u64 = 0;
             loop {
                 thread::sleep(std::time::Duration::from_millis(1500));
                 if sd_auto.load(Ordering::Relaxed) {
                     break;
                 }
+                tick_count = tick_count.wrapping_add(1);
+
+                // 1. Sync bidirezionale OS / Windows (Night Light, Taskbar, Theme, DisplayConfig, WMI)
+                let nl = win_display::get_windows_night_light();
+                let tb = win_system::get_taskbar_autohide();
+                let th = win_system::get_windows_theme();
+                let os_updated = ddc_auto.sync_os_display_state();
+                {
+                    let uw_s = uw_auto.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(u) = uw_s.upgrade() {
+                            if u.get_night_light_enabled() != nl.enabled {
+                                u.set_night_light_enabled(nl.enabled);
+                            }
+                            if u.get_night_light_strength() != nl.strength_pct {
+                                u.set_night_light_strength(nl.strength_pct);
+                            }
+                            if u.get_taskbar_autohide() != tb {
+                                u.set_taskbar_autohide(tb);
+                            }
+                            if u.get_win_system_light() != th.system_light {
+                                u.set_win_system_light(th.system_light);
+                            }
+                            if u.get_win_apps_light() != th.apps_light {
+                                u.set_win_apps_light(th.apps_light);
+                            }
+                            if let Some(list) = os_updated {
+                                push_monitors_to_ui(&u, &list, false);
+                            }
+                        }
+                    });
+                }
+
                 let cfg = dwc_auto.lock().unwrap().clone();
                 if cfg.power_saving_mode {
                     continue;
                 }
-                let mons = ddc_auto.get_cached_monitors();
-                let Some(mon) = mons.first() else { continue; };
-                let mid = mon.id;
 
+                let mons = ddc_auto.get_cached_monitors();
+                if mons.is_empty() {
+                    continue;
+                }
+
+                // 2. Sync bidirezionale DDC/CI su monitor esterno selezionato (SOLO se finestra visibile, ogni ~3s)
+                if wv_auto.load(Ordering::Relaxed) && tick_count % 2 == 0 {
+                    let sel_id = mons.first().map(|m| m.id).unwrap_or(0);
+                    // Se possibile legge l'id del monitor attivo, altrimenti il primo esterno DDC
+                    let target_ext = mons
+                        .iter()
+                        .find(|m| !m.is_internal_wmi && m.ddc_supported)
+                        .map(|m| m.id)
+                        .unwrap_or(sel_id);
+                    if let Some(updated) = ddc_auto.sync_external_monitor_live(target_ext) {
+                        let uw_c = uw_auto.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(u) = uw_c.upgrade() {
+                                push_monitors_to_ui(&u, &updated, false);
+                            }
+                        });
+                    }
+                }
+
+                // 3. Profilo di Luminosità Esteso AOC (applicato SOLO ai monitor AOC!)
                 let aoc_cfg = aoc_auto.lock().unwrap().clone();
                 if aoc_cfg.extended_brightness_enabled {
                     let h = automation::current_local_hour() as u32;
@@ -3630,11 +3805,29 @@ fn main() {
                     };
                     if target_b != last_ext_bright {
                         last_ext_bright = target_b;
-                        ddc_auto.set_vcp_value(mid, aocvcp::BRIGHTNESS, target_b.clamp(0, 100) as u32, false);
+                        for aoc_m in mons.iter().filter(|m| m.aoc.is_aoc) {
+                            ddc_auto.set_vcp_value(
+                                aoc_m.id,
+                                aocvcp::BRIGHTNESS,
+                                target_b.clamp(0, 100) as u32,
+                                false,
+                            );
+                        }
                     }
                 } else {
                     last_ext_bright = -1;
                 }
+
+                // 4. App Tweaker / AI Visual / Night Care (target preferenziale: primo monitor esterno ASUS/DDC, altrimenti primario)
+                let Some(mon) = mons
+                    .iter()
+                    .find(|m| m.asus.is_asus)
+                    .or_else(|| mons.iter().find(|m| !m.is_internal_wmi && m.ddc_supported))
+                    .or_else(|| mons.first())
+                else {
+                    continue;
+                };
+                let mid = mon.id;
 
                 let fg = win_system::get_foreground_app();
                 let mut matched_rule = false;

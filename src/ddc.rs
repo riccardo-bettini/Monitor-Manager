@@ -3,15 +3,17 @@ use crate::monitor_profiles::{
     DiscoveredVcp,
 };
 use crate::win_display::{
-    apply_software_lut, query_display_modes, query_hdr_map, query_refresh_rates, reset_software_lut,
-    set_display_mode, set_hdr_enabled, set_orientation, set_refresh_rate, DisplayOsInfo,
-    SoftwareLutSettings,
+    apply_software_lut, query_display_modes, query_dpi_scale, query_hdr_map, query_refresh_rates,
+    reset_software_lut, set_display_mode, set_dpi_scale, set_hdr_enabled, set_orientation,
+    set_refresh_rate, DisplayOsInfo, SoftwareLutSettings,
 };
 use ddc::Ddc;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::Devices::Display::{
     CapabilitiesRequestAndCapabilitiesReply, DestroyPhysicalMonitors, DisplayConfigGetDeviceInfo,
     GetCapabilitiesStringLength, GetDisplayConfigBufferSizes,
@@ -137,6 +139,14 @@ pub struct DdcEngine {
     monitors: Arc<Mutex<Vec<ManagedMonitor>>>,
     queue: Arc<(Mutex<CoalescedQueue>, Condvar)>,
     on_resync: Arc<Mutex<Option<ResyncCallback>>>,
+    last_write_ms: Arc<AtomicU64>,
+}
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 impl DdcEngine {
@@ -151,11 +161,13 @@ impl DdcEngine {
             Condvar::new(),
         ));
         let on_resync = Arc::new(Mutex::new(None));
+        let last_write_ms = Arc::new(AtomicU64::new(0));
 
         let engine = Self {
             monitors: Arc::clone(&monitors),
             queue: Arc::clone(&queue),
             on_resync: Arc::clone(&on_resync),
+            last_write_ms: Arc::clone(&last_write_ms),
         };
 
         engine.spawn_worker();
@@ -305,6 +317,7 @@ impl DdcEngine {
 
     /// Imposta in modo istantaneo (con coalescing) un valore VCP su un monitor (o su tutti se sync è attivo)
     pub fn set_vcp_value(&self, monitor_id: usize, vcp_code: u8, value: u32, sync_all: bool) {
+        self.last_write_ms.store(now_epoch_ms(), Ordering::Relaxed);
         let target_ids: Vec<usize> = {
             let mut guard = self.monitors.lock().unwrap();
             let mut ids = Vec::new();
@@ -330,6 +343,7 @@ impl DdcEngine {
 
     /// Invia un comando discreto non coalescito (es. freccia D-Pad GamePlus, Reset) al monitor selezionato
     pub fn send_discrete_vcp(&self, monitor_id: usize, vcp_code: u8, value: u32) {
+        self.last_write_ms.store(now_epoch_ms(), Ordering::Relaxed);
         let valid = {
             let mut guard = self.monitors.lock().unwrap();
             if let Some(m) = guard.iter_mut().find(|m| m.info.id == monitor_id) {
@@ -525,6 +539,7 @@ impl DdcEngine {
                     &m.info.name,
                     &raw_caps,
                     &asus_readings,
+                    m.info.is_internal_wmi,
                 );
                 m.info.aoc = crate::aoc_vcp::resolve_aoc_state(
                     &m.info.brand,
@@ -532,6 +547,7 @@ impl DdcEngine {
                     &m.info.serial_number,
                     &raw_caps,
                     &asus_readings,
+                    m.info.is_internal_wmi,
                 );
             }
         }
@@ -688,6 +704,212 @@ impl DdcEngine {
         }
         self.get_cached_monitors()
     }
+
+    pub fn set_monitor_dpi_scale(&self, monitor_id: usize, pct: u32) -> Result<Vec<MonitorInfo>, String> {
+        let gdi_device = {
+            let guard = self.monitors.lock().unwrap();
+            guard
+                .iter()
+                .find(|m| m.info.id == monitor_id)
+                .map(|m| m.info.gdi_device.clone())
+                .ok_or_else(|| "Monitor non trovato".to_string())?
+        };
+        set_dpi_scale(&gdi_device, pct)?;
+        let (cur_dpi, avail_dpi) = query_dpi_scale(&gdi_device);
+        let mut guard = self.monitors.lock().unwrap();
+        if let Some(m) = guard.iter_mut().find(|m| m.info.id == monitor_id) {
+            m.info.os_info.dpi_scale_pct = cur_dpi;
+            m.info.os_info.available_dpi_scales = avail_dpi;
+        }
+        Ok(guard.iter().map(|m| m.info.clone()).collect())
+    }
+
+    /// Aggiorna istantaneamente la luminosità WMI in cache quando arriva un evento da Fn / Windows
+    pub fn update_wmi_brightness_cached(&self, instance_name: &str, level: u32) -> Option<Vec<MonitorInfo>> {
+        let mut changed = false;
+        let mut guard = self.monitors.lock().unwrap();
+        for m in guard.iter_mut() {
+            if m.info.is_internal_wmi {
+                let matches = instance_name.is_empty()
+                    || m.info.wmi_instance.eq_ignore_ascii_case(instance_name)
+                    || crate::wmi_brightness::matches_device_path(&m.info.wmi_instance, instance_name);
+                if matches && m.info.brightness.current != level {
+                    m.info.brightness.current = level.min(m.info.brightness.max.max(100));
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            Some(guard.iter().map(|m| m.info.clone()).collect())
+        } else {
+            None
+        }
+    }
+
+    /// Sincronizza in modo leggero le impostazioni OS/Windows (HDR, Hz, Risoluzione, Orientamento, DPI, WMI brightness)
+    pub fn sync_os_display_state(&self) -> Option<Vec<MonitorInfo>> {
+        let hdr_map = query_hdr_map();
+        let wmi_panels = crate::wmi_brightness::query_wmi_panels();
+        let mut guard = self.monitors.lock().unwrap();
+        let mut changed = false;
+
+        for m in guard.iter_mut() {
+            let gdi = m.info.gdi_device.clone();
+            if !gdi.is_empty() {
+                if let Some(&(sup, en)) = hdr_map.get(&gdi) {
+                    if m.info.os_info.hdr_supported != sup || m.info.os_info.hdr_enabled != en {
+                        m.info.os_info.hdr_supported = sup;
+                        m.info.os_info.hdr_enabled = en;
+                        changed = true;
+                    }
+                }
+                let (cur_hz, _) = query_refresh_rates(&gdi);
+                let (cur_w, cur_h, orient_deg, _) = query_display_modes(&gdi);
+                let (cur_dpi, _) = query_dpi_scale(&gdi);
+
+                if cur_hz > 0 && m.info.os_info.current_refresh_rate != cur_hz {
+                    m.info.os_info.current_refresh_rate = cur_hz;
+                    changed = true;
+                }
+                if cur_w > 0 && cur_h > 0 && (m.info.os_info.current_width != cur_w || m.info.os_info.current_height != cur_h) {
+                    m.info.os_info.current_width = cur_w;
+                    m.info.os_info.current_height = cur_h;
+                    changed = true;
+                }
+                if m.info.os_info.orientation_deg != orient_deg {
+                    m.info.os_info.orientation_deg = orient_deg;
+                    changed = true;
+                }
+                if cur_dpi > 0 && m.info.os_info.dpi_scale_pct != cur_dpi {
+                    m.info.os_info.dpi_scale_pct = cur_dpi;
+                    changed = true;
+                }
+                if cur_w > 0 && cur_h > 0 {
+                    let expected_res = if cur_hz > 0 {
+                        format!("{}×{} | {}Hz", cur_w, cur_h, cur_hz)
+                    } else {
+                        format!("{}×{}", cur_w, cur_h)
+                    };
+                    if m.info.resolution != expected_res {
+                        m.info.resolution = expected_res;
+                        changed = true;
+                    }
+                }
+            }
+
+            if m.info.is_internal_wmi {
+                if let Some(panel) = wmi_panels.iter().find(|p| p.instance_name.eq_ignore_ascii_case(&m.info.wmi_instance)) {
+                    if m.info.brightness.current != panel.current {
+                        m.info.brightness.current = panel.current;
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        if changed {
+            Some(guard.iter().map(|m| m.info.clone()).collect())
+        } else {
+            None
+        }
+    }
+
+    /// Rilegge in modo leggero i registri VCP chiave di un monitor esterno (pausa 2.5s dopo l'ultima scrittura utente)
+    pub fn sync_external_monitor_live(&self, monitor_id: usize) -> Option<Vec<MonitorInfo>> {
+        let last_w = self.last_write_ms.load(Ordering::Relaxed);
+        if now_epoch_ms().saturating_sub(last_w) < 2500 {
+            return None;
+        }
+
+        let (h_int, is_asus, is_aoc) = {
+            let guard = self.monitors.lock().unwrap();
+            let m = guard.iter().find(|m| m.info.id == monitor_id)?;
+            if m.info.is_internal_wmi || !m.info.ddc_supported || m.handle.0.is_null() {
+                return None;
+            }
+            (m.handle.0 as isize, m.info.asus.is_asus, m.info.aoc.is_aoc)
+        };
+
+        let h = h_int as HANDLE;
+        let mut codes = vec![
+            VCP_BRIGHTNESS,
+            VCP_CONTRAST,
+            VCP_COLOR_TEMP,
+            VCP_RED_GAIN,
+            VCP_GREEN_GAIN,
+            VCP_BLUE_GAIN,
+            VCP_INPUT_SOURCE,
+            VCP_VOLUME,
+            crate::aoc_vcp::vcp::AUDIO_MUTE,
+            crate::asus_vcp::vcp::GAME_VISUAL,
+        ];
+        if is_asus {
+            codes.extend_from_slice(&[
+                crate::asus_vcp::vcp::VARIABLE_OD,
+                crate::asus_vcp::vcp::BLUE_LIGHT_FILTER,
+                crate::asus_vcp::vcp::SHADOW_BOOST,
+                crate::asus_vcp::vcp::ELMB,
+                crate::asus_vcp::vcp::VRR_ENABLE,
+                crate::asus_vcp::vcp::COLOR_SPACE,
+                crate::asus_vcp::vcp::ASPECT_CONTROL,
+            ]);
+        } else if is_aoc {
+            codes.extend_from_slice(&[
+                crate::aoc_vcp::vcp::DCR,
+                crate::aoc_vcp::vcp::IMAGE_RATIO,
+            ]);
+        }
+
+        let mut readings = Vec::new();
+        for c in codes {
+            let v = read_vcp(h, c, 100);
+            if v.supported {
+                readings.push((c, v.current));
+            }
+        }
+        if readings.is_empty() {
+            return None;
+        }
+
+        let mut guard = self.monitors.lock().unwrap();
+        let m = guard.iter_mut().find(|m| m.info.id == monitor_id)?;
+        let mut changed = false;
+        for (code, val) in readings {
+            let prev = match code {
+                VCP_BRIGHTNESS => m.info.brightness.current,
+                VCP_CONTRAST => m.info.contrast.current,
+                VCP_COLOR_TEMP => m.info.color_temp.current,
+                VCP_RED_GAIN => m.info.red_gain.current,
+                VCP_GREEN_GAIN => m.info.green_gain.current,
+                VCP_BLUE_GAIN => m.info.blue_gain.current,
+                VCP_INPUT_SOURCE => m.info.input_source.current,
+                VCP_VOLUME => m.info.volume.current,
+                _ => u32::MAX,
+            };
+            if prev != u32::MAX && prev != val {
+                changed = true;
+            }
+            if code == crate::asus_vcp::vcp::GAME_VISUAL {
+                if m.info.aoc.is_aoc && m.info.aoc.eco_hw {
+                    if m.info.aoc.eco_mode != crate::aoc_vcp::AocMonitorState::eco_vcp_to_ui(val) {
+                        changed = true;
+                    }
+                } else if m.info.asus.is_asus {
+                    let gv = crate::asus_vcp::GameVisualMode::from_vcp_value(val) as i32;
+                    if m.info.asus.gamevisual_mode != gv {
+                        changed = true;
+                    }
+                }
+            }
+            update_cached_vcp(&mut m.info, code, val);
+        }
+
+        if changed {
+            Some(guard.iter().map(|m| m.info.clone()).collect())
+        } else {
+            None
+        }
+    }
 }
 
 fn read_capabilities_string(handle: HANDLE) -> Option<String> {
@@ -753,6 +975,7 @@ fn update_cached_vcp(info: &mut MonitorInfo, vcp_code: u8, value: u32) {
             }
         }
         crate::asus_vcp::vcp::VRR_ENABLE => info.asus.vrr_enabled = value > 0,
+        crate::asus_vcp::vcp::UNIFORM_BRIGHTNESS => info.asus.uniform_brightness = value > 0,
         crate::asus_vcp::vcp::ASPECT_CONTROL => {
             info.asus.aspect_control = value;
             info.aoc.image_ratio = value;
@@ -1188,6 +1411,7 @@ fn enumerate_all_monitors() -> Vec<ManagedMonitor> {
             let (brand, name, model_code) = parse_brand_and_model(edid.as_ref(), &desc, idx);
             let (cur_hz, avail_hz) = query_refresh_rates(&entry.gdi_device);
             let (cur_w, cur_h, orient_deg, avail_modes) = query_display_modes(&entry.gdi_device);
+            let (cur_dpi, avail_dpi) = query_dpi_scale(&entry.gdi_device);
             let effective_hz = if cur_hz > 0 {
                 cur_hz
             } else {
@@ -1245,6 +1469,8 @@ fn enumerate_all_monitors() -> Vec<ManagedMonitor> {
                     current_height: cur_h,
                     orientation_deg: orient_deg,
                     available_modes: avail_modes,
+                    dpi_scale_pct: cur_dpi,
+                    available_dpi_scales: avail_dpi,
                 },
                 discovered_vcps: Vec::new(),
                 capabilities_raw: String::new(),

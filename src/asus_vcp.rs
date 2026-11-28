@@ -39,7 +39,10 @@ pub mod vcp {
     pub const GAMEPLUS_ALIGNMENT: u8 = 0xEB; // Display Alignment / Stopwatch
     pub const ELMB: u8 = 0xEE; // Extreme Low Motion Blur (0..2 on VG27WQ3B)
     pub const VRR_ENABLE: u8 = 0xF0; // Adaptive-Sync / FreeSync / VRR toggle (0/1)
+    pub const UNIFORM_BRIGHTNESS: u8 = 0xF1; // ROG OLED Uniform Brightness (0/1)
     pub const OLED_ANTI_FLICKER: u8 = 0xF2; // OLED Anti-Flicker (0/1/2 on OLED models)
+    pub const PIXEL_CLEANING: u8 = 0xF6; // ROG OLED Pixel Cleaning trigger
+    pub const SCREEN_MOVE: u8 = 0xF7; // ROG OLED Screen Move (0..3)
     pub const GAMEPLUS_DPAD_NUDGE: u8 = 0xFA; // Write-only 4-way D-Pad: 1=Up, 2=Down, 3=Left, 4=Right
     pub const GAMEPLUS_EXTRA: u8 = 0xFB; // Extended GamePlus sub-styles
 }
@@ -176,6 +179,13 @@ pub struct AsusMonitorState {
 
     pub oled_anti_flicker: u32,
     pub oled_anti_flicker_max: u32,
+    pub oled_anti_flicker_supported: bool,
+
+    pub uniform_brightness: bool,
+    pub uniform_brightness_supported: bool,
+
+    pub input_options: Vec<crate::monitor_profiles::VcpValueOption>,
+    pub color_temp_options: Vec<crate::monitor_profiles::VcpValueOption>,
 
     pub shadow_boost: u32,
     pub shadow_boost_max: u32,
@@ -233,6 +243,20 @@ impl Default for AsusMonitorState {
             elmb_supported: false,
             oled_anti_flicker: 0,
             oled_anti_flicker_max: 2,
+            oled_anti_flicker_supported: false,
+            uniform_brightness: false,
+            uniform_brightness_supported: false,
+            input_options: vec![
+                crate::monitor_profiles::VcpValueOption { value: 15, label: "DisplayPort 1".into() },
+                crate::monitor_profiles::VcpValueOption { value: 17, label: "HDMI 1".into() },
+                crate::monitor_profiles::VcpValueOption { value: 18, label: "HDMI 2".into() },
+            ],
+            color_temp_options: vec![
+                crate::monitor_profiles::VcpValueOption { value: 5, label: "Caldo".into() },
+                crate::monitor_profiles::VcpValueOption { value: 6, label: "Normale".into() },
+                crate::monitor_profiles::VcpValueOption { value: 8, label: "Freddo".into() },
+                crate::monitor_profiles::VcpValueOption { value: 11, label: "Utente".into() },
+            ],
             shadow_boost: 0,
             shadow_boost_max: 4,
             shadow_boost_vcp: vcp::SHADOW_BOOST,
@@ -309,27 +333,41 @@ pub fn resolve_asus_state(
     model_name: &str,
     caps_raw: &str,
     vcp_readings: &[(u8, u32, u32, Vec<u16>)], // (code, cur, max, declared_enums)
+    is_internal_wmi: bool,
 ) -> AsusMonitorState {
     let mut state = AsusMonitorState::default();
+    if is_internal_wmi {
+        return state;
+    }
     let b_up = brand.to_uppercase();
     let m_up = model_name.to_uppercase();
     let caps_low = caps_raw.to_lowercase();
 
     state.is_asus = b_up.contains("ASUS")
         || b_up.contains("AUS")
+        || b_up.contains("ACI")
         || m_up.contains("VG")
         || m_up.contains("PG")
         || m_up.contains("XG")
+        || m_up.contains("PA")
+        || m_up.contains("TUF")
+        || m_up.contains("ROG")
+        || m_up.contains("PROART")
         || caps_low.contains("model(vg")
         || caps_low.contains("model(pg")
-        || caps_low.contains("model(xg");
+        || caps_low.contains("model(xg")
+        || caps_low.contains("model(pa");
 
     state.is_oled_panel = m_up.contains("OLED")
         || caps_low.contains("type(oled)")
         || caps_low.contains("pg27aqdm")
         || caps_low.contains("pg32ucdm")
         || caps_low.contains("pg32ucdp")
-        || caps_low.contains("xg27aqdmg");
+        || caps_low.contains("pg27ucdm")
+        || caps_low.contains("pg34wcdm")
+        || caps_low.contains("pg49wcd")
+        || caps_low.contains("xg27aqdmg")
+        || caps_low.contains("xg27ucdmg");
 
     state.dual_mode_supported = m_up.contains("UCDP") || m_up.contains("UCG") || m_up.contains("DUAL");
     state.caps_raw = caps_raw.to_string();
@@ -384,8 +422,55 @@ pub fn resolve_asus_state(
 
     if let Some((_, cur, max, _)) = find(vcp::OLED_ANTI_FLICKER) {
         if state.is_oled_panel {
+            state.oled_anti_flicker_supported = true;
             state.oled_anti_flicker = *cur;
             state.oled_anti_flicker_max = (*max).max(1);
+        }
+    }
+
+    if let Some((_, cur, _, _)) = find(vcp::UNIFORM_BRIGHTNESS) {
+        if state.is_oled_panel {
+            state.uniform_brightness_supported = true;
+            state.uniform_brightness = *cur > 0;
+        }
+    }
+
+    if let Some((_, _, _, enums)) = find(vcp::INPUT_SOURCE) {
+        if !enums.is_empty() {
+            state.input_options = enums
+                .iter()
+                .map(|&v| crate::monitor_profiles::VcpValueOption {
+                    value: v as u32,
+                    label: match v {
+                        15 => "DisplayPort 1".into(),
+                        16 => "DisplayPort 2".into(),
+                        17 => "HDMI 1".into(),
+                        18 => "HDMI 2".into(),
+                        27 => "USB-C".into(),
+                        other => format!("Input 0x{:02X}", other),
+                    },
+                })
+                .collect();
+        }
+    }
+
+    if let Some((_, _, _, enums)) = find(vcp::COLOR_PRESET) {
+        if !enums.is_empty() {
+            state.color_temp_options = enums
+                .iter()
+                .map(|&v| crate::monitor_profiles::VcpValueOption {
+                    value: v as u32,
+                    label: match v {
+                        1 => "sRGB".into(),
+                        4 => "5000K".into(),
+                        5 => "Caldo".into(),
+                        6 => "Normale".into(),
+                        8 => "Freddo".into(),
+                        11 => "Utente".into(),
+                        other => format!("Preset {}", other),
+                    },
+                })
+                .collect();
         }
     }
 
@@ -479,7 +564,7 @@ mod tests {
             ),
         ];
 
-        let st = resolve_asus_state("ASUS", "VG27WQ3B", caps, &readings);
+        let st = resolve_asus_state("ASUS", "VG27WQ3B", caps, &readings, false);
         assert!(st.is_asus);
         assert!(!st.is_oled_panel);
         assert!(!st.dual_mode_supported);
@@ -495,6 +580,26 @@ mod tests {
         assert_eq!(st.crosshair_ui_to_vcp(1), 0x07);
         assert_eq!(st.crosshair_vcp_to_ui(0x0B), 5);
         assert_eq!(st.mpu_ver, "01");
+        assert_eq!(st.input_options.len(), 3);
+    }
+
+    #[test]
+    fn internal_laptop_is_never_marked_as_external_asus_and_rog_oled_is_detected() {
+        let laptop = resolve_asus_state("AUO", "AUO B156HAN15.H", "", &[], true);
+        assert!(!laptop.is_asus);
+
+        let oled = resolve_asus_state(
+            "ASUS",
+            "ROG Swift PG32UCDM",
+            "(model(PG32UCDM)type(oled)vcp(10 12 DC F1 F2))",
+            &[(vcp::UNIFORM_BRIGHTNESS, 1, 1, vec![0, 1]), (vcp::OLED_ANTI_FLICKER, 1, 2, vec![])],
+            false,
+        );
+        assert!(oled.is_asus);
+        assert!(oled.is_oled_panel);
+        assert!(oled.uniform_brightness_supported);
+        assert!(oled.uniform_brightness);
+        assert!(oled.oled_anti_flicker_supported);
     }
 }
 

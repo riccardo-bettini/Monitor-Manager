@@ -249,8 +249,14 @@ pub fn resolve_aoc_state(
     serial_number: &str,
     caps_raw: &str,
     vcp_readings: &[(u8, u32, u32, Vec<u16>)],
+    is_internal_wmi: bool,
 ) -> AocMonitorState {
     let mut state = AocMonitorState::default();
+    if is_internal_wmi {
+        state.serial_number = serial_number.trim().to_string();
+        state.model_desc = model_name.trim().to_string();
+        return state;
+    }
     let b_up = brand.to_uppercase();
     let m_up = model_name.to_uppercase();
     let caps_low = caps_raw.to_lowercase();
@@ -682,7 +688,7 @@ mod tests {
             (vcp::DIAL_POINT, 0, 1, vec![]),
         ];
 
-        let st = resolve_aoc_state("AOC", "AOC 24G1WG4", "240324", caps, &readings);
+        let st = resolve_aoc_state("AOC", "AOC 24G1WG4", "240324", caps, &readings, false);
         assert!(st.is_aoc);
         assert_eq!(st.serial_number, "240324");
         assert_eq!(st.model_desc, "C24G1");

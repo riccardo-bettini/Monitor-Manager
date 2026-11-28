@@ -615,6 +615,13 @@ export component GameVisualView inherits Rectangle {
                                 toggled(v) => { set-setting("frame_rate_boost", v ? 1 : 0); }
                             }
                             DwcToggleRow {
+                                title: is-it ? "Luminosità uniforme OLED" : "OLED Uniform Brightness";
+                                checked: mon.uniform-brightness;
+                                enabled: controls-unlocked && mon.uniform-brightness-sup;
+                                accent: accent;
+                                toggled(v) => { set-setting("uniform_brightness", v ? 1 : 0); }
+                            }
+                            DwcToggleRow {
                                 title: is-it ? "Freq. di agg. var." : "Variable Refresh Rate";
                                 checked: mon.vrr-enabled;
                                 enabled: controls-unlocked && mon.vrr-sup;

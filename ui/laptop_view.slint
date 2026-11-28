@@ -1,0 +1,428 @@
+import { ScrollView } from "std-widgets.slint";
+import { UiMonitor, UiDisplayMode, UiVcpOption } from "types.slint";
+
+component NativeCard inherits Rectangle {
+    background: #1b1f28;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: #2b303e;
+}
+
+component NativeBadge inherits Rectangle {
+    in property <string> text: "SYNC";
+    in property <color> badge-color: #38bdf8;
+    height: 18px;
+    min-width: 44px;
+    border-radius: 4px;
+    background: badge-color.with-alpha(0.16);
+    border-width: 1px;
+    border-color: badge-color.with-alpha(0.5);
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        Text {
+            text: root.text;
+            color: root.badge-color;
+            font-size: 9px;
+            font-weight: 800;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component NativePill inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    in property <color> accent: #f05a46;
+    callback clicked;
+
+    height: 30px;
+    min-width: 66px;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: !enabled ? #242833 : (active ? accent : (ta.has-hover ? #4d5466 : #323746));
+    background: !enabled ? #14161c : (active ? accent.with-alpha(0.22) : (ta.has-hover ? #242935 : #161922));
+    opacity: enabled ? 1.0 : 0.42;
+    animate background, border-color { duration: 110ms; }
+
+    Text {
+        text: label;
+        color: active ? #ffffff : #dce1ec;
+        font-size: 11px;
+        font-weight: active ? 700 : 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        x: 10px;
+        width: parent.width - 20px;
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component NativeSlider inherits Rectangle {
+    in property <string> title;
+    in-out property <int> value: 50;
+    in property <int> maximum: 100;
+    in property <string> suffix: "%";
+    in property <color> accent: #f05a46;
+    in property <bool> enabled: true;
+    callback changed(int);
+
+    height: 38px;
+    opacity: enabled ? 1.0 : 0.4;
+    property <int> safe-max: Math.max(1, maximum);
+    property <int> clamped: Math.max(0, Math.min(safe-max, value));
+
+    VerticalLayout {
+        spacing: 4px;
+        HorizontalLayout {
+            alignment: space-between;
+            Text { text: title; color: #e4e8f2; font-size: 12px; font-weight: 600; }
+            Text { text: clamped + suffix; color: #ffffff; font-size: 12px; font-weight: 700; }
+        }
+        Rectangle {
+            height: 14px;
+            Rectangle { x: 0; y: 5px; width: parent.width; height: 4px; border-radius: 2px; background: #2b303c; }
+            Rectangle { x: 0; y: 5px; width: Math.max(6px, parent.width * (clamped / safe-max)); height: 4px; border-radius: 2px; background: accent; }
+            Rectangle {
+                x: (parent.width - 12px) * (clamped / safe-max);
+                y: 1px; width: 12px; height: 12px; border-radius: 6px;
+                background: #ffffff; border-width: 2px; border-color: accent;
+            }
+            ta := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: pointer;
+                function apply-x(px: length) {
+                    let ratio = Math.max(0.0, Math.min(1.0, (px - 6px) / Math.max(1px, parent.width - 12px)));
+                    let v = Math.round(ratio * safe-max);
+                    if (v != value) {
+                        value = v;
+                        changed(v);
+                    }
+                }
+                pointer-event(ev) => {
+                    if (ev.kind == PointerEventKind.down) { apply-x(self.mouse-x); }
+                }
+                moved => {
+                    if (self.pressed) { apply-x(self.mouse-x); }
+                }
+            }
+        }
+    }
+}
+
+component NativeToggle inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle: "";
+    in property <bool> checked: false;
+    in property <bool> enabled: true;
+    in property <color> accent: #f05a46;
+    callback toggled(bool);
+
+    height: subtitle == "" ? 34px : 46px;
+    opacity: enabled ? 1.0 : 0.42;
+
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text { text: title; color: #e4e8f2; font-size: 12.5px; font-weight: 600; overflow: elide; }
+            if subtitle != "" : Text { text: subtitle; color: #8c95a8; font-size: 10.5px; overflow: elide; }
+        }
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 42px; height: 22px; border-radius: 11px;
+            border-width: 1px;
+            border-color: checked ? accent : #484e5e;
+            background: checked ? accent.with-alpha(0.28) : #14161c;
+            animate background, border-color { duration: 130ms; }
+            Rectangle {
+                x: checked ? parent.width - self.width - 3px : 3px;
+                y: 3px; width: 14px; height: 14px; border-radius: 7px;
+                background: checked ? #ffffff : #8e96a8;
+                animate x { duration: 130ms; easing: ease-out; }
+            }
+            TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: pointer;
+                clicked => { root.toggled(!root.checked); }
+            }
+        }
+    }
+}
+
+export component NativeDisplayView inherits Rectangle {
+    in property <UiMonitor> mon;
+    in property <bool> is-it: true;
+    in property <color> accent: #f05a46;
+    in property <bool> night-light-enabled: false;
+    in property <int> night-light-strength: 40;
+    in property <bool> asus-laptop-detected: false;
+    in property <string> asus-laptop-model: "";
+    in property <bool> asus-panel-od-sup: false;
+    in property <bool> asus-panel-od-en: false;
+
+    callback set-brightness(int);
+    callback set-night-light(bool, int);
+    callback set-display-mode(int, int, int);
+    callback set-orientation(int);
+    callback set-dpi-scale(int);
+    callback set-hdr(bool);
+    callback set-panel-overdrive(bool);
+    callback set-volume(int);
+    callback set-input-source(int);
+
+    property <bool> show-modes: false;
+
+    ScrollView {
+        VerticalLayout {
+            spacing: 14px;
+            padding: 4px;
+
+            // Header Schermo Nativo / Universale
+            NativeCard {
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        alignment: space-between;
+                        VerticalLayout {
+                            spacing: 3px;
+                            Text {
+                                text: mon.is-internal-wmi
+                                    ? (is-it ? "Schermo Nativo Laptop · " + mon.name : "Native Laptop Display · " + mon.name)
+                                    : (is-it ? "Controllo Universale Display · " + mon.name : "Universal Display Control · " + mon.name);
+                                color: #ffffff;
+                                font-size: 16px;
+                                font-weight: 700;
+                            }
+                            Text {
+                                text: mon.is-internal-wmi
+                                    ? (asus-laptop-detected ? (asus-laptop-model + " · WMI + Windows CloudStore + ATK Sync") : "WMI Brightness + Windows DisplayConfig")
+                                    : (mon.brand + " · " + mon.resolution + (mon.mccs-version != "" ? (" · MCCS " + mon.mccs-version) : ""));
+                                color: #9aa3b6;
+                                font-size: 11px;
+                            }
+                        }
+                        NativeBadge {
+                            y: (parent.height - self.height) / 2;
+                            text: mon.is-internal-wmi ? "WMI · SYNC" : "DDC/CI · SYNC";
+                            badge-color: mon.is-internal-wmi ? #38bdf8 : #39d353;
+                        }
+                    }
+                }
+            }
+
+            // Card 1: Luminosità Nativa + Luce Notturna Windows (sincronizzata bidirezionalmente)
+            NativeCard {
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: is-it ? "Luminosità & Luce Notturna Windows" : "Brightness & Windows Night Light";
+                            color: accent;
+                            font-size: 13px;
+                            font-weight: 700;
+                        }
+                        NativeBadge { text: "OS · SYNC"; badge-color: #38bdf8; }
+                    }
+
+                    NativeSlider {
+                        title: is-it ? "Luminosità Pannello (sincronizzata con tasti Fn / Windows)" : "Panel Brightness (synced with Fn keys / Windows)";
+                        value: mon.brightness;
+                        maximum: Math.max(100, mon.brightness-max);
+                        accent: accent;
+                        enabled: mon.brightness-sup || mon.is-internal-wmi;
+                        changed(v) => { set-brightness(v); }
+                    }
+
+                    Rectangle { height: 1px; background: #292e3b; }
+
+                    NativeToggle {
+                        title: is-it ? "Luce Notturna di Windows" : "Windows Night Light";
+                        subtitle: is-it ? "Sincronizzata in tempo reale con Centro Notifiche e Impostazioni di Windows" : "Synced in real time with Windows Action Center & Settings";
+                        checked: night-light-enabled;
+                        accent: #f59e0b;
+                        toggled(en) => { set-night-light(en, night-light-strength); }
+                    }
+
+                    NativeSlider {
+                        title: is-it ? "Intensità Luce Notturna" : "Night Light Strength";
+                        value: night-light-strength;
+                        maximum: 100;
+                        accent: #f59e0b;
+                        changed(v) => { set-night-light(night-light-enabled, v); }
+                    }
+                }
+            }
+
+            // Card 2: Impostazioni Display Windows (Risoluzione + Hz, Orientamento, Scala DPI, HDR)
+            NativeCard {
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: is-it ? "Risoluzione, Frequenza, Orientamento & Scala" : "Resolution, Refresh Rate, Orientation & Scale";
+                            color: accent;
+                            font-size: 13px;
+                            font-weight: 700;
+                        }
+                        NativeBadge { text: "DISPLAYCONFIG"; badge-color: #38bdf8; }
+                    }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: is-it ? "Risoluzione & Refresh Rate" : "Resolution & Refresh Rate"; color: #dde2ee; font-size: 12px; vertical-alignment: center; }
+                        NativePill {
+                            label: mon.current-mode-label != "" ? mon.current-mode-label : mon.resolution;
+                            active: show-modes;
+                            accent: accent;
+                            clicked => { show-modes = !show-modes; }
+                        }
+                    }
+
+                    if show-modes : ScrollView {
+                        height: 120px;
+                        VerticalLayout {
+                            spacing: 4px;
+                            for m in mon.available-modes : NativePill {
+                                height: 26px;
+                                label: m.label;
+                                active: m.label == mon.current-mode-label;
+                                accent: accent;
+                                clicked => {
+                                    set-display-mode(m.width, m.height, m.hz);
+                                    show-modes = false;
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: is-it ? "Orientamento" : "Orientation"; color: #dde2ee; font-size: 12px; vertical-alignment: center; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            for deg in [0, 90, 180, 270] : NativePill {
+                                min-width: 48px;
+                                height: 28px;
+                                label: "\{deg}°";
+                                active: mon.orientation-deg == deg;
+                                accent: accent;
+                                clicked => { set-orientation(deg); }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: is-it ? "Scala DPI Windows" : "Windows DPI Scale"; color: #dde2ee; font-size: 12px; vertical-alignment: center; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            for pct in mon.available-dpi-scales : NativePill {
+                                min-width: 52px;
+                                height: 28px;
+                                label: "\{pct}%";
+                                active: mon.dpi-scale-pct == pct;
+                                accent: accent;
+                                clicked => { set-dpi-scale(pct); }
+                            }
+                        }
+                    }
+
+                    NativeToggle {
+                        title: is-it ? "Display HDR Windows" : "Windows Display HDR";
+                        subtitle: mon.hdr-supported
+                            ? (is-it ? "Attiva/disattiva segnale HDR nativo su questo schermo" : "Toggle native Windows HDR output on this display")
+                            : (is-it ? "HDR hardware non supportato da questo pannello" : "Hardware HDR not supported on this panel");
+                        checked: mon.hdr-enabled;
+                        enabled: mon.hdr-supported;
+                        accent: accent;
+                        toggled(en) => { set-hdr(en); }
+                    }
+                }
+            }
+
+            // Card 3: Funzioni Hardware Native ASUS TUF / ROG Laptop (solo se su laptop ASUS)
+            if mon.is-internal-wmi && asus-laptop-detected : NativeCard {
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: is-it ? "Hardware Laptop ASUS TUF / ROG" : "ASUS TUF / ROG Laptop Hardware";
+                            color: accent;
+                            font-size: 13px;
+                            font-weight: 700;
+                        }
+                        NativeBadge {
+                            text: asus-panel-od-sup ? "ATK · HW" : "BIOS";
+                            badge-color: asus-panel-od-sup ? #39d353 : #64748b;
+                        }
+                    }
+                    NativeToggle {
+                        title: is-it ? "ASUS Panel Overdrive (3ms)" : "ASUS Panel Overdrive (3ms)";
+                        subtitle: asus-panel-od-sup
+                            ? (is-it ? "Riduce il tempo di risposta del pannello integrato tramite ASUS ATKACPI" : "Reduces built-in panel response time via ASUS ATKACPI")
+                            : (is-it ? "Controllo ATKACPI Overdrive non esposto su questa configurazione BIOS" : "ATKACPI Overdrive not exposed by this BIOS configuration");
+                        checked: asus-panel-od-en;
+                        enabled: asus-panel-od-sup;
+                        accent: accent;
+                        toggled(en) => { set-panel-overdrive(en); }
+                    }
+                }
+            }
+
+            // Card 4: Audio & Ingressi (solo per monitor esterni universali che li supportano)
+            if !mon.is-internal-wmi && (mon.volume-sup || mon.input-sup) : NativeCard {
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 12px;
+                    Text {
+                        text: is-it ? "Ingressi Video & Audio Monitor" : "Video Inputs & Monitor Audio";
+                        color: accent;
+                        font-size: 13px;
+                        font-weight: 700;
+                    }
+                    if mon.input-sup && mon.input-options.length > 0 : HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: is-it ? "Sorgente Input" : "Input Source"; color: #dde2ee; font-size: 12px; vertical-alignment: center; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            for inp in mon.input-options : NativePill {
+                                height: 28px;
+                                label: inp.label;
+                                active: mon.input-source == inp.value;
+                                accent: accent;
+                                clicked => { set-input-source(inp.value); }
+                            }
+                        }
+                    }
+                    if mon.volume-sup : NativeSlider {
+                        title: is-it ? "Volume Altoparlanti Monitor" : "Monitor Speaker Volume";
+                        value: mon.volume;
+                        maximum: 100;
+                        accent: accent;
+                        changed(v) => { set-volume(v); }
+                    }
+                }
+            }
+        }
+    }
+}

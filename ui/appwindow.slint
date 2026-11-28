@@ -24,6 +24,7 @@ import {
     AocEcoView,
     AocDisplayView,
 } from "aoc_views.slint";
+import { NativeDisplayView } from "laptop_view.slint";
 
 export {
     UiVcpOption,
@@ -1271,6 +1272,11 @@ export component AppWindow inherits Window {
             aoc-dsub-avail: false,
             aoc-usb-charge-sup: false,
             aoc-light-fx-sup: false,
+            dpi-scale-pct: 100,
+            available-dpi-scales: [100, 125, 150, 175],
+            uniform-brightness: false,
+            uniform-brightness-sup: false,
+            input-options: [],
         }
     ];
     in-out property <int> selected-monitor-index: 0;
@@ -1328,10 +1334,10 @@ export component AppWindow inherits Window {
     in-out property <bool> window-maximized: false;
 
     // Stato Auto-Updater GitHub
-    in-out property <string> app-version: "1.17";
-    in-out property <string> update-status-text: "Monitor Manager v1.17 (AOC G-Menu Suite, ASUS DWC & DisplayConfig)";
+    in-out property <string> app-version: "1.18";
+    in-out property <string> update-status-text: "Monitor Manager v1.18 (Universal Monitor Suite, ASUS TUF/ROG, AOC G-Menu & Native Laptop)";
     in-out property <bool> update-available: false;
-    in-out property <string> latest-version: "1.17";
+    in-out property <string> latest-version: "1.18";
     in-out property <bool> update-checking: false;
     in-out property <bool> update-downloading: false;
     in-out property <bool> update-installing: false;
@@ -1375,6 +1381,14 @@ export component AppWindow inherits Window {
     in-out property <int> aoc-ext-evening-bright: 65;
     in-out property <int> aoc-ext-night-bright: 40;
     in-out property <bool> aoc-sync-osd-msg: false;
+
+    // Stato Nativo Windows / ASUS TUF Laptop
+    in-out property <bool> night-light-enabled: false;
+    in-out property <int> night-light-strength: 40;
+    in-out property <bool> asus-laptop-detected: false;
+    in-out property <string> asus-laptop-model: "";
+    in-out property <bool> asus-panel-od-sup: false;
+    in-out property <bool> asus-panel-od-en: false;
 
     // Stato modale di conferma per VCP critici (Reset Fabbrica / Spegnimento DPMS)
     in-out property <bool> confirm-vcp-open: false;
@@ -1463,6 +1477,9 @@ export component AppWindow inherits Window {
     callback aoc-set-sync-msg(bool);
     callback set-display-mode(int, int, int, int);
     callback set-orientation(int, int);
+    callback set-windows-night-light(bool, int);
+    callback set-dpi-scale(int, int);
+    callback set-asus-panel-overdrive(bool);
 
     // --- Palette Colori Reattive ---
     property <bool> is-en: root.lang == "en";
@@ -1529,7 +1546,33 @@ export component AppWindow inherits Window {
             aoc-audio-mute: false, aoc-image-ratio: 2,
             aoc-image-ratio-options: [], aoc-input-options: [], aoc-color-options: [],
             aoc-dsub-avail: false, aoc-usb-charge-sup: false, aoc-light-fx-sup: false,
+            dpi-scale-pct: 100, available-dpi-scales: [100, 125, 150, 175],
+            uniform-brightness: false, uniform-brightness-sup: false, input-options: [],
         };
+
+    public function normalize-view-for-selected-monitor() {
+        if ((root.active-view == "aoc_gamemode" || root.active-view == "aoc_gamesync"
+            || root.active-view == "aoc_lowblue" || root.active-view == "aoc_eco"
+            || root.active-view == "aoc_display") && !root.current-monitor.is-aoc) {
+            if (root.current-monitor.is-asus) {
+                root.active-view = "gamevisual";
+            } else if (root.current-monitor.is-internal-wmi) {
+                root.active-view = "native_display";
+            } else {
+                root.active-view = "dashboard";
+            }
+        } else if ((root.active-view == "gamevisual" || root.active-view == "gameplus") && !root.current-monitor.is-asus) {
+            if (root.current-monitor.is-aoc) {
+                root.active-view = "aoc_gamemode";
+            } else if (root.current-monitor.is-internal-wmi) {
+                root.active-view = "native_display";
+            } else {
+                root.active-view = "dashboard";
+            }
+        } else if (root.active-view == "native_display" && (root.current-monitor.is-aoc || root.current-monitor.is-asus)) {
+            root.active-view = root.current-monitor.is-aoc ? "aoc_gamemode" : "gamevisual";
+        }
+    }
 
     property <string> active-input-label:
         root.current-monitor.input-source == 15 ? "DisplayPort 1" :
@@ -1757,6 +1800,7 @@ export component AppWindow inherits Window {
                                                 && root.active-view != "hotkeys"
                                                 && root.active-view != "apptweaker"
                                                 && root.active-view != "ai"
+                                                && root.active-view != "native_display"
                                                 && root.active-view != "aoc_gamemode"
                                                 && root.active-view != "aoc_gamesync"
                                                 && root.active-view != "aoc_lowblue"
@@ -1764,6 +1808,7 @@ export component AppWindow inherits Window {
                                                 && root.active-view != "aoc_display") {
                                                 root.active-view = "dashboard";
                                             }
+                                            root.normalize-view-for-selected-monitor();
                                         }
                                     }
 
@@ -1930,26 +1975,33 @@ export component AppWindow inherits Window {
                                 }
                             }
 
-                            // Intestazione Suite Adattiva per Brand (AOC G-Menu / ASUS DisplayWidget / Display Suite)
-                            Rectangle {
-                                height: 18px;
-                                background: transparent;
-                                HorizontalLayout {
-                                    padding-left: 8px;
-                                    Text {
-                                        text: root.current-monitor.is-aoc
-                                            ? "AOC G-MENU SUITE"
-                                            : (root.current-monitor.is-asus ? "DISPLAYWIDGET SUITE" : "DISPLAY SUITE");
-                                        color: #6f788a;
-                                        font-size: 10px;
-                                        font-weight: 700;
-                                        letter-spacing: 0.8px;
-                                        vertical-alignment: center;
+                            // Intestazione Suite Adattiva per Brand (visibile SOLO quando un monitor è selezionato)
+                            if root.active-view != "home" && root.active-view != "settings" && root.active-view != "reorder" : VerticalLayout {
+                                spacing: 4px;
+
+                                Rectangle {
+                                    height: 18px;
+                                    background: transparent;
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        Text {
+                                            text: root.current-monitor.is-aoc
+                                                ? "AOC G-MENU SUITE"
+                                                : (root.current-monitor.is-asus
+                                                    ? "DISPLAYWIDGET SUITE"
+                                                    : (root.current-monitor.is-internal-wmi
+                                                        ? (root.is-en ? "NATIVE LAPTOP" : "SCHERMO NATIVO")
+                                                        : "DISPLAY SUITE"));
+                                            color: #6f788a;
+                                            font-size: 10px;
+                                            font-weight: 700;
+                                            letter-spacing: 0.8px;
+                                            vertical-alignment: center;
+                                        }
                                     }
                                 }
-                            }
 
-                            if root.current-monitor.is-aoc : VerticalLayout {
+                                if root.current-monitor.is-aoc : VerticalLayout {
                                 spacing: 4px;
                                 for nav in [
                                     { id: "aoc_gamemode", it: "Modalità Gioco", en: "Game Mode", tag: "MG" },
@@ -2015,13 +2067,57 @@ export component AppWindow inherits Window {
                                 }
                             }
 
-                            if !root.current-monitor.is-aoc : VerticalLayout {
+                            if !root.current-monitor.is-aoc && root.current-monitor.is-asus : VerticalLayout {
                                 spacing: 4px;
                                 for nav in [
-                                    { id: "gamevisual", it: root.current-monitor.is-asus ? "GameVisual" : "Display & Preset", en: root.current-monitor.is-asus ? "GameVisual" : "Display & Presets", tag: "GV" },
+                                    { id: "gamevisual", it: "GameVisual", en: "GameVisual", tag: "GV" },
                                     { id: "gameplus", it: "GamePlus", en: "GamePlus", tag: "GP" },
                                     { id: "multiscreen", it: "MultiScreen", en: "MultiScreen", tag: "MS" },
                                     { id: "hotkeys", it: "Tasto di scelta rapida", en: "Hotkeys", tag: "HK" },
+                                    { id: "apptweaker", it: "App Tweaker", en: "App Tweaker", tag: "AT" },
+                                    { id: "ai", it: "Assistente IA", en: "AI Assistant", tag: "AI" },
+                                ] : Rectangle {
+                                    height: 35px;
+                                    border-radius: 8px;
+                                    background: root.active-view == nav.id ? #2f3441 : (asus-nav-ta.has-hover ? #242833 : transparent);
+                                    border-width: root.active-view == nav.id ? 1px : (asus-nav-ta.has-hover ? 1px : 0px);
+                                    border-color: root.active-view == nav.id ? root.accent-main : (asus-nav-ta.has-hover ? root.accent-main.with-alpha(0.3) : transparent);
+
+                                    asus-nav-ta := TouchArea {
+                                        width: 100%; height: 100%; mouse-cursor: pointer;
+                                        clicked => {
+                                            root.active-view = nav.id;
+                                            if (nav.id == "multiscreen" || nav.id == "apptweaker") { root.refresh-open-windows(); }
+                                        }
+                                    }
+                                    if root.active-view == nav.id : Rectangle {
+                                        x: 0px; y: 8px; width: 3px; height: 19px; border-radius: 1.5px; background: root.accent-main;
+                                    }
+                                    HorizontalLayout {
+                                        padding-left: 12px; padding-right: 10px; spacing: 10px; alignment: start;
+                                        Rectangle {
+                                            width: 22px; height: 18px; y: (parent.height - self.height) / 2; border-radius: 5px;
+                                            background: root.active-view == nav.id ? root.accent-main.with-alpha(0.22) : #262b36;
+                                            border-width: 1px;
+                                            border-color: root.active-view == nav.id ? root.accent-main.with-alpha(0.6) : #353b4a;
+                                            Text { text: nav.tag; color: root.active-view == nav.id ? root.accent-main : #9da5b4; font-size: 9.5px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+                                        }
+                                        Text {
+                                            text: root.is-en ? nav.en : nav.it;
+                                            color: root.active-view == nav.id ? #ffffff : #c3c9d5;
+                                            font-size: 12.5px; font-weight: root.active-view == nav.id ? 600 : 500;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+
+                            if !root.current-monitor.is-aoc && !root.current-monitor.is-asus : VerticalLayout {
+                                spacing: 4px;
+                                for nav in [
+                                    { id: "native_display", it: root.current-monitor.is-internal-wmi ? "Display Nativo" : "Display & OS", en: root.current-monitor.is-internal-wmi ? "Native Display" : "Display & OS", tag: "OS" },
+                                    { id: "multiscreen", it: "MultiScreen", en: "MultiScreen", tag: "MS" },
+                                    { id: "hotkeys", it: "Tasti Rapidi", en: "Hotkeys", tag: "HK" },
                                     { id: "apptweaker", it: "App Tweaker", en: "App Tweaker", tag: "AT" },
                                     { id: "ai", it: "Assistente IA", en: "AI Assistant", tag: "AI" },
                                 ] : Rectangle {
@@ -2090,6 +2186,7 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                 }
+                            }
                             }
 
                             // Voce rapida: Ordina Monitor (Gestione Ordine)
@@ -3998,6 +4095,28 @@ export component AppWindow inherits Window {
                                 reset-all => { root.aoc-reset-all(root.current-monitor.id); }
                             }
 
+                            if root.active-view == "native_display" : NativeDisplayView {
+                                height: Math.max(620px, sv.visible-height - 38px);
+                                mon: root.current-monitor;
+                                is-it: !root.is-en;
+                                accent: root.accent-main;
+                                night-light-enabled: root.night-light-enabled;
+                                night-light-strength: root.night-light-strength;
+                                asus-laptop-detected: root.asus-laptop-detected;
+                                asus-laptop-model: root.asus-laptop-model;
+                                asus-panel-od-sup: root.asus-panel-od-sup;
+                                asus-panel-od-en: root.asus-panel-od-en;
+                                set-brightness(v) => { root.set-vcp(root.current-monitor.id, 16, v); }
+                                set-night-light(en, s) => { root.set-windows-night-light(en, s); }
+                                set-display-mode(w, h, hz) => { root.set-display-mode(root.current-monitor.id, w, h, hz); }
+                                set-orientation(d) => { root.set-orientation(root.current-monitor.id, d); }
+                                set-dpi-scale(p) => { root.set-dpi-scale(root.current-monitor.id, p); }
+                                set-hdr(en) => { root.set-hdr-enabled(root.current-monitor.id, en); }
+                                set-panel-overdrive(en) => { root.set-asus-panel-overdrive(en); }
+                                set-volume(v) => { root.set-vcp(root.current-monitor.id, 98, v); }
+                                set-input-source(v) => { root.set-vcp(root.current-monitor.id, 96, v); }
+                            }
+
                             // ========================================================
                             // VISTE DISPLAYWIDGET CENTER SUITE (ASUS TUF GAMING PARITY)
                             // ========================================================
@@ -4271,8 +4390,40 @@ export component AppWindow inherits Window {
 
                                         Rectangle { height: 1px; background: #2d323e; }
 
-                                        // Sel. Ingr. + Audio Volume
+                                        // Luce Notturna Nativa di Windows (sincronizzata col sistema)
                                         HorizontalLayout {
+                                            alignment: space-between;
+                                            spacing: 16px;
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 3px;
+                                                Text {
+                                                    text: root.is-en ? "Windows Night Light (Native Sync)" : "Luce Notturna Windows (Sync Nativo)";
+                                                    color: #e9edf5;
+                                                    font-size: 13px;
+                                                    font-weight: 600;
+                                                }
+                                                Text {
+                                                    text: root.is-en
+                                                        ? "Synced with Windows Action Center (Strength: \{root.night-light-strength}%)."
+                                                        : "Sincronizzata col Centro Notifiche di Windows (Intensità: \{root.night-light-strength}%).";
+                                                    color: #8f98ab;
+                                                    font-size: 11px;
+                                                }
+                                            }
+                                            TitaniumToggle {
+                                                checked: root.night-light-enabled;
+                                                accent: root.accent-main;
+                                                toggled(val) => {
+                                                    root.set-windows-night-light(val, root.night-light-strength);
+                                                }
+                                            }
+                                        }
+
+                                        if !root.current-monitor.is-internal-wmi : Rectangle { height: 1px; background: #2d323e; }
+
+                                        // Sel. Ingr. dinamico (solo per monitor esterni DDC/CI)
+                                        if !root.current-monitor.is-internal-wmi : HorizontalLayout {
                                             alignment: space-between;
                                             spacing: 12px;
                                             Text {
@@ -4283,24 +4434,24 @@ export component AppWindow inherits Window {
                                             }
                                             HorizontalLayout {
                                                 spacing: 6px;
-                                                for inp in [
-                                                    { val: 15, lbl: "DisplayPort 1" },
-                                                    { val: 17, lbl: "HDMI 1" },
-                                                    { val: 18, lbl: "HDMI 2" },
-                                                    { val: 16, lbl: "DP 2" },
-                                                    { val: 27, lbl: "USB-C" },
-                                                ] : TitaniumChip {
-                                                    text: inp.lbl;
-                                                    active: root.current-monitor.input-source == inp.val;
+                                                for inp in (root.current-monitor.input-options.length > 0
+                                                    ? root.current-monitor.input-options
+                                                    : [
+                                                        { value: 15, label: "DisplayPort 1" },
+                                                        { value: 17, label: "HDMI 1" },
+                                                        { value: 18, label: "HDMI 2" },
+                                                    ]) : TitaniumChip {
+                                                    text: inp.label;
+                                                    active: root.current-monitor.input-source == inp.value;
                                                     enabled: root.current-monitor.input-sup;
                                                     accent: root.accent-main;
                                                     glow-style: root.glow-style;
-                                                    clicked => { root.set-vcp(root.current-monitor.id, 96, inp.val); }
+                                                    clicked => { root.set-vcp(root.current-monitor.id, 96, inp.value); }
                                                 }
                                             }
                                         }
 
-                                        HorizontalLayout {
+                                        if !root.current-monitor.is-internal-wmi : HorizontalLayout {
                                             spacing: 14px;
                                             Text {
                                                 text: "Audio Volume (" + root.current-monitor.volume + ")";
@@ -5085,10 +5236,10 @@ export component AppWindow inherits Window {
 }
 
 // ============================================================================
-// FINESTRA INSTALLER SETUP v1.17 (DARK MATTE TITANIUM & SPRING ANIMATIONS)
+// FINESTRA INSTALLER SETUP v1.18 (DARK MATTE TITANIUM & SPRING ANIMATIONS)
 // ============================================================================
 export component SetupWindow inherits Window {
-    title: "Installazione Monitor Manager v1.17";
+    title: "Installazione Monitor Manager v1.18";
     preferred-width: 520px;
     preferred-height: 430px;
     background: transparent;
@@ -5100,7 +5251,7 @@ export component SetupWindow inherits Window {
     in-out property <bool> installing: false;
     in-out property <bool> installed: false;
     in-out property <float> install-progress: 0.0;
-    in-out property <string> status-text: "Pronto per installare Monitor Manager v1.17 (AOC G-Menu Suite, ASUS DWC & DisplayConfig)";
+    in-out property <string> status-text: "Pronto per installare Monitor Manager v1.18 (Universal Monitor Suite, ASUS TUF/ROG, AOC G-Menu & Native Laptop)";
     in-out property <string> install-path: "";
 
     callback start-install();
@@ -5133,7 +5284,7 @@ export component SetupWindow inherits Window {
                     alignment: center;
                     spacing: 4px;
                     Text {
-                        text: "Monitor Manager v1.17";
+                        text: "Monitor Manager v1.18";
                         color: #ffffff;
                         font-size: 20px;
                         font-weight: 700;
@@ -5242,7 +5393,7 @@ export component SetupWindow inherits Window {
                 border-radius: 8px;
                 background: root.installing ? #454b59 : #f05a46;
                 Text {
-                    text: root.installing ? "Installazione... \{Math.round(root.install-progress * 100)}%" : "Installa v1.17 Ora";
+                    text: root.installing ? "Installazione... \{Math.round(root.install-progress * 100)}%" : "Installa v1.18 Ora";
                     color: #ffffff;
                     font-size: 13px;
                     font-weight: 700;

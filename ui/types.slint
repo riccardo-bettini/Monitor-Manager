@@ -148,6 +148,12 @@ export struct UiMonitor {
     aoc-dsub-avail: bool,
     aoc-usb-charge-sup: bool,
     aoc-light-fx-sup: bool,
+    // Universal / Laptop / ROG OLED extensions
+    dpi-scale-pct: int,
+    available-dpi-scales: [int],
+    uniform-brightness: bool,
+    uniform-brightness-sup: bool,
+    input-options: [UiVcpOption],
 }
 
 export struct UiWindowEntry {

@@ -420,6 +420,68 @@ pub fn query_wmi_identities() -> Vec<WmiMonitorIdentity> {
     list
 }
 
+/// Avvia un thread watcher per gli eventi WMI istantanei `WmiMonitorBrightnessEvent` (tasti Fn / Centro Notifiche Windows).
+pub fn spawn_wmi_brightness_watcher<F>(
+    on_change: F,
+    shutdown: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) where
+    F: Fn(String, u32) + Send + 'static,
+{
+    use std::sync::atomic::Ordering;
+
+    std::thread::Builder::new()
+        .name("wmi-brightness-watch".into())
+        .spawn(move || {
+            let Some(session) = WmiSession::connect() else {
+                return;
+            };
+            unsafe {
+                let Ok(enumerator) = session.services.ExecNotificationQuery(
+                    &BSTR::from("WQL"),
+                    &BSTR::from("SELECT InstanceName, Brightness FROM WmiMonitorBrightnessEvent"),
+                    WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
+                    None,
+                ) else {
+                    return;
+                };
+
+                while !shutdown.load(Ordering::Relaxed) {
+                    let mut objs: [Option<IWbemClassObject>; 1] = [None];
+                    let mut returned = 0u32;
+                    let hr = enumerator.Next(1000, &mut objs, &mut returned);
+                    if shutdown.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if hr.is_ok() && returned > 0 {
+                        if let Some(obj) = objs[0].take() {
+                            let mut v_inst = VARIANT::default();
+                            let mut v_bri = VARIANT::default();
+                            if obj.Get(w!("InstanceName"), 0, &mut v_inst, None, None).is_ok()
+                                && obj.Get(w!("Brightness"), 0, &mut v_bri, None, None).is_ok()
+                            {
+                                let lvl_opt: Result<u32, ()> = u32::try_from(&v_bri)
+                                    .or_else(|_| i32::try_from(&v_bri).map(|v| v.max(0) as u32))
+                                    .map_err(|_| ())
+                                    .or_else(|_| {
+                                        let raw = v_bri.as_raw();
+                                        if raw.Anonymous.Anonymous.vt == 17 {
+                                            Ok(raw.Anonymous.Anonymous.Anonymous.bVal as u32)
+                                        } else {
+                                            Err(())
+                                        }
+                                    });
+                                if let (Ok(inst), Ok(lvl)) = (BSTR::try_from(&v_inst), lvl_opt) {
+                                    on_change(inst.to_string(), lvl.min(100));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        })
+        .ok();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

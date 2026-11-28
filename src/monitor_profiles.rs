@@ -151,6 +151,31 @@ pub fn collect_probe_codes(
         for c in [0xE0u8, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE8, 0xEA, 0xEB, 0xEC] {
             set.insert(c);
         }
+    } else if b.contains("SAMSUNG")
+        || matches!(m.as_str(), "SAM" | "SDC")
+        || b.contains("LG")
+        || matches!(m.as_str(), "GSM" | "LGD")
+        || b.contains("DELL")
+        || m == "DEL"
+        || b.contains("BENQ")
+        || m == "BNQ"
+        || b.contains("MSI")
+        || m == "MSI"
+        || b.contains("GIGABYTE")
+        || m == "GBT"
+        || b.contains("ACER")
+        || m == "ACR"
+        || b.contains("VIEWSONIC")
+        || m == "VSC"
+        || b.contains("LENOVO")
+        || m == "LEN"
+        || b.contains("HP")
+        || matches!(m.as_str(), "HWP" | "HPQ")
+    {
+        // Profilo universale multi-brand (Samsung, LG UltraGear, Dell/Alienware, BenQ, MSI, Gigabyte, Acer, ViewSonic, Lenovo, HP)
+        for c in [0x72u8, 0x86, 0x87, 0x8A, 0x8D, 0xDC, 0xE0, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE8, 0xEA, 0xEB, 0xEC, 0xED, 0xF0, 0xF1] {
+            set.insert(c);
+        }
     }
 
     // Escludiamo codici puramente operativi one-shot senza senso come parametri live,
@@ -236,7 +261,10 @@ fn friendly_category_and_names(code: u8, brand: &str) -> Option<(&'static str, &
                     0xEE => ("gaming", "ASUS ELMB / Motion Blur", "ASUS ELMB / Motion Blur"),
                     0xEF => ("gaming", "ASUS Telemetria OSD 0xEF", "ASUS OSD Telemetry 0xEF"),
                     0xF0 => ("gaming", "ASUS Freq. Agg. Variabile (VRR)", "ASUS Variable Refresh Rate"),
+                    0xF1 => ("gaming", "ASUS Luminosità Uniforme OLED", "ASUS OLED Uniform Brightness"),
                     0xF2 => ("gaming", "ASUS Anti Sfarfallio OLED", "ASUS OLED Anti-Flicker"),
+                    0xF6 => ("system", "ASUS Pulizia Pixel OLED", "ASUS OLED Pixel Cleaning"),
+                    0xF7 => ("system", "ASUS Screen Move OLED", "ASUS OLED Screen Move"),
                     0xFA => ("gaming", "ASUS Posizione GamePlus D-Pad", "ASUS GamePlus D-Pad"),
                     0xFB => ("gaming", "ASUS GamePlus Stili Extra", "ASUS GamePlus Extra Styles"),
                     _ => return None,
@@ -267,7 +295,16 @@ fn friendly_category_and_names(code: u8, brand: &str) -> Option<(&'static str, &
                     _ => return None,
                 }
             } else {
-                return None;
+                match code {
+                    0xE0 => ("gaming", "Overdrive / Tempo di Risposta", "Response Time / Overdrive"),
+                    0xE1 => ("gaming", "Filtro Luce Blu", "Low Blue Light"),
+                    0xE2 => ("gaming", "Overdrive / Modalità Risposta", "Overdrive Mode"),
+                    0xE4 => ("gaming", "Equalizzatore Nero / Ombre", "Black Equalizer / Shadow"),
+                    0xE6 => ("gaming", "Controllo Ombre", "Shadow Control"),
+                    0xED => ("image", "Contrasto Dinamico (DCR)", "Dynamic Contrast (DCR)"),
+                    0xF0 => ("gaming", "Adaptive-Sync / VRR", "Adaptive-Sync / VRR"),
+                    _ => return None,
+                }
             }
         }
 

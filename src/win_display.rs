@@ -22,7 +22,7 @@ pub struct DisplayModeOption {
     pub label: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DisplayOsInfo {
     pub current_refresh_rate: u32,
     pub available_refresh_rates: Vec<u32>,
@@ -36,6 +36,10 @@ pub struct DisplayOsInfo {
     pub orientation_deg: u32,
     #[serde(default)]
     pub available_modes: Vec<DisplayModeOption>,
+    #[serde(default)]
+    pub dpi_scale_pct: u32,
+    #[serde(default)]
+    pub available_dpi_scales: Vec<u32>,
 }
 
 impl Default for DisplayOsInfo {
@@ -49,6 +53,8 @@ impl Default for DisplayOsInfo {
             current_height: 0,
             orientation_deg: 0,
             available_modes: Vec::new(),
+            dpi_scale_pct: 100,
+            available_dpi_scales: vec![100, 125, 150, 175, 200],
         }
     }
 }
@@ -330,6 +336,349 @@ pub fn set_orientation(gdi_device: &str, degrees: u32) -> Result<(), String> {
     }
 }
 
+const DPI_SCALE_TABLE: &[u32] = &[100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500];
+
+#[repr(C)]
+struct DisplayConfigSourceDpiScaleGet {
+    header: windows_sys::Win32::Devices::Display::DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    min_scale_rel: i32,
+    cur_scale_rel: i32,
+    max_scale_rel: i32,
+}
+
+#[repr(C)]
+struct DisplayConfigSourceDpiScaleSet {
+    header: windows_sys::Win32::Devices::Display::DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    scale_rel: i32,
+}
+
+pub fn query_dpi_scale(gdi_device: &str) -> (u32, Vec<u32>) {
+    if gdi_device.is_empty() {
+        return (100, vec![100, 125, 150, 175]);
+    }
+    unsafe {
+        let mut num_paths: u32 = 0;
+        let mut num_modes: u32 = 0;
+        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut num_paths, &mut num_modes) != 0 {
+            return (100, vec![100, 125, 150, 175]);
+        }
+        let mut paths: Vec<DISPLAYCONFIG_PATH_INFO> = vec![std::mem::zeroed(); num_paths as usize];
+        let mut modes: Vec<DISPLAYCONFIG_MODE_INFO> = vec![std::mem::zeroed(); num_modes as usize];
+        if QueryDisplayConfig(
+            QDC_ONLY_ACTIVE_PATHS,
+            &mut num_paths,
+            paths.as_mut_ptr(),
+            &mut num_modes,
+            modes.as_mut_ptr(),
+            std::ptr::null_mut(),
+        ) != 0
+        {
+            return (100, vec![100, 125, 150, 175]);
+        }
+        paths.truncate(num_paths as usize);
+
+        for path in paths {
+            let mut src: DISPLAYCONFIG_SOURCE_DEVICE_NAME = std::mem::zeroed();
+            src.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            src.header.size = std::mem::size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
+            src.header.adapterId = path.sourceInfo.adapterId;
+            src.header.id = path.sourceInfo.id;
+            if DisplayConfigGetDeviceInfo(&mut src.header) != 0 {
+                continue;
+            }
+            if wide_to_string(&src.viewGdiDeviceName) != gdi_device {
+                continue;
+            }
+
+            let mut pkt: DisplayConfigSourceDpiScaleGet = std::mem::zeroed();
+            pkt.header.r#type = -3; // DISPLAYCONFIG_DEVICE_INFO_GET_DPI_SCALE
+            pkt.header.size = std::mem::size_of::<DisplayConfigSourceDpiScaleGet>() as u32;
+            pkt.header.adapterId = path.sourceInfo.adapterId;
+            pkt.header.id = path.sourceInfo.id;
+            if DisplayConfigGetDeviceInfo(&mut pkt.header) == 0 {
+                let min_r = pkt.min_scale_rel;
+                let max_r = pkt.max_scale_rel.max(min_r);
+                let zero_idx = (-min_r).clamp(0, (DPI_SCALE_TABLE.len() as i32) - 1);
+                let cur_idx = (zero_idx + pkt.cur_scale_rel).clamp(0, (DPI_SCALE_TABLE.len() as i32) - 1) as usize;
+                let cur_pct = DPI_SCALE_TABLE[cur_idx];
+
+                let mut avail = Vec::new();
+                for rel in min_r..=max_r {
+                    let idx = (zero_idx + rel).clamp(0, (DPI_SCALE_TABLE.len() as i32) - 1) as usize;
+                    let pct = DPI_SCALE_TABLE[idx];
+                    if pct <= 250 && !avail.contains(&pct) {
+                        avail.push(pct);
+                    }
+                }
+                if avail.is_empty() {
+                    avail = vec![100, 125, 150, 175];
+                }
+                return (cur_pct, avail);
+            }
+        }
+    }
+    (100, vec![100, 125, 150, 175])
+}
+
+pub fn set_dpi_scale(gdi_device: &str, target_pct: u32) -> Result<(), String> {
+    if gdi_device.is_empty() {
+        return Err("Dispositivo GDI non valido".to_string());
+    }
+    unsafe {
+        let mut num_paths: u32 = 0;
+        let mut num_modes: u32 = 0;
+        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut num_paths, &mut num_modes) != 0 {
+            return Err("GetDisplayConfigBufferSizes fallita".to_string());
+        }
+        let mut paths: Vec<DISPLAYCONFIG_PATH_INFO> = vec![std::mem::zeroed(); num_paths as usize];
+        let mut modes: Vec<DISPLAYCONFIG_MODE_INFO> = vec![std::mem::zeroed(); num_modes as usize];
+        if QueryDisplayConfig(
+            QDC_ONLY_ACTIVE_PATHS,
+            &mut num_paths,
+            paths.as_mut_ptr(),
+            &mut num_modes,
+            modes.as_mut_ptr(),
+            std::ptr::null_mut(),
+        ) != 0
+        {
+            return Err("QueryDisplayConfig fallita".to_string());
+        }
+        paths.truncate(num_paths as usize);
+
+        for path in paths {
+            let mut src: DISPLAYCONFIG_SOURCE_DEVICE_NAME = std::mem::zeroed();
+            src.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            src.header.size = std::mem::size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
+            src.header.adapterId = path.sourceInfo.adapterId;
+            src.header.id = path.sourceInfo.id;
+            if DisplayConfigGetDeviceInfo(&mut src.header) != 0 {
+                continue;
+            }
+            if wide_to_string(&src.viewGdiDeviceName) != gdi_device {
+                continue;
+            }
+
+            let mut get_pkt: DisplayConfigSourceDpiScaleGet = std::mem::zeroed();
+            get_pkt.header.r#type = -3;
+            get_pkt.header.size = std::mem::size_of::<DisplayConfigSourceDpiScaleGet>() as u32;
+            get_pkt.header.adapterId = path.sourceInfo.adapterId;
+            get_pkt.header.id = path.sourceInfo.id;
+            if DisplayConfigGetDeviceInfo(&mut get_pkt.header) != 0 {
+                return Err("Lettura scala DPI fallita".to_string());
+            }
+
+            let zero_idx = (-get_pkt.min_scale_rel).clamp(0, (DPI_SCALE_TABLE.len() as i32) - 1);
+            let target_idx = DPI_SCALE_TABLE
+                .iter()
+                .position(|&p| p == target_pct)
+                .unwrap_or(zero_idx as usize) as i32;
+            let rel = (target_idx - zero_idx).clamp(get_pkt.min_scale_rel, get_pkt.max_scale_rel);
+
+            let mut set_pkt: DisplayConfigSourceDpiScaleSet = std::mem::zeroed();
+            set_pkt.header.r#type = -4; // DISPLAYCONFIG_DEVICE_INFO_SET_DPI_SCALE
+            set_pkt.header.size = std::mem::size_of::<DisplayConfigSourceDpiScaleSet>() as u32;
+            set_pkt.header.adapterId = path.sourceInfo.adapterId;
+            set_pkt.header.id = path.sourceInfo.id;
+            set_pkt.scale_rel = rel;
+            let rc = DisplayConfigSetDeviceInfo(&set_pkt.header);
+            if rc == 0 {
+                return Ok(());
+            }
+            return Err(format!("Impostazione scala DPI {}% fallita ({})", target_pct, rc));
+        }
+    }
+    Err("Monitor non trovato".to_string())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NightLightState {
+    pub enabled: bool,
+    pub strength_pct: i32,
+}
+
+const NL_STATE_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\CloudStore\\Store\\DefaultAccount\\Current\\default$windows.data.bluelightreduction.bluelightreductionstate\\windows.data.bluelightreduction.bluelightreductionstate";
+const NL_SETTINGS_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\CloudStore\\Store\\DefaultAccount\\Current\\default$windows.data.bluelightreduction.settings\\windows.data.bluelightreduction.settings";
+
+fn read_reg_binary(subkey: &str, value_name: &str) -> Option<Vec<u8>> {
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+    };
+    let sk_w = utf16_z(subkey);
+    let vn_w = utf16_z(value_name);
+    unsafe {
+        let mut hkey: HKEY = std::ptr::null_mut();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, sk_w.as_ptr(), 0, KEY_READ, &mut hkey) != 0 {
+            return None;
+        }
+        let mut len: u32 = 0;
+        let mut kind: u32 = 0;
+        if RegQueryValueExW(
+            hkey,
+            vn_w.as_ptr(),
+            std::ptr::null_mut(),
+            &mut kind,
+            std::ptr::null_mut(),
+            &mut len,
+        ) != 0
+            || len == 0
+        {
+            let _ = RegCloseKey(hkey);
+            return None;
+        }
+        let mut buf = vec![0u8; len as usize];
+        let rc = RegQueryValueExW(
+            hkey,
+            vn_w.as_ptr(),
+            std::ptr::null_mut(),
+            &mut kind,
+            buf.as_mut_ptr(),
+            &mut len,
+        );
+        let _ = RegCloseKey(hkey);
+        if rc == 0 {
+            buf.truncate(len as usize);
+            Some(buf)
+        } else {
+            None
+        }
+    }
+}
+
+fn write_reg_binary(subkey: &str, value_name: &str, data: &[u8]) -> Result<(), String> {
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
+        REG_BINARY,
+    };
+    let sk_w = utf16_z(subkey);
+    let vn_w = utf16_z(value_name);
+    unsafe {
+        let mut hkey: HKEY = std::ptr::null_mut();
+        let rc = RegOpenKeyExW(HKEY_CURRENT_USER, sk_w.as_ptr(), 0, KEY_SET_VALUE, &mut hkey);
+        if rc != 0 {
+            return Err(format!("RegOpenKeyExW CloudStore failed ({})", rc));
+        }
+        let wrc = RegSetValueExW(
+            hkey,
+            vn_w.as_ptr(),
+            0,
+            REG_BINARY,
+            data.as_ptr(),
+            data.len() as u32,
+        );
+        let _ = RegCloseKey(hkey);
+        if wrc == 0 {
+            Ok(())
+        } else {
+            Err(format!("RegSetValueExW CloudStore failed ({})", wrc))
+        }
+    }
+}
+
+fn bump_cloudstore_timestamp(data: &mut [u8]) {
+    if data.len() >= 15 {
+        for i in 10..15 {
+            if data[i] != 0xFF {
+                data[i] = data[i].wrapping_add(1);
+                break;
+            }
+        }
+    }
+}
+
+pub fn parse_night_light_state_bytes(data: &[u8]) -> bool {
+    data.len() > 24 && data[23] == 0x10 && data[24] == 0x00
+}
+
+pub fn build_night_light_state_bytes(current: &[u8], enable: bool) -> Option<Vec<u8>> {
+    if current.len() < 25 {
+        return None;
+    }
+    let currently_on = parse_night_light_state_bytes(current);
+    let mut out = if enable == currently_on {
+        current.to_vec()
+    } else if enable {
+        let mut v = Vec::with_capacity(current.len() + 2);
+        v.extend_from_slice(&current[..23]);
+        v.push(0x10);
+        v.push(0x00);
+        v.extend_from_slice(&current[23..]);
+        if v.len() > 18 {
+            v[18] = v[18].saturating_add(2);
+        }
+        v
+    } else {
+        let mut v = Vec::with_capacity(current.len() - 2);
+        v.extend_from_slice(&current[..23]);
+        v.extend_from_slice(&current[25..]);
+        if v.len() > 18 {
+            v[18] = v[18].saturating_sub(2);
+        }
+        v
+    };
+    bump_cloudstore_timestamp(&mut out);
+    Some(out)
+}
+
+pub fn parse_night_light_strength_bytes(data: &[u8]) -> i32 {
+    for i in 0..data.len().saturating_sub(3) {
+        if data[i] == 0xCF && data[i + 1] == 0x28 {
+            let b0 = data[i + 2] as u32;
+            let b1 = data[i + 3] as u32;
+            let raw = (b0 & 0x7F) | ((b1 & 0x7F) << 7);
+            let kelvin = (raw / 2).clamp(1200, 6500);
+            let pct = (((6500 - kelvin) as f64) / (6500.0 - 1200.0) * 100.0).round() as i32;
+            return pct.clamp(0, 100);
+        }
+    }
+    40
+}
+
+pub fn build_night_light_strength_bytes(current: &[u8], strength_pct: i32) -> Option<Vec<u8>> {
+    let pct = strength_pct.clamp(0, 100) as f64;
+    let kelvin = (6500.0 - (pct / 100.0) * (6500.0 - 1200.0)).round() as u32;
+    let raw = kelvin * 2;
+    let b0 = ((raw & 0x7F) | 0x80) as u8;
+    let b1 = ((raw >> 7) & 0x7F) as u8;
+
+    let mut out = current.to_vec();
+    for i in 0..out.len().saturating_sub(3) {
+        if out[i] == 0xCF && out[i + 1] == 0x28 {
+            out[i + 2] = b0;
+            out[i + 3] = b1;
+            bump_cloudstore_timestamp(&mut out);
+            return Some(out);
+        }
+    }
+    None
+}
+
+pub fn get_windows_night_light() -> NightLightState {
+    let enabled = read_reg_binary(NL_STATE_SUBKEY, "Data")
+        .map(|b| parse_night_light_state_bytes(&b))
+        .unwrap_or(false);
+    let strength_pct = read_reg_binary(NL_SETTINGS_SUBKEY, "Data")
+        .map(|b| parse_night_light_strength_bytes(&b))
+        .unwrap_or(40);
+    NightLightState {
+        enabled,
+        strength_pct,
+    }
+}
+
+pub fn set_windows_night_light(enabled: bool, strength_pct: i32) -> Result<(), String> {
+    if let Some(cur_state) = read_reg_binary(NL_STATE_SUBKEY, "Data") {
+        if let Some(next) = build_night_light_state_bytes(&cur_state, enabled) {
+            write_reg_binary(NL_STATE_SUBKEY, "Data", &next)?;
+        }
+    }
+    if let Some(cur_set) = read_reg_binary(NL_SETTINGS_SUBKEY, "Data") {
+        if let Some(next) = build_night_light_strength_bytes(&cur_set, strength_pct) {
+            write_reg_binary(NL_SETTINGS_SUBKEY, "Data", &next)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn query_hdr_map() -> HashMap<String, (bool, bool)> {
     let mut map = HashMap::new();
     unsafe {
@@ -570,5 +919,32 @@ mod tests {
         });
         assert!(lifted[32] > base[32]);
         assert_eq!(lifted[255], 65535);
+    }
+
+    #[test]
+    fn night_light_cloudstore_roundtrip_matches_real_windows_blobs() {
+        let real_on = vec![
+            0x43, 0x42, 0x01, 0x00, 0x0A, 0x02, 0x01, 0x00, 0x2A, 0x06, 0xAB, 0xA4, 0xE5, 0xD0, 0x06,
+            0x2A, 0x2B, 0x0E, 0x15, 0x43, 0x42, 0x01, 0x00, 0x10, 0x00, 0xD0, 0x0A, 0x02, 0xC6, 0x14,
+            0xEF, 0x9A, 0xCC, 0x90, 0xF8, 0xE8, 0xBB, 0xEE, 0x01, 0x00, 0x00, 0x00, 0x00,
+        ];
+        assert!(parse_night_light_state_bytes(&real_on));
+        let turned_off = build_night_light_state_bytes(&real_on, false).unwrap();
+        assert!(!parse_night_light_state_bytes(&turned_off));
+        assert_eq!(turned_off.len(), 41);
+        let turned_on_again = build_night_light_state_bytes(&turned_off, true).unwrap();
+        assert!(parse_night_light_state_bytes(&turned_on_again));
+        assert_eq!(turned_on_again.len(), 43);
+
+        let real_settings = vec![
+            0x43, 0x42, 0x01, 0x00, 0x0A, 0x02, 0x01, 0x00, 0x2A, 0x06, 0xB8, 0xE7, 0xFE, 0xCF, 0x06,
+            0x2A, 0x2B, 0x0E, 0x19, 0x43, 0x42, 0x01, 0x00, 0xCA, 0x14, 0x0E, 0x15, 0x00, 0xCA, 0x1E,
+            0x0E, 0x07, 0x00, 0xCF, 0x28, 0xDC, 0x4C, 0xCA, 0x32, 0x00, 0xCA, 0x3C, 0x00, 0x00, 0x00,
+            0x00, 0x00,
+        ];
+        let pct = parse_night_light_strength_bytes(&real_settings);
+        assert!(pct > 25 && pct < 50);
+        let updated = build_night_light_strength_bytes(&real_settings, 80).unwrap();
+        assert!((parse_night_light_strength_bytes(&updated) - 80).abs() <= 1);
     }
 }
