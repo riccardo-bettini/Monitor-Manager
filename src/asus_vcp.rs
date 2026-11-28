@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Standardized + ASUS proprietary VCP opcodes used by ASUS TUF/ROG displays (verified on VG27WQ3B).
+#[allow(dead_code)]
 pub mod vcp {
     pub const FACTORY_RESET: u8 = 0x04;
     pub const COLOR_RESET: u8 = 0x08;
@@ -118,6 +119,7 @@ impl GameVisualMode {
         }
     }
 
+    #[allow(dead_code)]
     pub fn title_it(self) -> &'static str {
         match self {
             Self::AiVisual => "Modalità AI Visual",
@@ -133,6 +135,7 @@ impl GameVisualMode {
         }
     }
 
+    #[allow(dead_code)]
     pub fn title_en(self) -> &'static str {
         match self {
             Self::AiVisual => "AI Visual Mode",

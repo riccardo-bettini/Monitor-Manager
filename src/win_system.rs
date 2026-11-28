@@ -336,6 +336,7 @@ pub struct SnapWindowInfo {
     pub hwnd: isize,
     pub title: String,
     pub exe_name: String,
+    #[allow(dead_code)]
     pub rect: [i32; 4],
 }
 

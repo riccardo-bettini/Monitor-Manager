@@ -6,6 +6,7 @@ use crate::monitor_profiles::VcpValueOption;
 use crate::win_display::SoftwareLutSettings;
 use serde::{Deserialize, Serialize};
 
+#[allow(dead_code)]
 pub mod vcp {
     pub const FACTORY_RESET: u8 = 0x04;
     pub const BRIGHT_CONTRAST_RESET: u8 = 0x05;
@@ -188,6 +189,7 @@ impl AocMonitorState {
     }
 }
 
+#[allow(dead_code)]
 pub fn eco_label(vcp_val: u32) -> &'static str {
     match vcp_val {
         0x00 => "Standard",

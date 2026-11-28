@@ -1334,10 +1334,10 @@ export component AppWindow inherits Window {
     in-out property <bool> window-maximized: false;
 
     // Stato Auto-Updater GitHub
-    in-out property <string> app-version: "1.18";
-    in-out property <string> update-status-text: "Monitor Manager v1.18 (Universal Monitor Suite, ASUS TUF/ROG, AOC G-Menu & Native Laptop)";
+    in-out property <string> app-version: "1.19";
+    in-out property <string> update-status-text: "Monitor Manager v1.19 (Universal Monitor Suite, ASUS TUF/ROG, AOC G-Menu & Native Laptop)";
     in-out property <bool> update-available: false;
-    in-out property <string> latest-version: "1.18";
+    in-out property <string> latest-version: "1.19";
     in-out property <bool> update-checking: false;
     in-out property <bool> update-downloading: false;
     in-out property <bool> update-installing: false;
@@ -5236,10 +5236,10 @@ export component AppWindow inherits Window {
 }
 
 // ============================================================================
-// FINESTRA INSTALLER SETUP v1.18 (DARK MATTE TITANIUM & SPRING ANIMATIONS)
+// FINESTRA INSTALLER SETUP v1.19 (DARK MATTE TITANIUM & SPRING ANIMATIONS)
 // ============================================================================
 export component SetupWindow inherits Window {
-    title: "Installazione Monitor Manager v1.18";
+    title: "Installazione Monitor Manager v1.19";
     preferred-width: 520px;
     preferred-height: 430px;
     background: transparent;
@@ -5251,7 +5251,7 @@ export component SetupWindow inherits Window {
     in-out property <bool> installing: false;
     in-out property <bool> installed: false;
     in-out property <float> install-progress: 0.0;
-    in-out property <string> status-text: "Pronto per installare Monitor Manager v1.18 (Universal Monitor Suite, ASUS TUF/ROG, AOC G-Menu & Native Laptop)";
+    in-out property <string> status-text: "Pronto per installare Monitor Manager v1.19 (Universal Monitor Suite, ASUS TUF/ROG, AOC G-Menu & Native Laptop)";
     in-out property <string> install-path: "";
 
     callback start-install();
@@ -5284,7 +5284,7 @@ export component SetupWindow inherits Window {
                     alignment: center;
                     spacing: 4px;
                     Text {
-                        text: "Monitor Manager v1.18";
+                        text: "Monitor Manager v1.19";
                         color: #ffffff;
                         font-size: 20px;
                         font-weight: 700;
@@ -5393,7 +5393,7 @@ export component SetupWindow inherits Window {
                 border-radius: 8px;
                 background: root.installing ? #454b59 : #f05a46;
                 Text {
-                    text: root.installing ? "Installazione... \{Math.round(root.install-progress * 100)}%" : "Installa v1.18 Ora";
+                    text: root.installing ? "Installazione... \{Math.round(root.install-progress * 100)}%" : "Installa v1.19 Ora";
                     color: #ffffff;
                     font-size: 13px;
                     font-weight: 700;

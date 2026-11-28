@@ -51,6 +51,7 @@ impl Drop for ComGuard {
 #[derive(Debug, Clone)]
 pub struct WmiMonitorIdentity {
     pub instance_name: String,
+    #[allow(dead_code)]
     pub manufacturer: String,
     pub model: String,
     pub serial: String,

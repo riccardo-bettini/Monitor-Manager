@@ -340,6 +340,7 @@ pub struct AppTweakerRule {
 pub struct AiSceneMetrics {
     pub avg_luma: u8,         // 0..255
     pub dark_pixel_pct: u8,   // 0..100
+    #[allow(dead_code)]
     pub avg_saturation: u8,   // 0..100
     pub detected_scene: String,
     pub recommended_mode: i32, // GameVisualMode 1..=8
