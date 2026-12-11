@@ -137,8 +137,10 @@ impl WmiSession {
             let Ok(in_params) = in_sig.SpawnInstance(0) else {
                 return false;
             };
+            // WMI COM (IWbemClassObject::Put) mappa CIM_UINT32 a VT_I4 (i32),
+            // NON VT_UI4 (u32): passare u32 fallisce con WBEM_E_TYPE_MISMATCH (0x80041005).
             if in_params
-                .Put(w!("Timeout"), 0, &VARIANT::from(0u32), 0)
+                .Put(w!("Timeout"), 0, &VARIANT::from(0i32), 0)
                 .is_err()
             {
                 return false;
@@ -146,6 +148,9 @@ impl WmiSession {
             if in_params
                 .Put(w!("Brightness"), 0, &VARIANT::from(clamped), 0)
                 .is_err()
+                && in_params
+                    .Put(w!("Brightness"), 0, &VARIANT::from(clamped as i32), 0)
+                    .is_err()
             {
                 return false;
             }
@@ -179,6 +184,7 @@ impl WmiSession {
                             let inst = inst_bstr.to_string();
                             if target_instance.is_empty()
                                 || inst.eq_ignore_ascii_case(target_instance)
+                                || matches_device_path(&inst, target_instance)
                             {
                                 if self
                                     .services
@@ -523,6 +529,19 @@ mod tests {
                 assert!(p.current <= 100);
             }
             let _ids = query_wmi_identities();
+        }
+    }
+
+    #[test]
+    fn wmi_set_brightness_noop_succeeds_when_panel_present() {
+        let panels = query_wmi_panels();
+        if let Some(panel) = panels.first() {
+            let session = WmiSession::connect().expect("WmiSession::connect must succeed");
+            assert!(
+                session.set_brightness(&panel.instance_name, panel.current),
+                "WmiSetBrightness failed for {}",
+                panel.instance_name
+            );
         }
     }
 }

@@ -584,9 +584,8 @@ export component AocGameModeView inherits Rectangle {
         }
 
         if !show-advanced : VerticalLayout {
-            vertical-stretch: 1;
             spacing: 14px;
-            alignment: center;
+            alignment: start;
 
             // Riga 1: FPS, RTS, CORSA
             HorizontalLayout {
@@ -674,14 +673,12 @@ export component AocGameModeView inherits Rectangle {
 
         // Vista AVANZATE completa (Schermate 2 e 4)
         if show-advanced : AocCard {
-            vertical-stretch: 1;
             VerticalLayout {
                 padding: 14px;
                 spacing: 12px;
 
                 HorizontalLayout {
                     spacing: 14px;
-                    vertical-stretch: 1;
 
                     // Sub-sidebar slot G1 / G2 / G3 / PERSONALIZZA
                     VerticalLayout {
@@ -749,11 +746,9 @@ export component AocGameModeView inherits Rectangle {
                     }
 
                     // Colonna Destra: Colore + RGB, DCB Mod., Overdrive, Gamma
-                    ScrollView {
+                    VerticalLayout {
                         horizontal-stretch: 1.3;
-                        VerticalLayout {
-                            spacing: 10px;
-                            padding-right: 6px;
+                        spacing: 10px;
 
                             // COLORE (sRGB, Caldo, Normale, Freddo, RGB Utente)
                             Text { text: is-it ? "COLORE" : "COLOR"; color: #ffffff; font-size: 11.5px; font-weight: 800; }
@@ -825,7 +820,6 @@ export component AocGameModeView inherits Rectangle {
                                 AocRadioOption { horizontal-stretch: 1; label: "GAMMA2(2.0)"; selected: mon.aoc-gamma-mode == 1; accent: accent; clicked => { set-setting("gamma", 1); } }
                             }
                             AocRadioOption { label: "GAMMA3(2.4)"; selected: mon.aoc-gamma-mode == 2; accent: accent; clicked => { set-setting("gamma", 2); } }
-                        }
                     }
                 }
 
@@ -885,8 +879,7 @@ export component AocLowBlueView inherits Rectangle {
         }
 
         VerticalLayout {
-            vertical-stretch: 1;
-            alignment: center;
+            alignment: start;
             spacing: 14px;
 
             HorizontalLayout {
@@ -1009,11 +1002,9 @@ export component AocEcoView inherits Rectangle {
             export-profile => { root.export-profile(); }
         }
 
-        ScrollView {
-            vertical-stretch: 1;
-            VerticalLayout {
-                alignment: center;
-                spacing: 14px;
+        VerticalLayout {
+            alignment: start;
+            spacing: 14px;
 
                 HorizontalLayout {
                     alignment: center;
@@ -1088,7 +1079,6 @@ export component AocEcoView inherits Rectangle {
                     }
                 }
             }
-        }
 
         AocActionFooter {
             is-it: is-it;
@@ -1154,7 +1144,6 @@ export component AocDisplayView inherits Rectangle {
         // Griglia 3 colonne fedele alla schermata DISPLAY di AOC G-Menu
         HorizontalLayout {
             spacing: 12px;
-            vertical-stretch: 1;
 
             // COLONNA 1: Messaggi/USB/HDR + Risoluzione/Orientamento/Rapporto Immagine
             VerticalLayout {
@@ -1192,7 +1181,6 @@ export component AocDisplayView inherits Rectangle {
                 }
 
                 AocCard {
-                    vertical-stretch: 1;
                     VerticalLayout {
                         padding: 14px;
                         spacing: 10px;
@@ -1248,18 +1236,14 @@ export component AocDisplayView inherits Rectangle {
                             Text { text: is-it ? "RAPP. IMMAG." : "IMAGE RATIO"; color: #ffffff; font-size: 11.5px; font-weight: 800; vertical-alignment: center; }
                             AocBadge { label: "HW"; badge-color: mon.aoc-image-ratio-options.length > 0 ? #39d353 : #64748b; }
                         }
-                        ScrollView {
-                            vertical-stretch: 1;
-                            min-height: 70px;
-                            VerticalLayout {
-                                spacing: 4px;
-                                for opt in mon.aoc-image-ratio-options : AocPillButton {
-                                    height: 26px;
-                                    label: opt.label;
-                                    active: mon.aoc-image-ratio == opt.value;
-                                    accent: accent;
-                                    clicked => { set-image-ratio(opt.value); }
-                                }
+                        VerticalLayout {
+                            spacing: 4px;
+                            for opt in mon.aoc-image-ratio-options : AocPillButton {
+                                height: 26px;
+                                label: opt.label;
+                                active: mon.aoc-image-ratio == opt.value;
+                                accent: accent;
+                                clicked => { set-image-ratio(opt.value); }
                             }
                         }
                     }
@@ -1300,7 +1284,6 @@ export component AocDisplayView inherits Rectangle {
                 }
 
                 AocCard {
-                    vertical-stretch: 1;
                     VerticalLayout {
                         padding: 14px;
                         spacing: 10px;
@@ -1311,7 +1294,6 @@ export component AocDisplayView inherits Rectangle {
                         }
                         VerticalLayout {
                             spacing: 4px;
-                            vertical-stretch: 1;
                             for inp in mon.aoc-input-options : AocRadioOption {
                                 label: inp.label;
                                 selected: mon.input-source == inp.value;

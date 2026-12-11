@@ -895,10 +895,21 @@ impl DdcEngine {
             }
 
             if m.info.is_internal_wmi {
-                if let Some(panel) = wmi_panels.iter().find(|p| p.instance_name.eq_ignore_ascii_case(&m.info.wmi_instance)) {
-                    if m.info.brightness.current != panel.current {
-                        m.info.brightness.current = panel.current;
-                        changed = true;
+                let recently_written = now_epoch_ms()
+                    .saturating_sub(self.last_write_ms.load(Ordering::Relaxed))
+                    < 600;
+                if !recently_written {
+                    if let Some(panel) = wmi_panels.iter().find(|p| {
+                        p.instance_name.eq_ignore_ascii_case(&m.info.wmi_instance)
+                            || crate::wmi_brightness::matches_device_path(
+                                &p.instance_name,
+                                &m.info.wmi_instance,
+                            )
+                    }) {
+                        if m.info.brightness.current != panel.current {
+                            m.info.brightness.current = panel.current;
+                            changed = true;
+                        }
                     }
                 }
             }
@@ -1763,22 +1774,22 @@ fn enumerate_all_monitors() -> Vec<ManagedMonitor> {
         let mut used_wmi = vec![false; wmi_panels.len()];
 
         // Primo passaggio: abbinamento deterministico EDID device path <-> WMI InstanceName
+        // WmiMonitorBrightness espone esclusivamente i pannelli interni (eDP/LVDS), quindi
+        // il match deterministico ha precedenza anche se il driver GPU risponde in modo fittizio al DDC/CI.
         for (mon, edid_path) in &mut probed {
-            if !mon.info.brightness.supported {
-                if let Some((p_idx, panel)) = wmi_panels.iter().enumerate().find(|(idx, p)| {
-                    !used_wmi[*idx]
-                        && crate::wmi_brightness::matches_device_path(&p.instance_name, edid_path)
-                }) {
-                    used_wmi[p_idx] = true;
-                    mon.info.brightness = VcpFeatureState {
-                        code: VCP_BRIGHTNESS,
-                        supported: true,
-                        current: panel.current.min(panel.max.max(100)),
-                        max: panel.max.max(100),
-                    };
-                    mon.info.is_internal_wmi = true;
-                    mon.info.wmi_instance = panel.instance_name.clone();
-                }
+            if let Some((p_idx, panel)) = wmi_panels.iter().enumerate().find(|(idx, p)| {
+                !used_wmi[*idx]
+                    && crate::wmi_brightness::matches_device_path(&p.instance_name, edid_path)
+            }) {
+                used_wmi[p_idx] = true;
+                mon.info.brightness = VcpFeatureState {
+                    code: VCP_BRIGHTNESS,
+                    supported: true,
+                    current: panel.current.min(panel.max.max(100)),
+                    max: panel.max.max(100),
+                };
+                mon.info.is_internal_wmi = true;
+                mon.info.wmi_instance = panel.instance_name.clone();
             }
         }
 

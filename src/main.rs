@@ -105,18 +105,88 @@ fn get_window_hwnd_fallback() -> Option<windows_sys::Win32::Foundation::HWND> {
     }
 }
 
+static ACRYLIC_DESIRED: AtomicBool = AtomicBool::new(false);
+static IS_SIZING_OR_MOVING: AtomicBool = AtomicBool::new(false);
+
 fn is_windows_11_or_greater() -> bool {
-    #[repr(C)]
-    struct RtlOsVersionInfoW {
-        dw_os_version_info_size: u32,
-        dw_major_version: u32,
-        dw_minor_version: u32,
-        dw_build_number: u32,
-        dw_platform_id: u32,
-        sz_csd_version: [u16; 128],
+    static CACHED_WIN11: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CACHED_WIN11.get_or_init(|| {
+        #[repr(C)]
+        struct RtlOsVersionInfoW {
+            dw_os_version_info_size: u32,
+            dw_major_version: u32,
+            dw_minor_version: u32,
+            dw_build_number: u32,
+            dw_platform_id: u32,
+            sz_csd_version: [u16; 128],
+        }
+
+        type RtlGetVersionFn = unsafe extern "system" fn(*mut RtlOsVersionInfoW) -> i32;
+
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetModuleHandleA(lpModuleName: *const i8) -> isize;
+            fn GetProcAddress(hModule: isize, lpProcName: *const i8) -> *const std::ffi::c_void;
+        }
+
+        unsafe {
+            if let (Ok(dll), Ok(sym)) = (
+                std::ffi::CString::new("ntdll.dll"),
+                std::ffi::CString::new("RtlGetVersion"),
+            ) {
+                let h_nt = GetModuleHandleA(dll.as_ptr());
+                if h_nt != 0 {
+                    let proc = GetProcAddress(h_nt, sym.as_ptr());
+                    if !proc.is_null() {
+                        let rtl_get_version: RtlGetVersionFn = std::mem::transmute(proc);
+                        let mut info: RtlOsVersionInfoW = std::mem::zeroed();
+                        info.dw_os_version_info_size =
+                            std::mem::size_of::<RtlOsVersionInfoW>() as u32;
+                        if rtl_get_version(&mut info) == 0 {
+                            return info.dw_build_number >= 22000;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    })
+}
+
+/// Attiva/disattiva rapidamente solo il backdrop DWM Acrylic (senza `SWP_FRAMECHANGED`)
+/// per sospendere il blur costoso durante `WM_ENTERSIZEMOVE` e ripristinarlo su `WM_EXITSIZEMOVE`.
+unsafe fn set_window_backdrop_fast(hwnd: windows_sys::Win32::Foundation::HWND, enabled: bool) {
+    use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+
+    if is_windows_11_or_greater() {
+        // DWMSBT_TRANSIENTWINDOW = 3 (Acrylic sfocato), DWMSBT_NONE = 1 (nessun blur DWM)
+        let backdrop_type: u32 = if enabled { 3 } else { 1 };
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            38, // DWMWA_SYSTEMBACKDROP_TYPE
+            &backdrop_type as *const _ as *const _,
+            std::mem::size_of::<u32>() as u32,
+        );
+        return;
     }
 
-    type RtlGetVersionFn = unsafe extern "system" fn(*mut RtlOsVersionInfoW) -> i32;
+    #[repr(C)]
+    struct AccentPolicy {
+        accent_state: u32,
+        accent_flags: u32,
+        gradient_color: u32,
+        animation_id: u32,
+    }
+    #[repr(C)]
+    struct WindowCompositionAttributeData {
+        attribute: u32,
+        data: *mut std::ffi::c_void,
+        size_of_data: usize,
+    }
+    type SetWindowCompositionAttributeFn = unsafe extern "system" fn(
+        hwnd: windows_sys::Win32::Foundation::HWND,
+        data: *mut WindowCompositionAttributeData,
+    ) -> i32;
 
     #[link(name = "kernel32")]
     extern "system" {
@@ -124,27 +194,30 @@ fn is_windows_11_or_greater() -> bool {
         fn GetProcAddress(hModule: isize, lpProcName: *const i8) -> *const std::ffi::c_void;
     }
 
-    unsafe {
-        if let (Ok(dll), Ok(sym)) = (
-            std::ffi::CString::new("ntdll.dll"),
-            std::ffi::CString::new("RtlGetVersion"),
-        ) {
-            let h_nt = GetModuleHandleA(dll.as_ptr());
-            if h_nt != 0 {
-                let proc = GetProcAddress(h_nt, sym.as_ptr());
-                if !proc.is_null() {
-                    let rtl_get_version: RtlGetVersionFn = std::mem::transmute(proc);
-                    let mut info: RtlOsVersionInfoW = std::mem::zeroed();
-                    info.dw_os_version_info_size =
-                        std::mem::size_of::<RtlOsVersionInfoW>() as u32;
-                    if rtl_get_version(&mut info) == 0 {
-                        return info.dw_build_number >= 22000;
-                    }
-                }
+    if let (Ok(lib), Ok(fn_name)) = (
+        std::ffi::CString::new("user32.dll"),
+        std::ffi::CString::new("SetWindowCompositionAttribute"),
+    ) {
+        let h_user32 = GetModuleHandleA(lib.as_ptr());
+        if h_user32 != 0 {
+            let proc = GetProcAddress(h_user32, fn_name.as_ptr());
+            if !proc.is_null() {
+                let set_attr: SetWindowCompositionAttributeFn = std::mem::transmute(proc);
+                let mut policy = AccentPolicy {
+                    accent_state: if enabled { 4 /* ACCENT_ENABLE_ACRYLICBLURBEHIND */ } else { 0 },
+                    accent_flags: if enabled { 2 } else { 0 },
+                    gradient_color: if enabled { 0x99181c24 } else { 0 },
+                    animation_id: 0,
+                };
+                let mut data = WindowCompositionAttributeData {
+                    attribute: 19, // WCA_ACCENT_POLICY
+                    data: &mut policy as *mut _ as *mut std::ffi::c_void,
+                    size_of_data: std::mem::size_of::<AccentPolicy>(),
+                };
+                let _ = set_attr(hwnd, &mut data);
             }
         }
     }
-    false
 }
 
 /// Applica la vera trasparenza Acrylic di Windows (DWM) combinata con angoli arrotondati e drop-shadow.
@@ -156,6 +229,8 @@ fn set_window_acrylic(hwnd_opt: Option<windows_sys::Win32::Foundation::HWND>, en
         DWMWA_WINDOW_CORNER_PREFERENCE, DWM_BB_ENABLE, DWM_BLURBEHIND,
     };
     use windows_sys::Win32::UI::Controls::MARGINS;
+
+    ACRYLIC_DESIRED.store(enabled, Ordering::Release);
 
     let Some(hwnd) = hwnd_opt.or_else(get_window_hwnd_fallback) else {
         return;
@@ -199,14 +274,8 @@ fn set_window_acrylic(hwnd_opt: Option<windows_sys::Win32::Foundation::HWND>, en
             };
             let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
 
-            // DWMSBT_TRANSIENTWINDOW = 3 (Acrylic sfocato), DWMSBT_NONE = 1 (opaco)
-            let backdrop_type: u32 = if enabled { 3 } else { 1 };
-            let _ = DwmSetWindowAttribute(
-                hwnd,
-                38, // DWMWA_SYSTEMBACKDROP_TYPE
-                &backdrop_type as *const _ as *const _,
-                std::mem::size_of::<u32>() as u32,
-            );
+            let effective = enabled && !IS_SIZING_OR_MOVING.load(Ordering::Acquire);
+            set_window_backdrop_fast(hwnd, effective);
             use windows_sys::Win32::UI::WindowsAndMessaging::{
                 SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
             };
@@ -223,55 +292,8 @@ fn set_window_acrylic(hwnd_opt: Option<windows_sys::Win32::Foundation::HWND>, en
         }
 
         // 4. Fallback Windows 10 tramite SetWindowCompositionAttribute (user32.dll)
-        #[repr(C)]
-        struct AccentPolicy {
-            accent_state: u32,
-            accent_flags: u32,
-            gradient_color: u32,
-            animation_id: u32,
-        }
-        #[repr(C)]
-        struct WindowCompositionAttributeData {
-            attribute: u32,
-            data: *mut std::ffi::c_void,
-            size_of_data: usize,
-        }
-
-        type SetWindowCompositionAttributeFn = unsafe extern "system" fn(
-            hwnd: windows_sys::Win32::Foundation::HWND,
-            data: *mut WindowCompositionAttributeData,
-        ) -> i32;
-
-        #[link(name = "kernel32")]
-        extern "system" {
-            fn GetModuleHandleA(lpModuleName: *const i8) -> isize;
-            fn GetProcAddress(hModule: isize, lpProcName: *const i8) -> *const std::ffi::c_void;
-        }
-
-        if let (Ok(lib), Ok(fn_name)) = (
-            std::ffi::CString::new("user32.dll"),
-            std::ffi::CString::new("SetWindowCompositionAttribute"),
-        ) {
-            let h_user32 = GetModuleHandleA(lib.as_ptr());
-            if h_user32 != 0 {
-                let proc = GetProcAddress(h_user32, fn_name.as_ptr());
-                if !proc.is_null() {
-                    let set_attr: SetWindowCompositionAttributeFn = std::mem::transmute(proc);
-                    let mut policy = AccentPolicy {
-                        accent_state: if enabled { 4 /* ACCENT_ENABLE_ACRYLICBLURBEHIND */ } else { 0 },
-                        accent_flags: if enabled { 2 } else { 0 },
-                        gradient_color: if enabled { 0x99181c24 } else { 0 },
-                        animation_id: 0,
-                    };
-                    let mut data = WindowCompositionAttributeData {
-                        attribute: 19, // WCA_ACCENT_POLICY
-                        data: &mut policy as *mut _ as *mut std::ffi::c_void,
-                        size_of_data: std::mem::size_of::<AccentPolicy>(),
-                    };
-                    let _ = set_attr(hwnd, &mut data);
-                }
-            }
-        }
+        let effective = enabled && !IS_SIZING_OR_MOVING.load(Ordering::Acquire);
+        set_window_backdrop_fast(hwnd, effective);
     }
 }
 
@@ -328,11 +350,13 @@ fn hit_test_resize_border(
 
 fn install_borderless_resize_subclass(hwnd: windows_sys::Win32::Foundation::HWND) {
     use std::sync::atomic::{AtomicIsize, Ordering};
-    use windows_sys::Win32::Foundation::{LPARAM, LRESULT, RECT, WPARAM};
+    use windows_sys::Win32::Foundation::{LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
     use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallWindowProcW, DefWindowProcW, GetWindowLongPtrW, GetWindowRect, IsZoomed,
-        SetWindowLongPtrW, GWLP_WNDPROC, WM_NCHITTEST, WNDPROC,
+        SetWindowLongPtrW, GWLP_WNDPROC, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_MOVE, WM_NCHITTEST,
+        WNDPROC,
     };
 
     static PREV_WNDPROC: AtomicIsize = AtomicIsize::new(0);
@@ -358,6 +382,37 @@ fn install_borderless_resize_subclass(hwnd: windows_sys::Win32::Foundation::HWND
         } else {
             None
         };
+
+        if msg == WM_ENTERSIZEMOVE {
+            IS_SIZING_OR_MOVING.store(true, Ordering::Release);
+            if ACRYLIC_DESIRED.load(Ordering::Acquire) {
+                set_window_backdrop_fast(hwnd, false);
+            }
+        } else if msg == WM_EXITSIZEMOVE {
+            IS_SIZING_OR_MOVING.store(false, Ordering::Release);
+            if ACRYLIC_DESIRED.load(Ordering::Acquire) {
+                set_window_backdrop_fast(hwnd, true);
+            }
+            let ret = if let Some(f) = prev_proc {
+                CallWindowProcW(Some(f), hwnd, msg, wparam, lparam)
+            } else {
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            };
+            // Sincronizza winit/Slint una sola volta con la posizione finale reale al termine del drag
+            if let Some(f) = prev_proc {
+                let mut pt = POINT { x: 0, y: 0 };
+                if ClientToScreen(hwnd, &mut pt) != 0 {
+                    let packed =
+                        ((pt.x as i16 as u16) as u32) | (((pt.y as i16 as u16) as u32) << 16);
+                    let _ = CallWindowProcW(Some(f), hwnd, WM_MOVE, 0, packed as LPARAM);
+                }
+            }
+            return ret;
+        } else if msg == WM_MOVE && IS_SIZING_OR_MOVING.load(Ordering::Acquire) {
+            // Evita di inondare winit/Slint con centinaia di WindowEvent::Moved/sec (mouse 1000Hz)
+            // mentre Windows gestisce nativamente lo spostamento nel modal loop.
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
+        }
 
         if msg == WM_NCHITTEST && IsZoomed(hwnd) == 0 {
             let ret = if let Some(f) = prev_proc {
@@ -3758,6 +3813,9 @@ fn main() {
                 thread::sleep(std::time::Duration::from_millis(1500));
                 if sd_auto.load(Ordering::Relaxed) {
                     break;
+                }
+                if IS_SIZING_OR_MOVING.load(Ordering::Acquire) {
+                    continue;
                 }
                 tick_count = tick_count.wrapping_add(1);
 
