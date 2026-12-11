@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 
-const APP_VERSION: &str = "1.19";
+const APP_VERSION: &str = "1.21";
 const APP_NAME: &str = "Monitor Manager";
 const PAYLOAD_EXE: &[u8] = include_bytes!("../../target/release/monitor-manager.exe");
 
@@ -162,7 +162,9 @@ fn create_windows_shortcut(lnk_path: &Path, target_exe: &Path, icon_path: &Path,
         work_dir.display().to_string().replace('\'', "''"),
     );
 
+    use std::os::windows::process::CommandExt;
     let _ = Command::new("powershell")
+        .creation_flags(0x0800_0000)
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -268,9 +270,13 @@ where
     // Termina altre istanze in esecuzione dell'app, escludendo rigorosamente il processo dell'installer corrente
     let my_pid = std::process::id();
     let filter = format!("PID ne {}", my_pid);
-    let _ = Command::new("taskkill")
-        .args(["/F", "/FI", &filter, "/IM", "monitor-manager.exe"])
-        .output();
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("taskkill")
+            .creation_flags(0x0800_0000)
+            .args(["/F", "/FI", &filter, "/IM", "monitor-manager.exe"])
+            .output();
+    }
 
     // Breve pausa per assicurarsi che i file handle siano stati rilasciati da Windows
     thread::sleep(std::time::Duration::from_millis(300));
@@ -315,8 +321,61 @@ where
 
     on_progress(0.95, "Registrazione impostazioni Windows...");
     register_uninstaller_and_autostart(&install_dir, &exe_path, &icon_path, options.autostart);
+    sync_settings_autostart(options.autostart);
     on_progress(1.0, "Installazione completata!");
     Ok(exe_path)
+}
+
+fn has_existing_autostart() -> bool {
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+    };
+    let run_key: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Run\0"
+        .encode_utf16()
+        .collect();
+    let val_name: Vec<u16> = "MonitorManager\0".encode_utf16().collect();
+    unsafe {
+        let mut hrun: HKEY = std::ptr::null_mut();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, run_key.as_ptr(), 0, KEY_READ, &mut hrun) == 0
+            && !hrun.is_null()
+        {
+            let mut kind: u32 = 0;
+            let mut size: u32 = 0;
+            let exists = RegQueryValueExW(
+                hrun,
+                val_name.as_ptr(),
+                std::ptr::null_mut(),
+                &mut kind,
+                std::ptr::null_mut(),
+                &mut size,
+            ) == 0;
+            let _ = RegCloseKey(hrun);
+            return exists;
+        }
+    }
+    false
+}
+
+fn sync_settings_autostart(autostart: bool) {
+    let Ok(appdata) = env::var("APPDATA") else {
+        return;
+    };
+    let dir = PathBuf::from(appdata).join("MonitorManager");
+    let _ = fs::create_dir_all(&dir);
+    let path = dir.join("settings.json");
+    if let Ok(content) = fs::read_to_string(&path) {
+        if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&content) {
+            if let Some(obj) = val.as_object_mut() {
+                obj.insert(
+                    "start_with_windows".to_string(),
+                    serde_json::Value::Bool(autostart),
+                );
+                if let Ok(json) = serde_json::to_string_pretty(&val) {
+                    let _ = fs::write(&path, json);
+                }
+            }
+        }
+    }
 }
 
 fn main() {
@@ -328,13 +387,14 @@ fn main() {
         let opts = InstallOptions {
             desktop_shortcut: true,
             start_menu_shortcut: true,
-            autostart: false,
+            autostart: has_existing_autostart(),
         };
         let _ = perform_installation(&opts, |_, _| {});
         return;
     }
 
     let ui = SetupWindow::new().expect("Errore avvio finestra Setup Slint");
+    ui.set_app_version(SharedString::from(APP_VERSION));
     ui.set_install_path(SharedString::from(
         get_install_dir().display().to_string().as_str(),
     ));

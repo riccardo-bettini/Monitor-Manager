@@ -298,19 +298,21 @@ pub fn query_wmi_panels() -> Vec<WmiBrightnessPanel> {
 
 unsafe fn decode_wmi_u16_array(v: &VARIANT) -> String {
     use windows::Win32::System::Ole::{
-        SafeArrayAccessData, SafeArrayGetLBound, SafeArrayGetUBound, SafeArrayUnaccessData,
+        SafeArrayAccessData, SafeArrayGetDim, SafeArrayGetLBound, SafeArrayGetUBound,
+        SafeArrayUnaccessData,
     };
 
     let raw = v.as_raw();
     let vt = raw.Anonymous.Anonymous.vt;
     const VT_ARRAY_FLAG: u16 = 0x2000;
-    if (vt & VT_ARRAY_FLAG) == 0 {
+    const VT_BYREF_FLAG: u16 = 0x4000;
+    if (vt & VT_ARRAY_FLAG) == 0 || (vt & VT_BYREF_FLAG) != 0 {
         return String::new();
     }
     let elem_vt = vt & !VT_ARRAY_FLAG;
     let psa = raw.Anonymous.Anonymous.Anonymous.parray
         as *const windows::Win32::System::Com::SAFEARRAY;
-    if psa.is_null() {
+    if psa.is_null() || SafeArrayGetDim(psa) != 1 {
         return String::new();
     }
 
@@ -323,10 +325,11 @@ unsafe fn decode_wmi_u16_array(v: &VARIANT) -> String {
     if ub < lb {
         return String::new();
     }
-    let count = (ub - lb + 1) as usize;
-    if count == 0 || count > 256 {
+    let count_i64 = (ub as i64) - (lb as i64) + 1;
+    if count_i64 <= 0 || count_i64 > 256 {
         return String::new();
     }
+    let count = count_i64 as usize;
 
     let mut data_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
     if SafeArrayAccessData(psa, &mut data_ptr).is_err() || data_ptr.is_null() {
@@ -433,46 +436,59 @@ pub fn spawn_wmi_brightness_watcher<F>(
     std::thread::Builder::new()
         .name("wmi-brightness-watch".into())
         .spawn(move || {
-            let Some(session) = WmiSession::connect() else {
-                return;
-            };
-            unsafe {
-                let Ok(enumerator) = session.services.ExecNotificationQuery(
-                    &BSTR::from("WQL"),
-                    &BSTR::from("SELECT InstanceName, Brightness FROM WmiMonitorBrightnessEvent"),
-                    WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
-                    None,
-                ) else {
-                    return;
+            let mut backoff_ms = 1000u64;
+            while !shutdown.load(Ordering::Relaxed) {
+                let Some(session) = WmiSession::connect() else {
+                    std::thread::sleep(std::time::Duration::from_millis(backoff_ms));
+                    backoff_ms = (backoff_ms * 2).min(10000);
+                    continue;
                 };
+                unsafe {
+                    let Ok(enumerator) = session.services.ExecNotificationQuery(
+                        &BSTR::from("WQL"),
+                        &BSTR::from("SELECT InstanceName, Brightness FROM WmiMonitorBrightnessEvent"),
+                        WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
+                        None,
+                    ) else {
+                        std::thread::sleep(std::time::Duration::from_millis(backoff_ms));
+                        backoff_ms = (backoff_ms * 2).min(10000);
+                        continue;
+                    };
+                    backoff_ms = 1000;
 
-                while !shutdown.load(Ordering::Relaxed) {
-                    let mut objs: [Option<IWbemClassObject>; 1] = [None];
-                    let mut returned = 0u32;
-                    let hr = enumerator.Next(1000, &mut objs, &mut returned);
-                    if shutdown.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    if hr.is_ok() && returned > 0 {
-                        if let Some(obj) = objs[0].take() {
-                            let mut v_inst = VARIANT::default();
-                            let mut v_bri = VARIANT::default();
-                            if obj.Get(w!("InstanceName"), 0, &mut v_inst, None, None).is_ok()
-                                && obj.Get(w!("Brightness"), 0, &mut v_bri, None, None).is_ok()
-                            {
-                                let lvl_opt: Result<u32, ()> = u32::try_from(&v_bri)
-                                    .or_else(|_| i32::try_from(&v_bri).map(|v| v.max(0) as u32))
-                                    .map_err(|_| ())
-                                    .or_else(|_| {
-                                        let raw = v_bri.as_raw();
-                                        if raw.Anonymous.Anonymous.vt == 17 {
-                                            Ok(raw.Anonymous.Anonymous.Anonymous.bVal as u32)
-                                        } else {
-                                            Err(())
-                                        }
-                                    });
-                                if let (Ok(inst), Ok(lvl)) = (BSTR::try_from(&v_inst), lvl_opt) {
-                                    on_change(inst.to_string(), lvl.min(100));
+                    while !shutdown.load(Ordering::Relaxed) {
+                        let mut objs: [Option<IWbemClassObject>; 1] = [None];
+                        let mut returned = 0u32;
+                        let hr = enumerator.Next(1000, &mut objs, &mut returned);
+                        if shutdown.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        if hr.is_err() {
+                            std::thread::sleep(std::time::Duration::from_millis(backoff_ms));
+                            backoff_ms = (backoff_ms * 2).min(10000);
+                            break;
+                        }
+                        if returned > 0 {
+                            if let Some(obj) = objs[0].take() {
+                                let mut v_inst = VARIANT::default();
+                                let mut v_bri = VARIANT::default();
+                                if obj.Get(w!("InstanceName"), 0, &mut v_inst, None, None).is_ok()
+                                    && obj.Get(w!("Brightness"), 0, &mut v_bri, None, None).is_ok()
+                                {
+                                    let lvl_opt: Result<u32, ()> = u32::try_from(&v_bri)
+                                        .or_else(|_| i32::try_from(&v_bri).map(|v| v.max(0) as u32))
+                                        .map_err(|_| ())
+                                        .or_else(|_| {
+                                            let raw = v_bri.as_raw();
+                                            if raw.Anonymous.Anonymous.vt == 17 {
+                                                Ok(raw.Anonymous.Anonymous.Anonymous.bVal as u32)
+                                            } else {
+                                                Err(())
+                                            }
+                                        });
+                                    if let (Ok(inst), Ok(lvl)) = (BSTR::try_from(&v_inst), lvl_opt) {
+                                        on_change(inst.to_string(), lvl.min(100));
+                                    }
                                 }
                             }
                         }

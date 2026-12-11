@@ -162,7 +162,8 @@ pub fn query_asus_panel_overdrive() -> Option<bool> {
 pub fn set_asus_panel_overdrive(enabled: bool) -> Result<(), String> {
     let val = if enabled { 1 } else { 0 };
     match call_atk_acpi(&build_atk_devs_packet(DEV_PANEL_OVERDRIVE, val)) {
-        Some(_) => Ok(()),
+        Some(res) if res != 0 => Ok(()),
+        Some(_) => Err("ASUS ATKACPI ha rifiutato il comando Panel Overdrive".to_string()),
         None => Err("Interfaccia ASUS ATKACPI non accessibile".to_string()),
     }
 }
@@ -170,8 +171,9 @@ pub fn set_asus_panel_overdrive(enabled: bool) -> Result<(), String> {
 pub fn detect_asus_laptop_info() -> AsusLaptopInfo {
     let mfr = read_bios_string("SystemManufacturer").to_uppercase();
     let prod = read_bios_string("SystemProductName");
-    let is_asus_laptop = mfr.contains("ASUSTEK") || mfr.contains("ASUS");
-    let (panel_overdrive_supported, panel_overdrive_enabled) = if is_asus_laptop {
+    let is_asus_mfr = mfr.contains("ASUSTEK") || mfr.contains("ASUS");
+    let has_internal_wmi = !crate::wmi_brightness::query_wmi_panels().is_empty();
+    let (panel_overdrive_supported, panel_overdrive_enabled) = if is_asus_mfr && has_internal_wmi {
         match query_asus_panel_overdrive() {
             Some(en) => (true, en),
             None => (false, false),
@@ -179,6 +181,7 @@ pub fn detect_asus_laptop_info() -> AsusLaptopInfo {
     } else {
         (false, false)
     };
+    let is_asus_laptop = is_asus_mfr && (has_internal_wmi || panel_overdrive_supported);
     AsusLaptopInfo {
         is_asus_laptop,
         model_name: prod,

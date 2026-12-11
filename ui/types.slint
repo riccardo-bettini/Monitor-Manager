@@ -156,29 +156,11 @@ export struct UiMonitor {
     input-options: [UiVcpOption],
 }
 
-export struct UiWindowEntry {
-    hwnd-str: string,
-    title: string,
-    exe-name: string,
-}
-
 export struct UiHotkeyItem {
     id: int,
     action: string,
     label-it: string,
     label-en: string,
     shortcut: string,
-    enabled: bool,
-}
-
-export struct UiAppRule {
-    index: int,
-    exe-name: string,
-    display-name: string,
-    gamevisual-mode: int,
-    brightness: int,
-    blue-light: int,
-    variable-od: int,
-    shadow-boost: int,
     enabled: bool,
 }

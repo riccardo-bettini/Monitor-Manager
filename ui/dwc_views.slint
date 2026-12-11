@@ -1,5 +1,43 @@
-import { ScrollView, LineEdit } from "std-widgets.slint";
-import { UiMonitor, UiWindowEntry, UiHotkeyItem, UiAppRule } from "types.slint";
+import { ScrollView } from "std-widgets.slint";
+import { UiMonitor, UiHotkeyItem } from "types.slint";
+
+component DwcDarkInput inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder-text;
+    in property <color> accent: #d4a86c;
+    callback accepted;
+
+    height: 32px;
+    border-radius: 7px;
+    background: #14161c;
+    border-width: 1px;
+    border-color: ti.has-focus ? accent : #2e3342;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        ti := TextInput {
+            horizontal-stretch: 1;
+            text <=> root.text;
+            color: #eef1f7;
+            font-size: 12px;
+            vertical-alignment: center;
+            single-line: true;
+            accepted => { root.accepted(); }
+        }
+    }
+
+    if root.text == "" && root.placeholder-text != "" : Text {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        text: root.placeholder-text;
+        color: #6b7385;
+        font-size: 11.5px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
 
 component DwcCard inherits Rectangle {
     background: #181a20;
@@ -16,7 +54,7 @@ component DwcButton inherits Rectangle {
     callback clicked;
 
     height: 30px;
-    min-width: 78px;
+    min-width: 36px;
     border-radius: 15px;
     border-width: 1px;
     border-color: !enabled ? #23262f : (active ? accent : (ta.has-hover ? #4d5364 : #343947));
@@ -26,15 +64,19 @@ component DwcButton inherits Rectangle {
     animate background { duration: 120ms; }
     animate border-color { duration: 120ms; }
 
-    Text {
-        text: label;
-        color: active ? accent : #e7e9ee;
-        font-size: 11px;
-        font-weight: 600;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        x: 12px;
-        width: parent.width - 24px;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: center;
+        Text {
+            text: label;
+            color: active ? accent : #e7e9ee;
+            font-size: 11px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
     }
 
     ta := TouchArea {
@@ -81,7 +123,7 @@ component DwcToggleRow inherits Rectangle {
                 width: 14px;
                 height: 14px;
                 border-radius: 7px;
-                background: checked ? #f7e6cb : #8e96a8;
+                background: checked ? #ffffff : #8e96a8;
                 animate x { duration: 140ms; easing: ease-out; }
             }
 
@@ -96,28 +138,31 @@ component DwcToggleRow inherits Rectangle {
 
 component DwcSliderRow inherits Rectangle {
     in property <string> title;
-    in-out property <int> value: 50;
+    in property <int> value: 50;
     in property <int> maximum: 100;
     in property <int> step: 1;
     in property <bool> enabled: true;
     in property <color> track-color: #d4a86c;
-    in property <color> thumb-color: #f3dfc1;
+    in property <color> thumb-color: #ffffff;
     callback changed(int);
 
     height: 34px;
     opacity: enabled ? 1.0 : 0.38;
 
+    property <bool> is-dragging: false;
+    property <int> drag-val: 50;
+    property <int> effective-val: root.is-dragging ? root.drag-val : root.value;
     property <int> safe-max: Math.max(1, maximum);
-    property <int> clamped: Math.max(0, Math.min(safe-max, value));
+    property <int> clamped: Math.max(0, Math.min(safe-max, effective-val));
 
     HorizontalLayout {
-        spacing: 10px;
+        spacing: 8px;
 
         Text {
             text: title;
             color: #dde0e7;
             font-size: 12px;
-            width: 138px;
+            width: 110px;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -165,14 +210,18 @@ component DwcSliderRow inherits Rectangle {
                     let ratio = Math.max(0.0, Math.min(1.0, (px - 7px) / Math.max(1px, parent.width - 14px)));
                     let raw = Math.round(ratio * safe-max);
                     let stepped = Math.min(safe-max, Math.round(raw / Math.max(1, step)) * Math.max(1, step));
-                    if (stepped != value) {
-                        value = stepped;
+                    if (stepped != root.effective-val) {
+                        root.drag-val = stepped;
                         changed(stepped);
                     }
                 }
                 pointer-event(ev) => {
                     if (ev.kind == PointerEventKind.down) {
+                        root.is-dragging = true;
+                        root.drag-val = root.value;
                         apply-x(self.mouse-x);
+                    } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                        root.is-dragging = false;
                     }
                 }
                 moved => {
@@ -213,14 +262,15 @@ component DwcChipSelector inherits Rectangle {
             text: title;
             color: #dde0e7;
             font-size: 12px;
-            width: 112px;
+            width: 96px;
             vertical-alignment: center;
             overflow: elide;
         }
         HorizontalLayout {
-            spacing: 6px;
+            spacing: 4px;
             horizontal-stretch: 1;
             for lbl[idx] in labels : Rectangle {
+                horizontal-stretch: 1;
                 height: 26px;
                 y: (parent.height - self.height) / 2;
                 border-radius: 6px;
@@ -230,13 +280,18 @@ component DwcChipSelector inherits Rectangle {
                 border-color: is-sel ? accent : (cta.has-hover ? #4d5364 : #2c313d);
                 background: is-sel ? accent.with-alpha(0.22) : #14161c;
                 animate background { duration: 110ms; }
-                Text {
-                    text: lbl;
-                    color: is-sel ? accent : #cfd4df;
-                    font-size: 11px;
-                    font-weight: is-sel ? 700 : 500;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                HorizontalLayout {
+                    padding-left: 4px;
+                    padding-right: 4px;
+                    Text {
+                        text: lbl;
+                        color: is-sel ? accent : #cfd4df;
+                        font-size: 10.5px;
+                        font-weight: is-sel ? 700 : 500;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
                 }
                 cta := TouchArea {
                     enabled: root.enabled;
@@ -256,35 +311,31 @@ component GameVisualModeCard inherits Rectangle {
     in property <color> accent: #d4a86c;
     callback clicked;
 
-    width: 82px;
+    horizontal-stretch: 1;
+    min-width: 56px;
     height: 76px;
     border-radius: 8px;
     border-width: 1px;
-    border-color: selected ? accent : (mta.has-hover ? #565d70 : #3a342a);
-    background: selected ? accent : (mta.has-hover ? #25221c : #1d1a16);
+    border-color: selected ? accent : (mta.has-hover ? #565d70 : #2c313d);
+    background: selected ? accent : (mta.has-hover ? #232732 : #191c24);
     opacity: enabled ? 1.0 : 0.45;
     animate background { duration: 120ms; }
     animate border-color { duration: 120ms; }
 
-    property <color> fg: selected ? #171410 : accent;
+    property <color> fg: selected ? #ffffff : accent;
 
     VerticalLayout {
-        padding: 8px;
+        padding: 6px;
         spacing: 6px;
         alignment: center;
 
         Rectangle {
             width: 34px;
             height: 28px;
-            x: (parent.width - self.width) / 2 - 8px;
+            x: (parent.width - self.width) / 2;
             background: transparent;
 
             // Mode distinct badge / icon graphic
-            if mode-idx == 0 : Rectangle {
-                width: 30px; height: 22px; x: 2px; y: 3px;
-                border-radius: 3px; border-width: 1.5px; border-color: fg;
-                Text { text: "AI"; color: fg; font-size: 10px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
-            }
             if mode-idx == 1 : Rectangle {
                 width: 24px; height: 24px; x: 5px; y: 2px;
                 border-radius: 12px; border-width: 1.5px; border-color: fg;
@@ -301,7 +352,7 @@ component GameVisualModeCard inherits Rectangle {
                 width: 30px; height: 22px; x: 2px; y: 3px;
                 border-radius: 3px; border-width: 1.5px; border-color: fg;
                 Rectangle { width: 30px; height: 6px; y: 0; background: fg.with-alpha(0.28); border-color: fg; border-width: 1px; }
-                Text { text: "24p"; color: fg; font-size: 8px; font-weight: 700; y: 7px; horizontal-alignment: center; }
+                Text { text: "24p"; color: fg; font-size: 8px; font-weight: 700; width: parent.width; y: 7px; horizontal-alignment: center; }
             }
             if mode-idx == 4 : Rectangle {
                 width: 30px; height: 22px; x: 2px; y: 3px;
@@ -380,11 +431,10 @@ export component GameVisualView inherits Rectangle {
     callback set-setting(string, int);
 
     property <bool> show-info-popup: false;
-    property <bool> mode-page-second: mon.gamevisual-mode >= 6;
+    property <bool> mode-page-second: mon.gamevisual-mode >= 8;
     property <bool> controls-unlocked: !power-saving-mode;
 
     function mode-title(m: int) -> string {
-        if (m == 0) { return is-it ? "Modalità AI Visual" : "AI Visual Mode"; }
         if (m == 1) { return is-it ? "Modalità RTS/RPG" : "RTS/RPG Mode"; }
         if (m == 2) { return is-it ? "Modalità FPS" : "FPS Mode"; }
         if (m == 3) { return is-it ? "Modalità Cinema" : "Cinema Mode"; }
@@ -441,29 +491,29 @@ export component GameVisualView inherits Rectangle {
             }
 
             if !mode-page-second : HorizontalLayout {
-                spacing: 8px;
+                spacing: 6px;
                 horizontal-stretch: 1;
-                GameVisualModeCard { mode-idx: 0; label: "AI Visual"; selected: mon.gamevisual-mode == 0; enabled: controls-unlocked; accent: accent; clicked => { select-mode(0); } }
-                GameVisualModeCard { mode-idx: 1; label: "RTS/RPG"; selected: mon.gamevisual-mode == 1; enabled: controls-unlocked; accent: accent; clicked => { select-mode(1); } }
-                GameVisualModeCard { mode-idx: 2; label: "FPS"; selected: mon.gamevisual-mode == 2; enabled: controls-unlocked; accent: accent; clicked => { select-mode(2); } }
-                GameVisualModeCard { mode-idx: 3; label: "CINEMA"; selected: mon.gamevisual-mode == 3; enabled: controls-unlocked; accent: accent; clicked => { select-mode(3); } }
-                GameVisualModeCard { mode-idx: 4; label: is-it ? "Scenario" : "Scenery"; selected: mon.gamevisual-mode == 4; enabled: controls-unlocked; accent: accent; clicked => { select-mode(4); } }
-                GameVisualModeCard { mode-idx: 5; label: is-it ? "Gara" : "Racing"; selected: mon.gamevisual-mode == 5; enabled: controls-unlocked; accent: accent; clicked => { select-mode(5); } }
-                GameVisualModeCard { mode-idx: 6; label: "sRGB"; selected: mon.gamevisual-mode == 6; enabled: controls-unlocked; accent: accent; clicked => { select-mode(6); } }
-                GameVisualModeCard { mode-idx: 7; label: "MOBA"; selected: mon.gamevisual-mode == 7; enabled: controls-unlocked; accent: accent; clicked => { select-mode(7); } }
+                GameVisualModeCard { mode-idx: 1; label: "RTS/RPG"; selected: mon.gamevisual-mode == 1; enabled: controls-unlocked && mon.gamevisual-sup && mon.ddc-supported; accent: accent; clicked => { select-mode(1); } }
+                GameVisualModeCard { mode-idx: 2; label: "FPS"; selected: mon.gamevisual-mode == 2; enabled: controls-unlocked && mon.gamevisual-sup && mon.ddc-supported; accent: accent; clicked => { select-mode(2); } }
+                GameVisualModeCard { mode-idx: 3; label: "CINEMA"; selected: mon.gamevisual-mode == 3; enabled: controls-unlocked && mon.gamevisual-sup && mon.ddc-supported; accent: accent; clicked => { select-mode(3); } }
+                GameVisualModeCard { mode-idx: 4; label: is-it ? "Scenario" : "Scenery"; selected: mon.gamevisual-mode == 4; enabled: controls-unlocked && mon.gamevisual-sup && mon.ddc-supported; accent: accent; clicked => { select-mode(4); } }
+                GameVisualModeCard { mode-idx: 5; label: is-it ? "Gara" : "Racing"; selected: mon.gamevisual-mode == 5; enabled: controls-unlocked && mon.gamevisual-sup && mon.ddc-supported; accent: accent; clicked => { select-mode(5); } }
+                GameVisualModeCard { mode-idx: 6; label: "sRGB"; selected: mon.gamevisual-mode == 6; enabled: controls-unlocked && mon.gamevisual-sup && mon.ddc-supported; accent: accent; clicked => { select-mode(6); } }
+                GameVisualModeCard { mode-idx: 7; label: "MOBA"; selected: mon.gamevisual-mode == 7; enabled: controls-unlocked && mon.gamevisual-sup && mon.ddc-supported; accent: accent; clicked => { select-mode(7); } }
+                GameVisualModeCard { mode-idx: 8; label: is-it ? "Utente" : "User"; selected: mon.gamevisual-mode == 8; enabled: controls-unlocked && mon.gamevisual-sup && mon.ddc-supported; accent: accent; clicked => { select-mode(8); } }
             }
 
             if mode-page-second : HorizontalLayout {
-                spacing: 8px;
+                spacing: 6px;
                 horizontal-stretch: 1;
-                GameVisualModeCard { mode-idx: 2; label: "FPS"; selected: mon.gamevisual-mode == 2; enabled: controls-unlocked; accent: accent; clicked => { select-mode(2); } }
-                GameVisualModeCard { mode-idx: 3; label: "CINEMA"; selected: mon.gamevisual-mode == 3; enabled: controls-unlocked; accent: accent; clicked => { select-mode(3); } }
-                GameVisualModeCard { mode-idx: 4; label: is-it ? "Scenario" : "Scenery"; selected: mon.gamevisual-mode == 4; enabled: controls-unlocked; accent: accent; clicked => { select-mode(4); } }
-                GameVisualModeCard { mode-idx: 5; label: is-it ? "Gara" : "Racing"; selected: mon.gamevisual-mode == 5; enabled: controls-unlocked; accent: accent; clicked => { select-mode(5); } }
-                GameVisualModeCard { mode-idx: 6; label: "sRGB"; selected: mon.gamevisual-mode == 6; enabled: controls-unlocked; accent: accent; clicked => { select-mode(6); } }
-                GameVisualModeCard { mode-idx: 7; label: "MOBA"; selected: mon.gamevisual-mode == 7; enabled: controls-unlocked; accent: accent; clicked => { select-mode(7); } }
-                GameVisualModeCard { mode-idx: 8; label: is-it ? "Utente" : "User"; selected: mon.gamevisual-mode == 8; enabled: controls-unlocked; accent: accent; clicked => { select-mode(8); } }
-                GameVisualModeCard { mode-idx: 9; label: "HDR"; selected: mon.gamevisual-mode == 9; enabled: controls-unlocked; accent: accent; clicked => { select-mode(9); } }
+                GameVisualModeCard { mode-idx: 2; label: "FPS"; selected: mon.gamevisual-mode == 2; enabled: controls-unlocked && mon.gamevisual-sup && mon.ddc-supported; accent: accent; clicked => { select-mode(2); } }
+                GameVisualModeCard { mode-idx: 3; label: "CINEMA"; selected: mon.gamevisual-mode == 3; enabled: controls-unlocked && mon.gamevisual-sup && mon.ddc-supported; accent: accent; clicked => { select-mode(3); } }
+                GameVisualModeCard { mode-idx: 4; label: is-it ? "Scenario" : "Scenery"; selected: mon.gamevisual-mode == 4; enabled: controls-unlocked && mon.gamevisual-sup && mon.ddc-supported; accent: accent; clicked => { select-mode(4); } }
+                GameVisualModeCard { mode-idx: 5; label: is-it ? "Gara" : "Racing"; selected: mon.gamevisual-mode == 5; enabled: controls-unlocked && mon.gamevisual-sup && mon.ddc-supported; accent: accent; clicked => { select-mode(5); } }
+                GameVisualModeCard { mode-idx: 6; label: "sRGB"; selected: mon.gamevisual-mode == 6; enabled: controls-unlocked && mon.gamevisual-sup && mon.ddc-supported; accent: accent; clicked => { select-mode(6); } }
+                GameVisualModeCard { mode-idx: 7; label: "MOBA"; selected: mon.gamevisual-mode == 7; enabled: controls-unlocked && mon.gamevisual-sup && mon.ddc-supported; accent: accent; clicked => { select-mode(7); } }
+                GameVisualModeCard { mode-idx: 8; label: is-it ? "Utente" : "User"; selected: mon.gamevisual-mode == 8; enabled: controls-unlocked && mon.gamevisual-sup && mon.ddc-supported; accent: accent; clicked => { select-mode(8); } }
+                GameVisualModeCard { mode-idx: 9; label: "HDR"; selected: mon.gamevisual-mode == 9; enabled: controls-unlocked && mon.gamevisual-sup && mon.ddc-supported; accent: accent; clicked => { select-mode(9); } }
             }
 
             Rectangle {
@@ -538,7 +588,7 @@ export component GameVisualView inherits Rectangle {
                             DwcSliderRow {
                                 title: is-it ? "Luminosità" : "Brightness";
                                 value: mon.brightness;
-                                maximum: Math.max(100, mon.brightness-max);
+                                maximum: mon.brightness-max > 0 ? mon.brightness-max : 100;
                                 enabled: mon.brightness-sup || mon.is-internal-wmi;
                                 track-color: accent;
                                 changed(v) => { set-setting("brightness", v); }
@@ -546,7 +596,7 @@ export component GameVisualView inherits Rectangle {
                             DwcSliderRow {
                                 title: is-it ? "Contrasto" : "Contrast";
                                 value: mon.contrast;
-                                maximum: Math.max(100, mon.contrast-max);
+                                maximum: mon.contrast-max > 0 ? mon.contrast-max : 100;
                                 enabled: controls-unlocked && mon.contrast-sup;
                                 track-color: accent;
                                 changed(v) => { set-setting("contrast", v); }
@@ -570,7 +620,7 @@ export component GameVisualView inherits Rectangle {
                             DwcSliderRow {
                                 title: "Vivid Pixel";
                                 value: mon.vivid-pixel;
-                                maximum: Math.max(100, mon.vivid-pixel-max);
+                                maximum: mon.vivid-pixel-max > 0 ? mon.vivid-pixel-max : 100;
                                 step: 10;
                                 enabled: controls-unlocked && (mon.vivid-pixel-sup || mon.sharpness-sup);
                                 track-color: accent;
@@ -669,7 +719,7 @@ export component GameVisualView inherits Rectangle {
                             labels: is-it ? ["Gamma ampia", "sRGB", "DCI-P3"] : ["Wide Gamut", "sRGB", "DCI-P3"];
                             values: [0, 1, 2];
                             selected-value: mon.color-space;
-                            enabled: controls-unlocked && (mon.color-space-sup || mon.is-asus);
+                            enabled: controls-unlocked && mon.color-space-sup;
                             accent: accent;
                             selected(v) => { set-setting("color_space", v); }
                         }
@@ -677,8 +727,8 @@ export component GameVisualView inherits Rectangle {
                         DwcSliderRow {
                             title: is-it ? "Saturazione" : "Saturation";
                             value: mon.saturation;
-                            maximum: Math.max(100, mon.saturation-max);
-                            enabled: controls-unlocked && (mon.saturation-sup || mon.ddc-supported);
+                            maximum: mon.saturation-max > 0 ? mon.saturation-max : 100;
+                            enabled: controls-unlocked && mon.saturation-sup;
                             track-color: accent;
                             changed(v) => { set-setting("saturation", v); }
                         }
@@ -817,7 +867,7 @@ export component GamePlusView inherits Rectangle {
     callback set-delivery(string);
 
     property <int> sub-tab: 0; // 0=Mirino, 1=Timer, 2=FPS, 3=Allineamento
-    property <[string]> crosshair-names-it: ["DISATTIVA", "Punto blu", "Dot verde", "Mini Duplex blu", "Mini Duplex verde", "Heavy Duplex blu", "Heavy Duplex verde"];
+    property <[string]> crosshair-names-it: ["DISATTIVA", "Punto blu", "Punto verde", "Mini Duplex blu", "Mini Duplex verde", "Heavy Duplex blu", "Heavy Duplex verde"];
     property <[string]> crosshair-names-en: ["OFF", "Blue Dot", "Green Dot", "Mini Duplex Blue", "Mini Duplex Green", "Heavy Duplex Blue", "Heavy Duplex Green"];
     property <[string]> timer-names-it: ["Disattiva", "30:00 Conto alla rovescia", "40:00 Conto alla rovescia", "50:00 Conto alla rovescia", "60:00 Conto alla rovescia", "90:00 Conto alla rovescia", "Cronometro progressivo"];
     property <[string]> timer-names-en: ["Off", "30:00 Countdown", "40:00 Countdown", "50:00 Countdown", "60:00 Countdown", "90:00 Countdown", "Stopwatch Up"];
@@ -857,8 +907,8 @@ export component GamePlusView inherits Rectangle {
                 height: 80px;
                 border-radius: 8px;
                 border-width: 1px;
-                border-color: sub-tab == idx ? accent : (gta.has-hover ? #585f72 : #3e362b);
-                background: sub-tab == idx ? accent : #1d1b17;
+                border-color: sub-tab == idx ? accent : (gta.has-hover ? #585f72 : #2c313d);
+                background: sub-tab == idx ? accent : #191c24;
                 animate background { duration: 120ms; }
                 VerticalLayout {
                     padding: 8px;
@@ -866,14 +916,14 @@ export component GamePlusView inherits Rectangle {
                     alignment: center;
                     Text {
                         text: item.sym;
-                        color: sub-tab == idx ? #171410 : accent;
+                        color: sub-tab == idx ? #ffffff : accent;
                         font-size: idx == 2 ? 14px : 20px;
                         font-weight: 800;
                         horizontal-alignment: center;
                     }
                     Text {
                         text: is-it ? item.it : item.en;
-                        color: sub-tab == idx ? #171410 : #e6e8ee;
+                        color: sub-tab == idx ? #ffffff : #e6e8ee;
                         font-size: 11px;
                         font-weight: 600;
                         horizontal-alignment: center;
@@ -901,7 +951,7 @@ export component GamePlusView inherits Rectangle {
                     border-radius: 10px;
                     Text {
                         x: 16px;
-                        text: sub-tab == 0 ? "Crosshair Style" : (sub-tab == 1 ? "Timer Style" : (sub-tab == 2 ? (is-it ? "Contatore FPS" : "FPS Counter") : (is-it ? "Griglia di allineamento" : "Display Alignment")));
+                        text: sub-tab == 0 ? (is-it ? "Stile Mirino" : "Crosshair Style") : (sub-tab == 1 ? (is-it ? "Stile Timer" : "Timer Style") : (sub-tab == 2 ? (is-it ? "Contatore FPS" : "FPS Counter") : (is-it ? "Griglia di allineamento" : "Display Alignment")));
                         color: accent;
                         font-size: 13px;
                         font-weight: 700;
@@ -910,8 +960,8 @@ export component GamePlusView inherits Rectangle {
                 }
 
                 HorizontalLayout {
-                    padding: 16px;
-                    spacing: 20px;
+                    padding: 14px;
+                    spacing: 14px;
                     vertical-stretch: 1;
 
                     // Left: Style Grid
@@ -926,31 +976,33 @@ export component GamePlusView inherits Rectangle {
                                     property <int> idx: row * 2 + col;
                                     visible: idx < 7;
                                     horizontal-stretch: 1;
-                                    height: 68px;
+                                    height: 64px;
                                     border-radius: 8px;
                                     border-width: 1px;
                                     border-color: mon.crosshair-style == idx ? accent : (chta.has-hover ? #3b404e : #242731);
                                     background: #14161c;
                                     HorizontalLayout {
-                                        padding: 14px;
-                                        spacing: 14px;
+                                        padding: 10px;
+                                        spacing: 10px;
+                                        alignment: start;
                                         // Radio ring
                                         Rectangle {
-                                            width: 18px; height: 18px; y: (parent.height - 28px - self.height) / 2;
+                                            width: 18px; height: 18px; y: (parent.height - self.height) / 2;
                                             border-radius: 9px; border-width: 1.5px;
                                             border-color: mon.crosshair-style == idx ? accent : #687082;
                                             if mon.crosshair-style == idx : Rectangle {
                                                 width: 8px; height: 8px; x: 5px; y: 5px; border-radius: 4px; background: accent;
                                             }
                                         }
-                                        CrosshairIconPreview { style-idx: idx; y: (parent.height - 28px - self.height) / 2; }
+                                        CrosshairIconPreview { style-idx: idx; y: (parent.height - self.height) / 2; }
                                         Text {
                                             text: is-it ? crosshair-names-it[idx] : crosshair-names-en[idx];
                                             color: #eceef4;
-                                            font-size: 12px;
+                                            font-size: 11.5px;
                                             font-weight: 600;
                                             vertical-alignment: center;
                                             horizontal-stretch: 1;
+                                            overflow: elide;
                                         }
                                     }
                                     chta := TouchArea {
@@ -970,9 +1022,9 @@ export component GamePlusView inherits Rectangle {
                                 border-color: mon.timer-preset == idx ? accent : #242731;
                                 background: #14161c;
                                 HorizontalLayout {
-                                    padding: 14px; spacing: 12px;
+                                    padding: 12px; spacing: 12px;
                                     Rectangle {
-                                        width: 16px; height: 16px; y: (parent.height - 28px - self.height) / 2;
+                                        width: 16px; height: 16px; y: (parent.height - self.height) / 2;
                                         border-radius: 8px; border-width: 1.5px; border-color: mon.timer-preset == idx ? accent : #687082;
                                         if mon.timer-preset == idx : Rectangle { width: 8px; height: 8px; x: 4px; y: 4px; border-radius: 4px; background: accent; }
                                     }
@@ -1021,7 +1073,7 @@ export component GamePlusView inherits Rectangle {
 
                     // Right: Imposta la posizione di GamePlus (D-Pad)
                     VerticalLayout {
-                        width: 220px;
+                        width: 184px;
                         alignment: center;
                         spacing: 12px;
 
@@ -1031,14 +1083,15 @@ export component GamePlusView inherits Rectangle {
                             font-size: 12px;
                             font-weight: 600;
                             horizontal-alignment: center;
+                            wrap: word-wrap;
                         }
 
                         // Up
                         HorizontalLayout {
                             alignment: center;
                             Rectangle {
-                                width: 46px; height: 46px; border-radius: 23px;
-                                background: up-ta.pressed ? #f0cda0 : (up-ta.has-hover ? #e0b983 : accent);
+                                width: 44px; height: 44px; border-radius: 22px;
+                                background: up-ta.pressed ? accent.brighter(0.3) : (up-ta.has-hover ? accent.brighter(0.15) : accent);
                                 Text { text: "▲"; color: #161411; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
                                 up-ta := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(1); } }
                             }
@@ -1047,23 +1100,23 @@ export component GamePlusView inherits Rectangle {
                         // Left / Center / Right
                         HorizontalLayout {
                             alignment: center;
-                            spacing: 14px;
+                            spacing: 12px;
                             Rectangle {
-                                width: 46px; height: 46px; border-radius: 23px;
-                                background: left-ta.pressed ? #f0cda0 : (left-ta.has-hover ? #e0b983 : accent);
+                                width: 44px; height: 44px; border-radius: 22px;
+                                background: left-ta.pressed ? accent.brighter(0.3) : (left-ta.has-hover ? accent.brighter(0.15) : accent);
                                 Text { text: "◀"; color: #161411; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
                                 left-ta := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(3); } }
                             }
                             Rectangle {
-                                width: 32px; height: 32px; y: 7px; border-radius: 16px;
+                                width: 32px; height: 32px; y: 6px; border-radius: 16px;
                                 border-width: 1px; border-color: #3d4352;
                                 background: rst-ta.has-hover ? #282c36 : #1b1d24;
                                 Text { text: "⌖"; color: #cfd4e0; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
                                 rst-ta := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(0); } }
                             }
                             Rectangle {
-                                width: 46px; height: 46px; border-radius: 23px;
-                                background: right-ta.pressed ? #f0cda0 : (right-ta.has-hover ? #e0b983 : accent);
+                                width: 44px; height: 44px; border-radius: 22px;
+                                background: right-ta.pressed ? accent.brighter(0.3) : (right-ta.has-hover ? accent.brighter(0.15) : accent);
                                 Text { text: "▶"; color: #161411; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
                                 right-ta := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(4); } }
                             }
@@ -1073,8 +1126,8 @@ export component GamePlusView inherits Rectangle {
                         HorizontalLayout {
                             alignment: center;
                             Rectangle {
-                                width: 46px; height: 46px; border-radius: 23px;
-                                background: down-ta.pressed ? #f0cda0 : (down-ta.has-hover ? #e0b983 : accent);
+                                width: 44px; height: 44px; border-radius: 22px;
+                                background: down-ta.pressed ? accent.brighter(0.3) : (down-ta.has-hover ? accent.brighter(0.15) : accent);
                                 Text { text: "▼"; color: #161411; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
                                 down-ta := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(2); } }
                             }
@@ -1085,120 +1138,6 @@ export component GamePlusView inherits Rectangle {
                             color: #8f96a8;
                             font-size: 11px;
                             horizontal-alignment: center;
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-export component MultiScreenView inherits Rectangle {
-    in property <bool> is-it: true;
-    in property <int> active-monitor-idx: 0;
-    in property <[UiWindowEntry]> windows;
-    in property <color> accent: #d4a86c;
-
-    callback refresh-windows;
-    callback snap-window(string /* hwnd-str */, string /* layout-id */, int /* zone-idx */);
-
-    property <string> selected-layout: "cols_2";
-    property <int> selected-zone: 0;
-
-    function zone-count(lid: string) -> int {
-        if (lid == "cols_2" || lid == "rows_2") { return 2; }
-        if (lid == "cols_3" || lid == "focus_1_2") { return 3; }
-        return 4;
-    }
-
-    VerticalLayout {
-        spacing: 12px;
-        padding: 4px;
-
-        HorizontalLayout {
-            alignment: space-between;
-            VerticalLayout {
-                spacing: 2px;
-                Text { text: "MultiScreen"; color: #f3f4f7; font-size: 18px; font-weight: 700; }
-                Text { text: is-it ? "Suddivisione finestre sullo schermo selezionato" : "Snap windows cleanly onto the active display"; color: accent; font-size: 12px; }
-            }
-            DwcButton { label: is-it ? "Aggiorna Finestre" : "Refresh Windows"; accent: accent; clicked => { refresh-windows(); } }
-        }
-
-        // Layout Selector
-        HorizontalLayout {
-            spacing: 10px;
-            for lay in [
-                { id: "cols_2", it: "2 Colonne", en: "2 Columns" },
-                { id: "cols_3", it: "3 Colonne", en: "3 Columns" },
-                { id: "focus_1_2", it: "Focus 1+2", en: "Focus 1+2" },
-                { id: "grid_2x2", it: "Griglia 2×2", en: "2×2 Grid" },
-                { id: "rows_2", it: "Sopra/Sotto", en: "Top/Bottom" },
-            ] : Rectangle {
-                height: 44px;
-                horizontal-stretch: 1;
-                border-radius: 8px;
-                border-width: 1px;
-                border-color: selected-layout == lay.id ? accent : #2a2e3a;
-                background: selected-layout == lay.id ? accent.with-alpha(0.18) : #181a20;
-                Text {
-                    text: is-it ? lay.it : lay.en;
-                    color: selected-layout == lay.id ? accent : #e2e5ed;
-                    font-size: 12px; font-weight: 600;
-                    horizontal-alignment: center; vertical-alignment: center;
-                }
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        selected-layout = lay.id;
-                        if (selected-zone >= zone-count(lay.id)) { selected-zone = 0; }
-                    }
-                }
-            }
-        }
-
-        // Target Zone Chips
-        HorizontalLayout {
-            spacing: 8px;
-            Text { text: is-it ? "Zona di destinazione:" : "Target Zone:"; color: #c4c9d4; font-size: 12px; vertical-alignment: center; }
-            for z in [0, 1, 2, 3] : DwcButton {
-                visible: z < zone-count(selected-layout);
-                label: (is-it ? "Zona " : "Zone ") + (z + 1);
-                active: selected-zone == z;
-                accent: accent;
-                clicked => { selected-zone = z; }
-            }
-        }
-
-        // Open Windows List
-        DwcCard {
-            vertical-stretch: 1;
-            ScrollView {
-                VerticalLayout {
-                    padding: 12px;
-                    spacing: 8px;
-                    if windows.length == 0 : Text {
-                        text: is-it ? "Premi Aggiorna Finestre per vedere le applicazioni aperte." : "Click Refresh Windows to list running windows.";
-                        color: #8c93a4; font-size: 12px;
-                    }
-                    for win in windows : Rectangle {
-                        height: 44px;
-                        border-radius: 8px;
-                        background: wta.has-hover ? #222530 : #14161c;
-                        border-width: 1px;
-                        border-color: wta.has-hover ? accent.with-alpha(0.5) : #242834;
-                        HorizontalLayout {
-                            padding-left: 12px; padding-right: 12px; spacing: 10px;
-                            Rectangle {
-                                width: 88px; height: 22px; y: 11px; border-radius: 4px; background: #262a36;
-                                Text { text: win.exe-name; color: accent; font-size: 10px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
-                            }
-                            Text { text: win.title; color: #e8eaf0; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                            Text { text: is-it ? ("Ancora → Z" + (selected-zone + 1)) : ("Snap → Z" + (selected-zone + 1)); color: accent; font-size: 11px; font-weight: 700; vertical-alignment: center; }
-                        }
-                        wta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { snap-window(win.hwnd-str, selected-layout, selected-zone); }
                         }
                     }
                 }
@@ -1258,7 +1197,10 @@ export component HotkeysView inherits Rectangle {
                                 Rectangle {
                                     width: 132px; height: 26px; border-radius: 6px;
                                     background: #222632; border-width: 1px; border-color: accent.with-alpha(0.45);
-                                    Text { text: hk.shortcut; color: accent; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                    HorizontalLayout {
+                                        padding-left: 6px; padding-right: 6px;
+                                        Text { text: hk.shortcut; color: accent; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+                                    }
                                     TouchArea {
                                         mouse-cursor: pointer;
                                         clicked => {
@@ -1277,10 +1219,15 @@ export component HotkeysView inherits Rectangle {
                             if editing-id == hk.id : HorizontalLayout {
                                 spacing: 8px;
                                 height: 32px;
-                                LineEdit {
+                                DwcDarkInput {
                                     horizontal-stretch: 1;
                                     text <=> draft-shortcut;
                                     placeholder-text: "Ctrl + Alt + F1";
+                                    accent: accent;
+                                    accepted => {
+                                        update-shortcut(hk.id, draft-shortcut);
+                                        editing-id = -1;
+                                    }
                                 }
                                 DwcButton {
                                     label: is-it ? "Applica" : "Save";
@@ -1294,239 +1241,6 @@ export component HotkeysView inherits Rectangle {
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-export component AppTweakerView inherits Rectangle {
-    in property <bool> is-it: true;
-    in property <bool> tweaker-enabled: false;
-    in property <bool> power-saving-mode: false;
-    in property <[UiWindowEntry]> running-apps;
-    in property <[UiAppRule]> rules;
-    in property <color> accent: #d4a86c;
-
-    callback toggle-tweaker(bool);
-    callback refresh-apps;
-    callback add-rule(string, string, int, int, int, int, int);
-    callback remove-rule(int);
-    callback toggle-rule(int, bool);
-
-    property <string> draft-exe: "";
-    property <string> draft-name: "";
-    property <int> draft-mode: 2; // FPS default for gaming rule
-    property <int> draft-bright: -1;
-
-    VerticalLayout {
-        spacing: 12px;
-        padding: 4px;
-
-        HorizontalLayout {
-            alignment: space-between;
-            VerticalLayout {
-                spacing: 2px;
-                Text { text: "App Tweaker"; color: #f3f4f7; font-size: 18px; font-weight: 700; }
-                Text { text: is-it ? "Cambio automatico profilo monitor per ogni applicazione" : "Auto-switch GameVisual profile when launching apps"; color: accent; font-size: 12px; }
-            }
-            DwcButton { label: is-it ? "Rileva App Aperte" : "Scan Open Apps"; accent: accent; clicked => { refresh-apps(); } }
-        }
-
-        DwcToggleRow {
-            title: is-it ? "Attiva rilevamento automatico finestra in primo piano" : "Enable automatic foreground app profile switching";
-            checked: tweaker-enabled && !power-saving-mode;
-            enabled: !power-saving-mode;
-            accent: accent;
-            toggled(v) => { toggle-tweaker(v); }
-        }
-
-        // Quick Add Card
-        DwcCard {
-            VerticalLayout {
-                padding: 12px;
-                spacing: 8px;
-                Text { text: is-it ? "Nuova regola applicazione (.exe)" : "New Application Rule (.exe)"; color: accent; font-size: 12px; font-weight: 700; }
-                HorizontalLayout {
-                    spacing: 8px;
-                    LineEdit { horizontal-stretch: 1; text <=> draft-exe; placeholder-text: "es. valorant.exe, code.exe, vlc.exe"; }
-                    DwcButton {
-                        label: is-it ? "Aggiungi Regola" : "Add Rule";
-                        active: draft-exe != "";
-                        accent: accent;
-                        clicked => {
-                            if (draft-exe != "") {
-                                add-rule(draft-exe, draft-name != "" ? draft-name : draft-exe, draft-mode, draft-bright, -1, -1, -1);
-                                draft-exe = "";
-                                draft-name = "";
-                            }
-                        }
-                    }
-                }
-                DwcChipSelector {
-                    title: "GameVisual:";
-                    labels: ["RTS", "FPS", "Cinema", "Scenario", "Gara", "sRGB", "MOBA"];
-                    values: [1, 2, 3, 4, 5, 6, 7];
-                    selected-value: draft-mode;
-                    accent: accent;
-                    selected(v) => { draft-mode = v; }
-                }
-                if running-apps.length > 0 : HorizontalLayout {
-                    spacing: 6px;
-                    Text { text: is-it ? "App aperte:" : "Open:"; color: #8c93a4; font-size: 11px; vertical-alignment: center; }
-                    for w[idx] in running-apps : Rectangle {
-                        visible: idx < 5;
-                        height: 24px; border-radius: 6px; background: #222632; border-width: 1px; border-color: #343949;
-                        HorizontalLayout {
-                            padding-left: 8px; padding-right: 8px;
-                            Text { text: w.exe-name; color: #dbe0ec; font-size: 10px; vertical-alignment: center; }
-                        }
-                        TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { draft-exe = w.exe-name; draft-name = w.title; }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Active Rules List
-        DwcCard {
-            vertical-stretch: 1;
-            ScrollView {
-                VerticalLayout {
-                    padding: 12px;
-                    spacing: 8px;
-                    for r in rules : Rectangle {
-                        height: 44px;
-                        border-radius: 8px;
-                        background: #14161c;
-                        border-width: 1px;
-                        border-color: r.enabled ? #2d3342 : #1f222a;
-                        HorizontalLayout {
-                            padding-left: 12px; padding-right: 10px; spacing: 10px;
-                            Text { text: r.exe-name; color: accent; font-size: 12px; font-weight: 700; vertical-alignment: center; width: 150px; overflow: elide; }
-                            Text { text: "GameVisual #" + r.gamevisual-mode; color: #dde0e7; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
-                            DwcButton { label: r.enabled ? "On" : "Off"; active: r.enabled; accent: accent; clicked => { toggle-rule(r.index, !r.enabled); } }
-                            DwcButton { label: "✕"; accent: #f43f5e; clicked => { remove-rule(r.index); } }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-export component AiAssistantView inherits Rectangle {
-    in property <bool> is-it: true;
-    in property <bool> ai-visual-active: false;
-    in property <bool> ai-night-schedule: false;
-    in property <string> ai-detected-scene: "Desktop";
-    in property <int> ai-avg-luma: 128;
-    in property <int> ai-dark-pct: 20;
-    in property <int> night-start: 21;
-    in property <int> night-end: 7;
-    in property <string> last-ai-feedback: "";
-    in property <color> accent: #d4a86c;
-
-    callback toggle-ai-visual(bool);
-    callback toggle-night-schedule(bool);
-    callback set-night-hours(int, int);
-    callback run-command(string);
-
-    property <string> command-text: "";
-
-    VerticalLayout {
-        spacing: 12px;
-        padding: 4px;
-
-        Text { text: is-it ? "Assistente IA" : "AI Assistant"; color: #f3f4f7; font-size: 18px; font-weight: 700; }
-
-        DwcCard {
-            VerticalLayout {
-                padding: 16px;
-                spacing: 10px;
-                Text { text: is-it ? "Motore AI Visual & Telemetria Scena" : "AI Visual Engine & Scene Telemetry"; color: accent; font-size: 13px; font-weight: 700; }
-                DwcToggleRow {
-                    title: is-it ? "Attiva AI Visual automatico (adatta GameVisual in base ai contenuti)" : "Enable AI Visual auto-switching (adapts to screen content)";
-                    checked: ai-visual-active;
-                    accent: accent;
-                    toggled(v) => { toggle-ai-visual(v); }
-                }
-                HorizontalLayout {
-                    spacing: 12px;
-                    for stat in [
-                        { it: "Scena Rilevata", en: "Detected Scene", val: ai-detected-scene },
-                        { it: "Luminanza Media", en: "Avg Luma", val: "" + ai-avg-luma + "/255" },
-                        { it: "Aree Scure", en: "Dark Pixels", val: "" + ai-dark-pct + "%" },
-                    ] : Rectangle {
-                        height: 52px; horizontal-stretch: 1; border-radius: 8px; background: #14161c; border-width: 1px; border-color: #252934;
-                        VerticalLayout {
-                            padding: 8px;
-                            Text { text: is-it ? stat.it : stat.en; color: #8c93a5; font-size: 10px; }
-                            Text { text: stat.val; color: accent; font-size: 13px; font-weight: 700; overflow: elide; }
-                        }
-                    }
-                }
-            }
-        }
-
-        DwcCard {
-            VerticalLayout {
-                padding: 16px;
-                spacing: 10px;
-                Text { text: is-it ? "Pianificazione Cura Notturna (Filtro Luce Blu)" : "Night Care Schedule (Auto Blue Light)"; color: accent; font-size: 13px; font-weight: 700; }
-                DwcToggleRow {
-                    title: is-it ? ("Attiva filtro luce blu automatico (" + night-start + ":00 – " + night-end + ":00)") : ("Auto Blue Light filter schedule (" + night-start + ":00 – " + night-end + ":00)");
-                    checked: ai-night-schedule;
-                    accent: accent;
-                    toggled(v) => { toggle-night-schedule(v); }
-                }
-            }
-        }
-
-        DwcCard {
-            vertical-stretch: 1;
-            VerticalLayout {
-                padding: 16px;
-                spacing: 10px;
-                Text { text: is-it ? "Comandi Istantanei IA (linguaggio naturale IT/EN)" : "Instant AI Command Bar (IT/EN)"; color: accent; font-size: 13px; font-weight: 700; }
-                HorizontalLayout {
-                    spacing: 8px;
-                    LineEdit {
-                        horizontal-stretch: 1;
-                        text <=> command-text;
-                        placeholder-text: is-it ? "es. 'imposta luminosità 70 e modalità cinema' oppure 'attiva hdr'" : "e.g. 'set brightness 70 and fps mode'";
-                        accepted => {
-                            if (command-text != "") {
-                                run-command(command-text);
-                                command-text = "";
-                            }
-                        }
-                    }
-                    DwcButton {
-                        label: is-it ? "Esegui" : "Run";
-                        active: command-text != "";
-                        accent: accent;
-                        clicked => {
-                            if (command-text != "") {
-                                run-command(command-text);
-                                command-text = "";
-                            }
-                        }
-                    }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    DwcButton { label: is-it ? "Notte / Eye Care" : "Night Eye Care"; accent: accent; clicked => { run-command("notte filtro luce blu 3"); } }
-                    DwcButton { label: "FPS Pro"; accent: accent; clicked => { run-command("modalità fps"); } }
-                    DwcButton { label: "sRGB Studio"; accent: accent; clicked => { run-command("modalità srgb"); } }
-                    DwcButton { label: "Cinema HDR"; accent: accent; clicked => { run-command("modalità cinema attiva hdr"); } }
-                }
-                if last-ai-feedback != "" : Text {
-                    text: "✓ " + last-ai-feedback;
-                    color: #34d399;
-                    font-size: 12px;
                 }
             }
         }

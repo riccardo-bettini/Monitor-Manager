@@ -254,16 +254,27 @@ impl OverlayConfig {
     }
 }
 
+struct OverlayLifecycle {
+    shutdown: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for OverlayLifecycle {
+    fn drop(&mut self) {
+        self.shutdown.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 #[derive(Clone)]
 pub struct GamePlusOverlayEngine {
     shared: Arc<Mutex<OverlayShared>>,
+    _lifecycle: Arc<OverlayLifecycle>,
 }
 
 struct OverlayShared {
     config: OverlayConfig,
     timer_epoch: Instant,
     timer_duration_secs: u64,
-    timer_elapsed_when_paused: u64,
+    timer_elapsed_when_paused_ms: u64,
     dirty: bool,
     current_fps_display: u32,
 }
@@ -274,16 +285,21 @@ impl GamePlusOverlayEngine {
             config: OverlayConfig::default(),
             timer_epoch: Instant::now(),
             timer_duration_secs: 0,
-            timer_elapsed_when_paused: 0,
+            timer_elapsed_when_paused_ms: 0,
             dirty: false,
             current_fps_display: 60,
         }));
+        let shutdown = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let worker_shared = Arc::clone(&shared);
+        let worker_shutdown = Arc::clone(&shutdown);
         std::thread::Builder::new()
             .name("gameplus-overlay".into())
-            .spawn(move || overlay_thread(worker_shared))
+            .spawn(move || overlay_thread(worker_shared, worker_shutdown))
             .ok();
-        Self { shared }
+        Self {
+            shared,
+            _lifecycle: Arc::new(OverlayLifecycle { shutdown }),
+        }
     }
 
     pub fn update_config(&self, cfg: OverlayConfig) {
@@ -293,7 +309,7 @@ impl GamePlusOverlayEngine {
             g.config = cfg.clone();
             if timer_changed {
                 g.timer_epoch = Instant::now();
-                g.timer_elapsed_when_paused = 0;
+                g.timer_elapsed_when_paused_ms = 0;
                 g.timer_duration_secs = match cfg.timer_mode {
                     1 => 30 * 60,
                     2 => 40 * 60,
@@ -304,7 +320,7 @@ impl GamePlusOverlayEngine {
                 };
             } else if pause_changed {
                 if cfg.timer_paused {
-                    g.timer_elapsed_when_paused += g.timer_epoch.elapsed().as_secs();
+                    g.timer_elapsed_when_paused_ms += g.timer_epoch.elapsed().as_millis() as u64;
                 } else {
                     g.timer_epoch = Instant::now();
                 }
@@ -316,7 +332,7 @@ impl GamePlusOverlayEngine {
     pub fn reset_timer(&self) {
         if let Ok(mut g) = self.shared.lock() {
             g.timer_epoch = Instant::now();
-            g.timer_elapsed_when_paused = 0;
+            g.timer_elapsed_when_paused_ms = 0;
             g.dirty = true;
         }
     }
@@ -330,7 +346,10 @@ fn to_wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn overlay_thread(shared: Arc<Mutex<OverlayShared>>) {
+fn overlay_thread(
+    shared: Arc<Mutex<OverlayShared>>,
+    shutdown: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
     unsafe {
         let hinst = GetModuleHandleW(std::ptr::null());
         let cls = to_wide_null("MonitorManagerGamePlusOverlay");
@@ -382,6 +401,13 @@ fn overlay_thread(shared: Arc<Mutex<OverlayShared>>) {
         let mut bits: *mut u32 = std::ptr::null_mut();
 
         loop {
+            if shutdown.load(std::sync::atomic::Ordering::Relaxed) {
+                if hbmp != 0 {
+                    DeleteObject(hbmp);
+                }
+                DestroyWindow(hwnd);
+                return;
+            }
             let mut msg: Msg = std::mem::zeroed();
             while PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) != 0 {
                 if msg.message == WM_QUIT {
@@ -396,7 +422,7 @@ fn overlay_thread(shared: Arc<Mutex<OverlayShared>>) {
             }
 
             let snapshot = {
-                let mut g = shared.lock().unwrap();
+                let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
                 if g.config.fps_counter && last_dwm_sample.elapsed() >= Duration::from_millis(450) {
                     let mut ti: DwmTimingInfo = std::mem::zeroed();
                     ti.cb_size = std::mem::size_of::<DwmTimingInfo>() as u32;
@@ -406,13 +432,13 @@ fn overlay_thread(shared: Arc<Mutex<OverlayShared>>) {
                         if last_dwm_frames > 0 && cur_frames >= last_dwm_frames && dt > 0.05 {
                             let fps = ((cur_frames - last_dwm_frames) as f64 / dt).round() as u32;
                             let max_hz = if ti.rate_refresh_den > 0 {
-                                (ti.rate_refresh_num / ti.rate_refresh_den).max(30)
+                                ((ti.rate_refresh_num as f64 / ti.rate_refresh_den as f64).round() as u32).max(30)
                             } else {
                                 180
                             };
                             g.current_fps_display = fps.clamp(1, max_hz);
                         } else if ti.rate_refresh_den > 0 {
-                            g.current_fps_display = ti.rate_refresh_num / ti.rate_refresh_den;
+                            g.current_fps_display = ((ti.rate_refresh_num as f64 / ti.rate_refresh_den as f64).round() as u32).max(1);
                         }
                         last_dwm_frames = cur_frames;
                         last_dwm_sample = Instant::now();
@@ -424,16 +450,16 @@ fn overlay_thread(shared: Arc<Mutex<OverlayShared>>) {
                     g.config.timer_mode > 0 && last_tick.elapsed() >= Duration::from_millis(500);
                 if g.dirty || (g.config.has_any_active() && need_timer_tick) {
                     g.dirty = false;
-                    let elapsed = g.timer_elapsed_when_paused
+                    let elapsed_ms = g.timer_elapsed_when_paused_ms
                         + if g.config.timer_paused {
                             0
                         } else {
-                            g.timer_epoch.elapsed().as_secs()
+                            g.timer_epoch.elapsed().as_millis() as u64
                         };
                     Some((
                         g.config.clone(),
                         g.timer_duration_secs,
-                        elapsed,
+                        elapsed_ms / 1000,
                         g.current_fps_display,
                     ))
                 } else {
@@ -449,80 +475,90 @@ fn overlay_thread(shared: Arc<Mutex<OverlayShared>>) {
                         visible = false;
                     }
                 } else {
-                    let w = (cfg.target_rect[2] - cfg.target_rect[0]).max(320);
-                    let h = (cfg.target_rect[3] - cfg.target_rect[1]).max(240);
+                    let w = (cfg.target_rect[2] - cfg.target_rect[0]).clamp(320, 16384);
+                    let h = (cfg.target_rect[3] - cfg.target_rect[1]).clamp(240, 16384);
                     if w != dib_w || h != dib_h || hbmp == 0 {
                         if hbmp != 0 {
                             DeleteObject(hbmp);
+                            hbmp = 0;
+                            bits = std::ptr::null_mut();
                         }
                         let screen_dc = GetDC(0);
-                        let mut bmi: BitmapInfo = std::mem::zeroed();
-                        bmi.bmi_header.bi_size = std::mem::size_of::<BitmapInfoHeader>() as u32;
-                        bmi.bmi_header.bi_width = w;
-                        bmi.bmi_header.bi_height = -h; // top-down
-                        bmi.bmi_header.bi_planes = 1;
-                        bmi.bmi_header.bi_bit_count = 32;
-                        bmi.bmi_header.bi_compression = BI_RGB;
-                        let mut raw_ptr: *mut c_void = std::ptr::null_mut();
-                        hbmp = CreateDIBSection(
-                            screen_dc,
-                            &bmi,
-                            DIB_RGB_COLORS,
-                            &mut raw_ptr,
-                            0,
-                            0,
-                        );
-                        ReleaseDC(0, screen_dc);
-                        bits = raw_ptr.cast::<u32>();
-                        dib_w = w;
-                        dib_h = h;
+                        if screen_dc != 0 {
+                            let mut bmi: BitmapInfo = std::mem::zeroed();
+                            bmi.bmi_header.bi_size = std::mem::size_of::<BitmapInfoHeader>() as u32;
+                            bmi.bmi_header.bi_width = w;
+                            bmi.bmi_header.bi_height = -h; // top-down
+                            bmi.bmi_header.bi_planes = 1;
+                            bmi.bmi_header.bi_bit_count = 32;
+                            bmi.bmi_header.bi_compression = BI_RGB;
+                            let mut raw_ptr: *mut c_void = std::ptr::null_mut();
+                            hbmp = CreateDIBSection(
+                                screen_dc,
+                                &bmi,
+                                DIB_RGB_COLORS,
+                                &mut raw_ptr,
+                                0,
+                                0,
+                            );
+                            ReleaseDC(0, screen_dc);
+                            bits = raw_ptr.cast::<u32>();
+                            dib_w = w;
+                            dib_h = h;
+                        }
                     }
 
                     if hbmp != 0 && !bits.is_null() {
-                        let buf = std::slice::from_raw_parts_mut(bits, (w * h) as usize);
-                        render_overlay_frame(buf, w, h, &cfg, timer_total, timer_elapsed, fps_val);
+                        if let Some(px_count) = (w as usize).checked_mul(h as usize) {
+                            let buf = std::slice::from_raw_parts_mut(bits, px_count);
+                            render_overlay_frame(buf, w, h, &cfg, timer_total, timer_elapsed, fps_val);
 
-                        let screen_dc = GetDC(0);
-                        let mem_dc = CreateCompatibleDC(screen_dc);
-                        let old = SelectObject(mem_dc, hbmp);
-                        let pt_dst = Point {
-                            x: cfg.target_rect[0],
-                            y: cfg.target_rect[1],
-                        };
-                        let sz = Size { cx: w, cy: h };
-                        let pt_src = Point { x: 0, y: 0 };
-                        let bf = BlendFunction {
-                            blend_op: AC_SRC_OVER,
-                            blend_flags: 0,
-                            source_constant_alpha: 255,
-                            alpha_format: AC_SRC_ALPHA,
-                        };
-                        SetWindowPos(
-                            hwnd,
-                            HWND_TOPMOST,
-                            cfg.target_rect[0],
-                            cfg.target_rect[1],
-                            w,
-                            h,
-                            SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                        );
-                        UpdateLayeredWindow(
-                            hwnd,
-                            screen_dc,
-                            &pt_dst,
-                            &sz,
-                            mem_dc,
-                            &pt_src,
-                            0,
-                            &bf,
-                            ULW_ALPHA,
-                        );
-                        SelectObject(mem_dc, old);
-                        DeleteDC(mem_dc);
-                        ReleaseDC(0, screen_dc);
-                        if !visible {
-                            ShowWindow(hwnd, SW_SHOWNA);
-                            visible = true;
+                            let screen_dc = GetDC(0);
+                            if screen_dc != 0 {
+                                let mem_dc = CreateCompatibleDC(screen_dc);
+                                if mem_dc != 0 {
+                                    let old = SelectObject(mem_dc, hbmp);
+                                    let pt_dst = Point {
+                                        x: cfg.target_rect[0],
+                                        y: cfg.target_rect[1],
+                                    };
+                                    let sz = Size { cx: w, cy: h };
+                                    let pt_src = Point { x: 0, y: 0 };
+                                    let bf = BlendFunction {
+                                        blend_op: AC_SRC_OVER,
+                                        blend_flags: 0,
+                                        source_constant_alpha: 255,
+                                        alpha_format: AC_SRC_ALPHA,
+                                    };
+                                    UpdateLayeredWindow(
+                                        hwnd,
+                                        screen_dc,
+                                        &pt_dst,
+                                        &sz,
+                                        mem_dc,
+                                        &pt_src,
+                                        0,
+                                        &bf,
+                                        ULW_ALPHA,
+                                    );
+                                    SetWindowPos(
+                                        hwnd,
+                                        HWND_TOPMOST,
+                                        cfg.target_rect[0],
+                                        cfg.target_rect[1],
+                                        w,
+                                        h,
+                                        SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                                    );
+                                    SelectObject(mem_dc, old);
+                                    DeleteDC(mem_dc);
+                                }
+                                ReleaseDC(0, screen_dc);
+                                if !visible {
+                                    ShowWindow(hwnd, SW_SHOWNA);
+                                    visible = true;
+                                }
+                            }
                         }
                     }
                 }
@@ -697,8 +733,8 @@ fn render_overlay_frame(
     }
 
     // 3. HUD Badge (Timer and/or FPS Counter in top-left/top-right with D-pad offset support)
-    let hud_x = (36 + cfg.offset_x).clamp(12, w - 260);
-    let mut hud_y = (36 + cfg.offset_y).clamp(12, h - 140);
+    let hud_x = (36 + cfg.offset_x).clamp(12, (w - 260).max(12));
+    let mut hud_y = (36 + cfg.offset_y).clamp(12, (h - 140).max(12));
     let badge_bg = argb(210, 18, 20, 26);
     let badge_border = argb(240, 212, 168, 108);
     let text_gold = argb(255, 240, 204, 148);
@@ -764,6 +800,25 @@ mod tests {
         assert!(cfg.has_any_active());
         let mut buf = vec![0u32; 640 * 480];
         render_overlay_frame(&mut buf, 640, 480, &cfg, 1800, 42, 180);
+        assert!(buf.iter().any(|&px| px != 0));
+    }
+
+    #[test]
+    fn overlay_renders_safely_on_small_dimensions() {
+        let cfg = OverlayConfig {
+            enabled: true,
+            target_rect: [0, 0, 200, 160],
+            crosshair_style: 1,
+            timer_mode: 1,
+            timer_paused: true,
+            fps_counter: true,
+            fps_corner: 2,
+            alignment_grid: true,
+            offset_x: 0,
+            offset_y: 0,
+        };
+        let mut buf = vec![0u32; 200 * 160];
+        render_overlay_frame(&mut buf, 200, 160, &cfg, 600, 15, 60);
         assert!(buf.iter().any(|&px| px != 0));
     }
 }

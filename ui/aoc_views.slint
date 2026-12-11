@@ -1,5 +1,41 @@
-import { ScrollView, LineEdit } from "std-widgets.slint";
-import { UiMonitor, UiVcpOption, UiDisplayMode, UiAocProfileItem, UiAppRule } from "types.slint";
+import { ScrollView } from "std-widgets.slint";
+import { UiMonitor, UiVcpOption, UiDisplayMode, UiAocProfileItem } from "types.slint";
+
+component AocDarkInput inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder-text;
+    in property <color> accent: #f05a46;
+
+    height: 30px;
+    border-radius: 6px;
+    background: #14171f;
+    border-width: 1px;
+    border-color: inp.has-focus ? accent : #353b4a;
+
+    inp := TextInput {
+        x: 10px;
+        y: 0;
+        width: parent.width - 20px;
+        height: parent.height;
+        text <=> root.text;
+        color: #eef1f8;
+        font-size: 11.5px;
+        vertical-alignment: center;
+        single-line: true;
+    }
+
+    if root.text == "" && root.placeholder-text != "" : Text {
+        x: 10px;
+        y: 0;
+        width: parent.width - 20px;
+        height: parent.height;
+        text: root.placeholder-text;
+        color: #6b7280;
+        font-size: 11px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
 
 component AocCard inherits Rectangle {
     background: #181b22;
@@ -12,19 +48,23 @@ component AocBadge inherits Rectangle {
     in property <string> label: "HW";
     in property <color> badge-color: #39d353;
     height: 17px;
-    width: 28px;
+    min-width: 28px;
     border-radius: 4px;
     background: badge-color.with-alpha(0.18);
     border-width: 1px;
     border-color: badge-color.with-alpha(0.55);
 
-    Text {
-        text: label;
-        color: badge-color;
-        font-size: 9px;
-        font-weight: 800;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    HorizontalLayout {
+        padding-left: 5px;
+        padding-right: 5px;
+        Text {
+            text: label;
+            color: badge-color;
+            font-size: 9px;
+            font-weight: 800;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
 }
 
@@ -36,7 +76,7 @@ component AocPillButton inherits Rectangle {
     callback clicked;
 
     height: 30px;
-    min-width: 72px;
+    min-width: 48px;
     border-radius: 7px;
     border-width: 1px;
     border-color: !enabled ? #242833 : (active ? accent : (ta.has-hover ? #4d5466 : #313644));
@@ -44,15 +84,18 @@ component AocPillButton inherits Rectangle {
     opacity: enabled ? 1.0 : 0.42;
     animate background, border-color { duration: 110ms; }
 
-    Text {
-        text: label;
-        color: active ? #ffffff : #dce1ec;
-        font-size: 11px;
-        font-weight: active ? 700 : 600;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        x: 10px;
-        width: parent.width - 20px;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Text {
+            text: label;
+            color: active ? #ffffff : #dce1ec;
+            font-size: 11px;
+            font-weight: active ? 700 : 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
     }
 
     ta := TouchArea {
@@ -178,7 +221,9 @@ component AocSliderRow inherits Rectangle {
     opacity: enabled ? 1.0 : 0.4;
 
     property <int> safe-max: Math.max(1, maximum);
-    property <int> clamped: Math.max(0, Math.min(safe-max, value));
+    property <bool> is-dragging: false;
+    property <int> drag-val: 0;
+    property <int> clamped: Math.max(0, Math.min(safe-max, is-dragging ? drag-val : value));
 
     VerticalLayout {
         spacing: 3px;
@@ -243,14 +288,18 @@ component AocSliderRow inherits Rectangle {
                 function apply-x(px: length) {
                     let ratio = Math.max(0.0, Math.min(1.0, (px - 6px) / Math.max(1px, parent.width - 12px)));
                     let v = Math.round(ratio * safe-max);
-                    if (v != value) {
-                        value = v;
+                    if (v != drag-val) {
+                        drag-val = v;
                         changed(v);
                     }
                 }
                 pointer-event(ev) => {
                     if (ev.kind == PointerEventKind.down) {
+                        is-dragging = true;
+                        drag-val = Math.max(0, Math.min(safe-max, value));
                         apply-x(self.mouse-x);
+                    } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                        is-dragging = false;
                     }
                 }
                 moved => {
@@ -355,12 +404,20 @@ export component AocProfileHeader inherits Rectangle {
                     font-weight: 800;
                     vertical-alignment: center;
                 }
-                for p in profiles : AocPillButton {
-                    y: (parent.height - self.height) / 2;
-                    label: p.name;
-                    active: p.id == active-profile-id;
-                    accent: accent;
-                    clicked => { select-profile(p.id); }
+                Flickable {
+                    horizontal-stretch: 1;
+                    height: 30px;
+                    interactive: true;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        for p in profiles : AocPillButton {
+                            y: (parent.height - self.height) / 2;
+                            label: p.name;
+                            active: p.id == active-profile-id;
+                            accent: accent;
+                            clicked => { select-profile(p.id); }
+                        }
+                    }
                 }
                 AocPillButton {
                     y: (parent.height - self.height) / 2;
@@ -385,6 +442,7 @@ export component AocProfileHeader inherits Rectangle {
 
             Rectangle {
                 height: 28px;
+                max-width: 220px;
                 y: (parent.height - self.height) / 2;
                 border-radius: 6px;
                 background: #242935;
@@ -399,6 +457,7 @@ export component AocProfileHeader inherits Rectangle {
                         font-size: 11px;
                         font-weight: 700;
                         vertical-alignment: center;
+                        overflow: elide;
                     }
                 }
             }
@@ -407,9 +466,10 @@ export component AocProfileHeader inherits Rectangle {
         if show-profile-mgr : HorizontalLayout {
             spacing: 8px;
             height: 32px;
-            LineEdit {
+            AocDarkInput {
                 horizontal-stretch: 1;
                 text <=> draft-name;
+                accent: accent;
                 placeholder-text: is-it ? "Nome nuovo profilo o rinomina attuale..." : "New profile name or rename current...";
             }
             AocPillButton {
@@ -500,7 +560,6 @@ export component AocGameModeView inherits Rectangle {
     callback set-game-mode(int);
     callback select-adv-slot(int);
     callback set-setting(string, int);
-    callback open-game-sync;
     callback cancel-changes;
     callback save-profile;
     callback reset-all;
@@ -534,7 +593,7 @@ export component AocGameModeView inherits Rectangle {
                 spacing: 14px;
                 alignment: center;
                 AocTileCard {
-                    width: 148px;
+                    horizontal-stretch: 1; min-width: 108px; max-width: 148px;
                     title: "FPS";
                     subtitle: is-it ? "SPARATORIA IN PRIMA PERSONA" : "FIRST PERSON SHOOTER";
                     selected: mon.aoc-game-mode == 1;
@@ -542,7 +601,7 @@ export component AocGameModeView inherits Rectangle {
                     clicked => { set-game-mode(1); }
                 }
                 AocTileCard {
-                    width: 148px;
+                    horizontal-stretch: 1; min-width: 108px; max-width: 148px;
                     title: "RTS";
                     subtitle: is-it ? "STRATEGIA IN TEMPO REALE" : "REAL TIME STRATEGY";
                     selected: mon.aoc-game-mode == 2;
@@ -550,14 +609,14 @@ export component AocGameModeView inherits Rectangle {
                     clicked => { set-game-mode(2); }
                 }
                 AocTileCard {
-                    width: 148px;
+                    horizontal-stretch: 1; min-width: 108px; max-width: 148px;
                     title: is-it ? "CORSA" : "RACING";
                     subtitle: is-it ? "CORSA" : "RACING";
                     selected: mon.aoc-game-mode == 3;
                     accent: accent;
                     clicked => { set-game-mode(3); }
                 }
-                Rectangle { width: 148px; height: 102px; background: transparent; }
+                Rectangle { horizontal-stretch: 1; min-width: 108px; max-width: 148px; height: 102px; background: transparent; }
             }
 
             // Riga 2: G1, G2, G3, PERSONALIZZATO
@@ -565,28 +624,28 @@ export component AocGameModeView inherits Rectangle {
                 spacing: 14px;
                 alignment: center;
                 AocTileCard {
-                    width: 148px;
+                    horizontal-stretch: 1; min-width: 108px; max-width: 148px;
                     title: "G1";
                     selected: mon.aoc-game-mode == 4;
                     accent: accent;
                     clicked => { set-game-mode(4); }
                 }
                 AocTileCard {
-                    width: 148px;
+                    horizontal-stretch: 1; min-width: 108px; max-width: 148px;
                     title: "G2";
                     selected: mon.aoc-game-mode == 5;
                     accent: accent;
                     clicked => { set-game-mode(5); }
                 }
                 AocTileCard {
-                    width: 148px;
+                    horizontal-stretch: 1; min-width: 108px; max-width: 148px;
                     title: "G3";
                     selected: mon.aoc-game-mode == 6;
                     accent: accent;
                     clicked => { set-game-mode(6); }
                 }
                 AocTileCard {
-                    width: 148px;
+                    horizontal-stretch: 1; min-width: 108px; max-width: 148px;
                     title: is-it ? "PERSONALIZZATO" : "CUSTOM";
                     selected: mon.aoc-game-mode == 7 || mon.aoc-game-mode == 0;
                     accent: accent;
@@ -606,14 +665,9 @@ export component AocGameModeView inherits Rectangle {
                     accent: accent;
                     clicked => {
                         adv-slot = (mon.aoc-game-mode >= 4 && mon.aoc-game-mode <= 7) ? mon.aoc-game-mode : 7;
+                        select-adv-slot(adv-slot);
                         show-advanced = true;
                     }
-                }
-                AocPillButton {
-                    height: 36px;
-                    label: is-it ? "IMPOSTAZIONE DEL GIOCO (SINC. GIOCO)" : "GAME SETTINGS (GAME SYNC)";
-                    accent: accent;
-                    clicked => { open-game-sync(); }
                 }
             }
         }
@@ -705,15 +759,15 @@ export component AocGameModeView inherits Rectangle {
                             Text { text: is-it ? "COLORE" : "COLOR"; color: #ffffff; font-size: 11.5px; font-weight: 800; }
                             HorizontalLayout {
                                 spacing: 10px;
-                                AocRadioOption { label: "SRGB"; selected: mon.color-temp == 1; accent: accent; clicked => { set-setting("color_temp", 1); } }
-                                AocRadioOption { label: is-it ? "CALDO(6500K)" : "WARM(6500K)"; selected: mon.color-temp == 5; accent: accent; clicked => { set-setting("color_temp", 5); } }
-                                AocRadioOption { label: is-it ? "NORMALE(7300K)" : "NORMAL(7300K)"; selected: mon.color-temp == 6; accent: accent; clicked => { set-setting("color_temp", 6); } }
+                                AocRadioOption { horizontal-stretch: 1; label: "SRGB"; selected: mon.color-temp == 1; enabled: mon.color-temp-sup; accent: accent; clicked => { set-setting("color_temp", 1); } }
+                                AocRadioOption { horizontal-stretch: 1; label: is-it ? "CALDO(6500K)" : "WARM(6500K)"; selected: mon.color-temp == 5; enabled: mon.color-temp-sup; accent: accent; clicked => { set-setting("color_temp", 5); } }
                             }
                             HorizontalLayout {
                                 spacing: 10px;
-                                AocRadioOption { label: is-it ? "FREDDO(9300K)" : "COOL(9300K)"; selected: mon.color-temp == 8; accent: accent; clicked => { set-setting("color_temp", 8); } }
-                                AocRadioOption { label: is-it ? "RGB UTENTE" : "USER RGB"; selected: mon.color-temp == 11; accent: accent; clicked => { set-setting("color_temp", 11); } }
+                                AocRadioOption { horizontal-stretch: 1; label: is-it ? "NORMALE(7300K)" : "NORMAL(7300K)"; selected: mon.color-temp == 6; enabled: mon.color-temp-sup; accent: accent; clicked => { set-setting("color_temp", 6); } }
+                                AocRadioOption { horizontal-stretch: 1; label: is-it ? "FREDDO(9300K)" : "COOL(9300K)"; selected: mon.color-temp == 8; enabled: mon.color-temp-sup; accent: accent; clicked => { set-setting("color_temp", 8); } }
                             }
+                            AocRadioOption { label: is-it ? "RGB UTENTE" : "USER RGB"; selected: mon.color-temp == 11; enabled: mon.color-temp-sup; accent: accent; clicked => { set-setting("color_temp", 11); } }
                             AocSliderRow { title: "R"; value: mon.red-gain; maximum: 100; badge-text: "HW"; accent: #ef4444; enabled: mon.rgb-sup; changed(v) => { set-setting("red", v); } }
                             AocSliderRow { title: "G"; value: mon.green-gain; maximum: 100; badge-text: "HW"; accent: #22c55e; enabled: mon.rgb-sup; changed(v) => { set-setting("green", v); } }
                             AocSliderRow { title: "B"; value: mon.blue-gain; maximum: 100; badge-text: "HW"; accent: #3b82f6; enabled: mon.rgb-sup; changed(v) => { set-setting("blue", v); } }
@@ -726,15 +780,18 @@ export component AocGameModeView inherits Rectangle {
                             }
                             HorizontalLayout {
                                 spacing: 8px;
-                                AocRadioOption { label: "OFF"; selected: mon.aoc-dcb-mode == 0; accent: accent; clicked => { set-setting("dcb_mode", 0); } }
-                                AocRadioOption { label: is-it ? "MIGLIOR. COMP." : "FULL ENHANCE"; selected: mon.aoc-dcb-mode == 1; accent: accent; clicked => { set-setting("dcb_mode", 1); } }
-                                AocRadioOption { label: is-it ? "INTERF. NATURALE" : "NATURE SKIN"; selected: mon.aoc-dcb-mode == 2; accent: accent; clicked => { set-setting("dcb_mode", 2); } }
+                                AocRadioOption { horizontal-stretch: 1; label: "OFF"; selected: mon.aoc-dcb-mode == 0; accent: accent; clicked => { set-setting("dcb_mode", 0); } }
+                                AocRadioOption { horizontal-stretch: 1; label: is-it ? "MIGLIOR. COMP." : "FULL ENHANCE"; selected: mon.aoc-dcb-mode == 1; accent: accent; clicked => { set-setting("dcb_mode", 1); } }
                             }
                             HorizontalLayout {
                                 spacing: 8px;
-                                AocRadioOption { label: is-it ? "VERDE PRATO" : "GREEN FIELD"; selected: mon.aoc-dcb-mode == 3; accent: accent; clicked => { set-setting("dcb_mode", 3); } }
-                                AocRadioOption { label: is-it ? "BLU CIELO" : "SKY BLUE"; selected: mon.aoc-dcb-mode == 4; accent: accent; clicked => { set-setting("dcb_mode", 4); } }
-                                AocRadioOption { label: is-it ? "RILEV. AUT." : "AUTO DETECT"; selected: mon.aoc-dcb-mode == 5; accent: accent; clicked => { set-setting("dcb_mode", 5); } }
+                                AocRadioOption { horizontal-stretch: 1; label: is-it ? "INTERF. NATURALE" : "NATURE SKIN"; selected: mon.aoc-dcb-mode == 2; accent: accent; clicked => { set-setting("dcb_mode", 2); } }
+                                AocRadioOption { horizontal-stretch: 1; label: is-it ? "VERDE PRATO" : "GREEN FIELD"; selected: mon.aoc-dcb-mode == 3; accent: accent; clicked => { set-setting("dcb_mode", 3); } }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                AocRadioOption { horizontal-stretch: 1; label: is-it ? "BLU CIELO" : "SKY BLUE"; selected: mon.aoc-dcb-mode == 4; accent: accent; clicked => { set-setting("dcb_mode", 4); } }
+                                AocRadioOption { horizontal-stretch: 1; label: is-it ? "RILEV. AUT." : "AUTO DETECT"; selected: mon.aoc-dcb-mode == 5; accent: accent; clicked => { set-setting("dcb_mode", 5); } }
                             }
                             AocRadioOption { label: is-it ? "DIMOSTRAZ." : "DEMO"; selected: mon.aoc-dcb-mode == 6; accent: accent; clicked => { set-setting("dcb_mode", 6); } }
 
@@ -746,15 +803,15 @@ export component AocGameModeView inherits Rectangle {
                             }
                             HorizontalLayout {
                                 spacing: 10px;
-                                AocRadioOption { label: "OFF"; selected: mon.aoc-overdrive == 0; accent: accent; clicked => { set-setting("overdrive", 0); } }
-                                AocRadioOption { label: is-it ? "DEBOLE" : "WEAK"; selected: mon.aoc-overdrive == 1; accent: accent; clicked => { set-setting("overdrive", 1); } }
-                                AocRadioOption { label: is-it ? "MEDIO" : "MEDIUM"; selected: mon.aoc-overdrive == 2; accent: accent; clicked => { set-setting("overdrive", 2); } }
+                                AocRadioOption { horizontal-stretch: 1; label: "OFF"; selected: mon.aoc-overdrive == 0; enabled: mon.aoc-overdrive-hw; accent: accent; clicked => { set-setting("overdrive", 0); } }
+                                AocRadioOption { horizontal-stretch: 1; label: is-it ? "DEBOLE" : "WEAK"; selected: mon.aoc-overdrive == 1; enabled: mon.aoc-overdrive-hw; accent: accent; clicked => { set-setting("overdrive", 1); } }
                             }
                             HorizontalLayout {
                                 spacing: 10px;
-                                AocRadioOption { label: is-it ? "FORTE" : "STRONG"; selected: mon.aoc-overdrive == 3; accent: accent; clicked => { set-setting("overdrive", 3); } }
-                                AocRadioOption { label: "BOOST"; selected: mon.aoc-overdrive == 4; accent: accent; clicked => { set-setting("overdrive", 4); } }
+                                AocRadioOption { horizontal-stretch: 1; label: is-it ? "MEDIO" : "MEDIUM"; selected: mon.aoc-overdrive == 2; enabled: mon.aoc-overdrive-hw; accent: accent; clicked => { set-setting("overdrive", 2); } }
+                                AocRadioOption { horizontal-stretch: 1; label: is-it ? "FORTE" : "STRONG"; selected: mon.aoc-overdrive == 3; enabled: mon.aoc-overdrive-hw; accent: accent; clicked => { set-setting("overdrive", 3); } }
                             }
+                            AocRadioOption { label: "BOOST"; selected: mon.aoc-overdrive == 4; enabled: mon.aoc-overdrive-hw; accent: accent; clicked => { set-setting("overdrive", 4); } }
 
                             // GAMMA
                             HorizontalLayout {
@@ -764,10 +821,10 @@ export component AocGameModeView inherits Rectangle {
                             }
                             HorizontalLayout {
                                 spacing: 10px;
-                                AocRadioOption { label: "GAMMA1(2.2)"; selected: mon.aoc-gamma-mode == 0; accent: accent; clicked => { set-setting("gamma", 0); } }
-                                AocRadioOption { label: "GAMMA2(2.0)"; selected: mon.aoc-gamma-mode == 1; accent: accent; clicked => { set-setting("gamma", 1); } }
-                                AocRadioOption { label: "GAMMA3(2.4)"; selected: mon.aoc-gamma-mode == 2; accent: accent; clicked => { set-setting("gamma", 2); } }
+                                AocRadioOption { horizontal-stretch: 1; label: "GAMMA1(2.2)"; selected: mon.aoc-gamma-mode == 0; accent: accent; clicked => { set-setting("gamma", 0); } }
+                                AocRadioOption { horizontal-stretch: 1; label: "GAMMA2(2.0)"; selected: mon.aoc-gamma-mode == 1; accent: accent; clicked => { set-setting("gamma", 1); } }
                             }
+                            AocRadioOption { label: "GAMMA3(2.4)"; selected: mon.aoc-gamma-mode == 2; accent: accent; clicked => { set-setting("gamma", 2); } }
                         }
                     }
                 }
@@ -792,142 +849,7 @@ export component AocGameModeView inherits Rectangle {
 }
 
 // ============================================================================
-// 2. SINC. GIOCO (SCHERMATA 7 - COLLEGATA AD APP TWEAKER)
-// ============================================================================
-export component AocGameSyncView inherits Rectangle {
-    in property <UiMonitor> mon;
-    in property <bool> is-it: true;
-    in property <[UiAocProfileItem]> profiles;
-    in property <string> active-profile-id;
-    in property <bool> game-sync-enabled: false;
-    in property <[UiAppRule]> rules;
-    in property <color> accent: #f05a46;
-
-    callback select-profile(string);
-    callback create-profile(string);
-    callback rename-profile(string, string);
-    callback import-profile;
-    callback export-profile;
-    callback toggle-game-sync(bool);
-    callback open-app-tweaker;
-    callback cancel-changes;
-    callback save-profile;
-    callback reset-all;
-
-    VerticalLayout {
-        spacing: 14px;
-
-        AocProfileHeader {
-            mon: mon;
-            is-it: is-it;
-            profiles: profiles;
-            active-profile-id: active-profile-id;
-            accent: accent;
-            select-profile(id) => { root.select-profile(id); }
-            create-profile(n) => { root.create-profile(n); }
-            rename-profile(id, n) => { root.rename-profile(id, n); }
-            import-profile => { root.import-profile(); }
-            export-profile => { root.export-profile(); }
-        }
-
-        HorizontalLayout {
-            vertical-stretch: 1;
-            spacing: 14px;
-
-            AocCard {
-                width: 220px;
-                VerticalLayout {
-                    padding: 18px;
-                    spacing: 14px;
-                    alignment: start;
-                    Text {
-                        text: is-it ? "SINC. GIOCO" : "GAME SYNC";
-                        color: #ffffff;
-                        font-size: 14px;
-                        font-weight: 800;
-                        horizontal-alignment: center;
-                    }
-                    AocPillButton {
-                        height: 36px;
-                        label: is-it ? "ATTIVO" : "ENABLE";
-                        active: game-sync-enabled;
-                        accent: accent;
-                        clicked => { toggle-game-sync(true); }
-                    }
-                    AocPillButton {
-                        height: 36px;
-                        label: is-it ? "DISABILITA" : "DISABLE";
-                        active: !game-sync-enabled;
-                        accent: accent;
-                        clicked => { toggle-game-sync(false); }
-                    }
-                }
-            }
-
-            AocCard {
-                horizontal-stretch: 1;
-                VerticalLayout {
-                    padding: 18px;
-                    spacing: 12px;
-                    HorizontalLayout {
-                        alignment: space-between;
-                        Text {
-                            text: is-it ? "Regole App / Giochi Attive (\{rules.length})" : "Active App / Game Rules (\{rules.length})";
-                            color: #ffffff;
-                            font-size: 13px;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                        }
-                        AocPillButton {
-                            label: is-it ? "Gestisci in App Tweaker" : "Manage in App Tweaker";
-                            active: true;
-                            accent: accent;
-                            clicked => { open-app-tweaker(); }
-                        }
-                    }
-                    Text {
-                        text: is-it
-                            ? "Quando Sinc. Gioco è attivo, Monitor Manager rileva automaticamente il gioco o l'app in primo piano e applica il profilo configurato."
-                            : "When Game Sync is enabled, Monitor Manager detects the foreground game/app and switches monitor settings automatically.";
-                        color: #9ba3b6;
-                        font-size: 11.5px;
-                        wrap: word-wrap;
-                    }
-                    ScrollView {
-                        vertical-stretch: 1;
-                        VerticalLayout {
-                            spacing: 6px;
-                            for r in rules : Rectangle {
-                                height: 34px;
-                                border-radius: 7px;
-                                background: #14161c;
-                                border-width: 1px;
-                                border-color: #272c38;
-                                HorizontalLayout {
-                                    padding-left: 10px;
-                                    padding-right: 10px;
-                                    Text { text: r.exe-name; color: accent; font-size: 11.5px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
-                                    Text { text: r.enabled ? (is-it ? "Attiva" : "On") : "Off"; color: r.enabled ? #39d353 : #64748b; font-size: 11px; font-weight: 700; vertical-alignment: center; }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        AocActionFooter {
-            is-it: is-it;
-            accent: accent;
-            cancel-changes => { root.cancel-changes(); }
-            save-profile => { root.save-profile(); }
-            reset-all => { root.reset-all(); }
-        }
-    }
-}
-
-// ============================================================================
-// 3. MODO DI BLU BASSO (SCHERMATA 8)
+// 2. MODO DI BLU BASSO (SCHERMATA 8)
 // ============================================================================
 export component AocLowBlueView inherits Rectangle {
     in property <UiMonitor> mon;
@@ -1000,7 +922,7 @@ export component AocLowBlueView inherits Rectangle {
                 alignment: center;
                 spacing: 14px;
                 AocTileCard {
-                    width: 156px;
+                    horizontal-stretch: 1; min-width: 108px; max-width: 156px;
                     height: 112px;
                     title: "MULTIMEDIA";
                     selected: mon.aoc-low-blue == 1;
@@ -1008,7 +930,7 @@ export component AocLowBlueView inherits Rectangle {
                     clicked => { set-low-blue(1); }
                 }
                 AocTileCard {
-                    width: 156px;
+                    horizontal-stretch: 1; min-width: 108px; max-width: 156px;
                     height: 112px;
                     title: "INTERNET";
                     selected: mon.aoc-low-blue == 2;
@@ -1016,7 +938,7 @@ export component AocLowBlueView inherits Rectangle {
                     clicked => { set-low-blue(2); }
                 }
                 AocTileCard {
-                    width: 156px;
+                    horizontal-stretch: 1; min-width: 108px; max-width: 156px;
                     height: 112px;
                     title: is-it ? "UFFICIO" : "OFFICE";
                     selected: mon.aoc-low-blue == 3;
@@ -1024,7 +946,7 @@ export component AocLowBlueView inherits Rectangle {
                     clicked => { set-low-blue(3); }
                 }
                 AocTileCard {
-                    width: 156px;
+                    horizontal-stretch: 1; min-width: 108px; max-width: 156px;
                     height: 112px;
                     title: is-it ? "LETTURA" : "READING";
                     selected: mon.aoc-low-blue == 4;
@@ -1087,82 +1009,81 @@ export component AocEcoView inherits Rectangle {
             export-profile => { root.export-profile(); }
         }
 
-        VerticalLayout {
+        ScrollView {
             vertical-stretch: 1;
-            alignment: center;
-            spacing: 14px;
-
-            HorizontalLayout {
-                alignment: center;
-                spacing: 8px;
-                Text { text: "ECO MODE"; color: #ffffff; font-size: 13px; font-weight: 800; vertical-alignment: center; }
-                AocBadge { y: (parent.height - self.height) / 2; label: mon.aoc-eco-hw ? "HW" : "SW"; badge-color: mon.aoc-eco-hw ? #39d353 : #f59e0b; }
-            }
-
-            HorizontalLayout {
+            VerticalLayout {
                 alignment: center;
                 spacing: 14px;
-                AocTileCard { width: 148px; title: "STANDARD"; selected: mon.aoc-eco-mode == 0; accent: accent; clicked => { set-eco-mode(0); } }
-                AocTileCard { width: 148px; title: is-it ? "TESTO" : "TEXT"; selected: mon.aoc-eco-mode == 1; accent: accent; clicked => { set-eco-mode(1); } }
-                AocTileCard { width: 148px; title: "INTERNET"; selected: mon.aoc-eco-mode == 2; accent: accent; clicked => { set-eco-mode(2); } }
-                AocTileCard { width: 148px; title: is-it ? "GIOCO" : "GAME"; selected: mon.aoc-eco-mode == 3; accent: accent; clicked => { set-eco-mode(3); } }
-            }
 
-            HorizontalLayout {
-                alignment: center;
-                spacing: 14px;
-                AocTileCard { width: 148px; title: is-it ? "FILM" : "MOVIE"; selected: mon.aoc-eco-mode == 4; accent: accent; clicked => { set-eco-mode(4); } }
-                AocTileCard { width: 148px; title: "SPORT"; selected: mon.aoc-eco-mode == 5; accent: accent; clicked => { set-eco-mode(5); } }
-                AocTileCard { width: 148px; title: is-it ? "LETTURA" : "READING"; selected: mon.aoc-eco-mode == 6; accent: accent; clicked => { set-eco-mode(6); } }
-                AocTileCard { width: 148px; title: is-it ? "UNIFORMITÀ" : "UNIFORMITY"; selected: mon.aoc-eco-mode == 7; accent: accent; clicked => { set-eco-mode(7); } }
-            }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    Text { text: "ECO MODE"; color: #ffffff; font-size: 13px; font-weight: 800; vertical-alignment: center; }
+                    AocBadge { y: (parent.height - self.height) / 2; label: mon.aoc-eco-hw ? "HW" : "SW"; badge-color: mon.aoc-eco-hw ? #39d353 : #f59e0b; }
+                }
 
-            AocPillButton {
-                height: 36px;
-                label: is-it ? "PROFILO DI LUMINOSITÀ ESTESO" : "EXTENDED BRIGHTNESS PROFILE";
-                active: show-ext-panel || ext-bright-enabled;
-                accent: accent;
-                clicked => { show-ext-panel = !show-ext-panel; }
-            }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 14px;
+                    AocTileCard { horizontal-stretch: 1; min-width: 108px; max-width: 148px; title: "STANDARD"; selected: mon.aoc-eco-mode == 0; accent: accent; clicked => { set-eco-mode(0); } }
+                    AocTileCard { horizontal-stretch: 1; min-width: 108px; max-width: 148px; title: is-it ? "TESTO" : "TEXT"; selected: mon.aoc-eco-mode == 1; accent: accent; clicked => { set-eco-mode(1); } }
+                    AocTileCard { horizontal-stretch: 1; min-width: 108px; max-width: 148px; title: "INTERNET"; selected: mon.aoc-eco-mode == 2; accent: accent; clicked => { set-eco-mode(2); } }
+                    AocTileCard { horizontal-stretch: 1; min-width: 108px; max-width: 148px; title: is-it ? "GIOCO" : "GAME"; selected: mon.aoc-eco-mode == 3; accent: accent; clicked => { set-eco-mode(3); } }
+                }
 
-            if show-ext-panel : AocCard {
-                VerticalLayout {
-                    padding: 14px;
-                    spacing: 10px;
-                    AocCheckOption {
-                        label: is-it ? "Attiva programmazione automatica luminosità per fascia oraria" : "Enable automatic time-of-day brightness schedule";
-                        checked: ext-bright-enabled;
-                        accent: accent;
-                        toggled(v) => { set-ext-brightness(v, ext-day-bright, ext-evening-bright, ext-night-bright); }
-                    }
-                    HorizontalLayout {
-                        spacing: 12px;
-                        AocSliderRow {
-                            horizontal-stretch: 1;
-                            title: is-it ? "Giorno (07-19)" : "Day (07-19)";
-                            value: ext-day-bright;
-                            badge-text: "AUTO";
-                            badge-color: accent;
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 14px;
+                    AocTileCard { horizontal-stretch: 1; min-width: 108px; max-width: 148px; title: is-it ? "FILM" : "MOVIE"; selected: mon.aoc-eco-mode == 4; accent: accent; clicked => { set-eco-mode(4); } }
+                    AocTileCard { horizontal-stretch: 1; min-width: 108px; max-width: 148px; title: "SPORT"; selected: mon.aoc-eco-mode == 5; accent: accent; clicked => { set-eco-mode(5); } }
+                    AocTileCard { horizontal-stretch: 1; min-width: 108px; max-width: 148px; title: is-it ? "LETTURA" : "READING"; selected: mon.aoc-eco-mode == 6; accent: accent; clicked => { set-eco-mode(6); } }
+                    AocTileCard { horizontal-stretch: 1; min-width: 108px; max-width: 148px; title: is-it ? "UNIFORMITÀ" : "UNIFORMITY"; selected: mon.aoc-eco-mode == 7; accent: accent; clicked => { set-eco-mode(7); } }
+                }
+
+                AocPillButton {
+                    height: 36px;
+                    label: is-it ? "PROFILO DI LUMINOSITÀ ESTESO" : "EXTENDED BRIGHTNESS PROFILE";
+                    active: show-ext-panel || ext-bright-enabled;
+                    accent: accent;
+                    clicked => { show-ext-panel = !show-ext-panel; }
+                }
+
+                if show-ext-panel : AocCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+                        AocCheckOption {
+                            label: is-it ? "Attiva programmazione automatica luminosità per fascia oraria" : "Enable automatic time-of-day brightness schedule";
+                            checked: ext-bright-enabled;
                             accent: accent;
-                            changed(v) => { set-ext-brightness(ext-bright-enabled, v, ext-evening-bright, ext-night-bright); }
+                            toggled(v) => { set-ext-brightness(v, ext-day-bright, ext-evening-bright, ext-night-bright); }
                         }
-                        AocSliderRow {
-                            horizontal-stretch: 1;
-                            title: is-it ? "Sera (19-22)" : "Evening (19-22)";
-                            value: ext-evening-bright;
-                            badge-text: "AUTO";
-                            badge-color: accent;
-                            accent: accent;
-                            changed(v) => { set-ext-brightness(ext-bright-enabled, ext-day-bright, v, ext-night-bright); }
-                        }
-                        AocSliderRow {
-                            horizontal-stretch: 1;
-                            title: is-it ? "Notte (22-07)" : "Night (22-07)";
-                            value: ext-night-bright;
-                            badge-text: "AUTO";
-                            badge-color: accent;
-                            accent: accent;
-                            changed(v) => { set-ext-brightness(ext-bright-enabled, ext-day-bright, ext-evening-bright, v); }
+                        VerticalLayout {
+                            spacing: 10px;
+                            AocSliderRow {
+                                title: is-it ? "Giorno (07-19)" : "Day (07-19)";
+                                value: ext-day-bright;
+                                badge-text: "AUTO";
+                                badge-color: accent;
+                                accent: accent;
+                                changed(v) => { set-ext-brightness(ext-bright-enabled, v, ext-evening-bright, ext-night-bright); }
+                            }
+                            AocSliderRow {
+                                title: is-it ? "Sera (19-22)" : "Evening (19-22)";
+                                value: ext-evening-bright;
+                                badge-text: "AUTO";
+                                badge-color: accent;
+                                accent: accent;
+                                changed(v) => { set-ext-brightness(ext-bright-enabled, ext-day-bright, v, ext-night-bright); }
+                            }
+                            AocSliderRow {
+                                title: is-it ? "Notte (22-07)" : "Night (22-07)";
+                                value: ext-night-bright;
+                                badge-text: "AUTO";
+                                badge-color: accent;
+                                accent: accent;
+                                changed(v) => { set-ext-brightness(ext-bright-enabled, ext-day-bright, ext-evening-bright, v); }
+                            }
                         }
                     }
                 }
@@ -1250,8 +1171,8 @@ export component AocDisplayView inherits Rectangle {
                             accent: accent;
                             toggled(v) => { set-sync-msg(v); }
                         }
-                        AocCheckOption {
-                            label: is-it ? "USB CARICA (N/D)" : "USB CHARGE (N/A)";
+                        if mon.aoc-usb-charge-sup : AocCheckOption {
+                            label: is-it ? "USB CARICA" : "USB CHARGE";
                             checked: false;
                             enabled: mon.aoc-usb-charge-sup;
                             accent: accent;
@@ -1313,7 +1234,7 @@ export component AocDisplayView inherits Rectangle {
                             for deg in [0, 90, 180, 270] : AocPillButton {
                                 horizontal-stretch: 1;
                                 height: 26px;
-                                min-width: 40px;
+                                min-width: 28px;
                                 label: "\{deg}°";
                                 active: mon.orientation-deg == deg;
                                 accent: accent;
@@ -1329,6 +1250,7 @@ export component AocDisplayView inherits Rectangle {
                         }
                         ScrollView {
                             vertical-stretch: 1;
+                            min-height: 70px;
                             VerticalLayout {
                                 spacing: 4px;
                                 for opt in mon.aoc-image-ratio-options : AocPillButton {
@@ -1385,7 +1307,7 @@ export component AocDisplayView inherits Rectangle {
                         HorizontalLayout {
                             alignment: space-between;
                             Text { text: is-it ? "SELEZIONE INGRESSO" : "INPUT SELECT"; color: #ffffff; font-size: 11.5px; font-weight: 800; vertical-alignment: center; }
-                            AocBadge { label: "HW"; badge-color: #39d353; }
+                            AocBadge { label: "HW"; badge-color: mon.aoc-input-options.length > 0 ? #39d353 : #64748b; }
                         }
                         VerticalLayout {
                             spacing: 4px;
@@ -1446,7 +1368,7 @@ export component AocDisplayView inherits Rectangle {
                                 { id: 4, lbl: "↘" },
                             ] : AocPillButton {
                                 horizontal-stretch: 1;
-                                min-width: 34px;
+                                min-width: 24px;
                                 height: 28px;
                                 label: pos.lbl;
                                 active: mon.aoc-frame-counter-pos == pos.id;
@@ -1457,11 +1379,15 @@ export component AocDisplayView inherits Rectangle {
 
                         HorizontalLayout {
                             spacing: 14px;
-                            AocCheckOption {
-                                label: is-it ? "SELETTORE" : "DIAL POINT";
-                                checked: mon.aoc-dial-point;
-                                accent: accent;
-                                toggled(v) => { set-dial-point(v); }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                AocCheckOption {
+                                    label: is-it ? "SELETTORE" : "DIAL POINT";
+                                    checked: mon.aoc-dial-point;
+                                    accent: accent;
+                                    toggled(v) => { set-dial-point(v); }
+                                }
+                                AocBadge { y: (parent.height - self.height) / 2; label: mon.aoc-dial-point-hw ? "HW" : "OS"; badge-color: mon.aoc-dial-point-hw ? #39d353 : #38bdf8; }
                             }
                             AocCheckOption {
                                 label: "DCR";
@@ -1479,7 +1405,7 @@ export component AocDisplayView inherits Rectangle {
                         padding: 14px;
                         spacing: 6px;
                         Text { text: (is-it ? "PRODUTTORE: " : "MANUFACTURER: ") + mon.brand; color: #e2e6f0; font-size: 11px; font-weight: 700; }
-                        Text { text: (is-it ? "DESCRIVI: " : "MODEL: ") + (mon.model-desc != "" ? mon.model-desc : mon.name); color: #e2e6f0; font-size: 11px; font-weight: 700; overflow: elide; }
+                        Text { text: (is-it ? "MODELLO: " : "MODEL: ") + (mon.model-desc != "" ? mon.model-desc : mon.name); color: #e2e6f0; font-size: 11px; font-weight: 700; overflow: elide; }
                         Text { text: (is-it ? "NUMERO DI SERIE: " : "SERIAL: ") + (mon.serial-number != "" ? mon.serial-number : "N/A"); color: #e2e6f0; font-size: 11px; font-weight: 700; }
                     }
                 }
@@ -1490,10 +1416,10 @@ export component AocDisplayView inherits Rectangle {
                         padding: 14px;
                         spacing: 6px;
                         Text { text: "MCCS: " + (mon.mccs-version != "" ? mon.mccs-version : "2.2"); color: #c4cad8; font-size: 11px; font-weight: 700; }
-                        Text { text: "DDC/CI: " + (mon.ddc-supported ? "YES" : "NO"); color: mon.ddc-supported ? #39d353 : #f87171; font-size: 11px; font-weight: 700; }
+                        Text { text: "DDC/CI: " + (mon.ddc-supported ? (is-it ? "SÌ" : "YES") : "NO"); color: mon.ddc-supported ? #39d353 : #f87171; font-size: 11px; font-weight: 700; }
                         Text {
                             text: mon.aoc-light-fx-sup
-                                ? "LIGHT FX: SUPPORTED"
+                                ? (is-it ? "LIGHT FX: SUPPORTATO" : "LIGHT FX: SUPPORTED")
                                 : (is-it ? "LIGHT FX: NON SUPPORTATO SU QUESTO MODELLO" : "LIGHT FX: NOT SUPPORTED");
                             color: mon.aoc-light-fx-sup ? #c4cad8 : #6c7486;
                             font-size: 10.5px;

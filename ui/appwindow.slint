@@ -3,23 +3,17 @@ import {
     UiVcpOption,
     UiDiscoveredVcp,
     UiMonitor,
-    UiWindowEntry,
     UiHotkeyItem,
-    UiAppRule,
     UiDisplayMode,
     UiAocProfileItem,
 } from "types.slint";
 import {
     GameVisualView,
     GamePlusView,
-    MultiScreenView,
     HotkeysView,
-    AppTweakerView,
-    AiAssistantView,
 } from "dwc_views.slint";
 import {
     AocGameModeView,
-    AocGameSyncView,
     AocLowBlueView,
     AocEcoView,
     AocDisplayView,
@@ -30,9 +24,7 @@ export {
     UiVcpOption,
     UiDiscoveredVcp,
     UiMonitor,
-    UiWindowEntry,
     UiHotkeyItem,
-    UiAppRule,
     UiDisplayMode,
     UiAocProfileItem,
 }
@@ -231,7 +223,7 @@ component CategoryBadge inherits Rectangle {
     border-width: 1px;
     border-color: root.accent.with-alpha(0.35);
 
-    if root.kind == "system" : DisplayGlyph {
+    if root.kind == "system" || root.kind == "gaming" : DisplayGlyph {
         x: 6px;
         y: 6px;
         icon-color: root.accent;
@@ -271,7 +263,7 @@ component CategoryBadge inherits Rectangle {
 // SLIDER DARK MATTE TITANIUM CON THUMB GLOW, TRACK COLORATA, WHEEL E FRECCE TASTIERA
 // ============================================================================
 component NeonSlider inherits Rectangle {
-    in-out property <int> value: 50;
+    in property <int> value: 50;
     in property <int> minimum: 0;
     in property <int> maximum: 100;
     in property <color> track-color: #ff5733;
@@ -279,19 +271,23 @@ component NeonSlider inherits Rectangle {
     in property <bool> enabled: true;
     callback changed(int);
 
+    property <bool> is-dragging: false;
+    property <int> drag-val: 50;
+    property <int> effective-val: root.is-dragging ? root.drag-val : root.value;
+
     height: 24px;
     background: transparent;
 
     property <float> ratio: Math.clamp(
-        root.maximum > root.minimum ? (root.value - root.minimum) / (root.maximum - root.minimum) : 0.0,
+        root.maximum > root.minimum ? (root.effective-val - root.minimum) / (root.maximum - root.minimum) : 0.0,
         0.0,
         1.0
     );
 
     public function step-by(delta: int) {
-        let nv = Math.clamp(root.value + delta, root.minimum, root.maximum);
-        if (nv != root.value) {
-            root.value = nv;
+        let nv = Math.clamp(root.effective-val + delta, root.minimum, root.maximum);
+        if (nv != root.effective-val) {
+            root.drag-val = nv;
             root.changed(nv);
         }
     }
@@ -387,8 +383,8 @@ component NeonSlider inherits Rectangle {
                 if (root.width > 0px) {
                     let r = Math.clamp(mx / root.width, 0.0, 1.0);
                     let nv = Math.round(root.minimum + r * (root.maximum - root.minimum));
-                    if (nv != root.value) {
-                        root.value = nv;
+                    if (nv != root.effective-val) {
+                        root.drag-val = nv;
                         root.changed(nv);
                     }
                 }
@@ -397,7 +393,11 @@ component NeonSlider inherits Rectangle {
             pointer-event(ev) => {
                 if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
                     fs.focus();
+                    root.is-dragging = true;
+                    root.drag-val = root.value;
                     self.update-from-mouse(self.mouse-x);
+                } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                    root.is-dragging = false;
                 }
             }
 
@@ -431,6 +431,7 @@ component ArcGauge inherits Rectangle {
     in property <string> label: "Luminosità";
     in property <color> accent: #f05a46;
     in property <string> glow-style: "subtle";
+    in property <bool> enabled: true;
     callback adjusted(int);
 
     property <float> animated-pct: Math.clamp(root.percentage, 0, 100);
@@ -450,14 +451,17 @@ component ArcGauge inherits Rectangle {
     ta-gauge := TouchArea {
         width: 100%;
         height: 100%;
-        mouse-cursor: pointer;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
         scroll-event(ev) => {
-            let d = ev.delta-y != 0px
-                ? (ev.delta-y > 0px ? 2 : -2)
-                : (ev.delta-x > 0px ? 2 : (ev.delta-x < 0px ? -2 : 0));
-            if (d != 0) {
-                let nv = Math.clamp(root.percentage + d, 0, 100);
-                root.adjusted(nv);
+            if (root.enabled) {
+                let d = ev.delta-y != 0px
+                    ? (ev.delta-y > 0px ? 2 : -2)
+                    : (ev.delta-x > 0px ? 2 : (ev.delta-x < 0px ? -2 : 0));
+                if (d != 0) {
+                    let nv = Math.clamp(root.percentage + d, 0, 100);
+                    root.adjusted(nv);
+                }
             }
             accept
         }
@@ -561,6 +565,7 @@ component TitaniumStatCard inherits Rectangle {
     in property <color> accent: #ff5733;
     in property <string> glow-style: "subtle";
     in property <bool> compact: false;
+    in property <bool> is-en: false;
     callback changed(int);
 
     height: root.compact ? 112px : 128px;
@@ -603,10 +608,11 @@ component TitaniumStatCard inherits Rectangle {
         alignment: space-between;
 
         Text {
-            text: root.supported ? root.title : "\{root.title} (N/D)";
+            text: root.supported ? root.title : (root.is-en ? "\{root.title} (N/A)" : "\{root.title} (N/D)");
             color: root.supported ? #c5cbd6 : #707888;
             font-size: 13px;
             font-weight: 500;
+            overflow: elide;
         }
 
         Text {
@@ -617,7 +623,7 @@ component TitaniumStatCard inherits Rectangle {
         }
 
         NeonSlider {
-            value <=> root.value;
+            value: root.value;
             minimum: 0;
             maximum: root.maximum;
             track-color: root.accent;
@@ -632,7 +638,7 @@ component TitaniumStatCard inherits Rectangle {
 // SWITCH TOGGLE TITANIUM PER LE IMPOSTAZIONI CON RIMBALZO A MOLLA ELASTICO
 // ============================================================================
 component TitaniumToggle inherits Rectangle {
-    in-out property <bool> checked: false;
+    in property <bool> checked: false;
     in property <color> accent: #ff5733;
     callback toggled(bool);
 
@@ -664,8 +670,7 @@ component TitaniumToggle inherits Rectangle {
     TouchArea {
         mouse-cursor: pointer;
         clicked => {
-            root.checked = !root.checked;
-            root.toggled(root.checked);
+            root.toggled(!root.checked);
         }
     }
 }
@@ -779,6 +784,7 @@ component HomeMonitorCard inherits Rectangle {
     in property <string> glow-style: "subtle";
     in property <bool> is-en: false;
     in property <bool> hide-unsupported: false;
+    in property <color> accent-fg: #ffffff;
     callback set-vcp(int, int, int);
     callback open-details(int);
 
@@ -890,13 +896,17 @@ component HomeMonitorCard inherits Rectangle {
             HorizontalLayout {
                 alignment: space-between;
                 Text {
-                    text: root.is-en ? "Brightness" : "Luminosità";
+                    text: root.mon.brightness-sup
+                        ? (root.is-en ? "Brightness" : "Luminosità")
+                        : (root.is-en ? "Brightness (N/A)" : "Luminosità (N/D)");
                     color: root.mon.brightness-sup ? #c5cbd6 : #6b7280;
                     font-size: 12px;
                     font-weight: 600;
                 }
                 Text {
-                    text: "\{root.mon.brightness}%";
+                    text: root.mon.brightness-sup
+                        ? "\{Math.round(root.mon.brightness * 100 / Math.max(1, root.mon.brightness-max))}%"
+                        : "--";
                     color: root.mon.brightness-sup ? root.accent-main : #6b7280;
                     font-size: 12px;
                     font-weight: 700;
@@ -976,17 +986,21 @@ component HomeMonitorCard inherits Rectangle {
         }
 
         if root.hide-unsupported && !root.mon.brightness-sup && !root.mon.contrast-sup : Rectangle {
-            height: 36px;
             border-radius: 8px;
             background: #1b1e27;
-            Text {
-                text: root.is-en
-                    ? "No DDC/CI or WMI brightness control exposed."
-                    : "Nessun controllo DDC/CI o WMI esposto.";
-                color: #8a92a2;
-                font-size: 11px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            HorizontalLayout {
+                padding: 10px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.is-en
+                        ? "No DDC/CI or WMI brightness control exposed."
+                        : "Nessun controllo DDC/CI o WMI esposto.";
+                    color: #8a92a2;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
             }
         }
 
@@ -1010,7 +1024,7 @@ component HomeMonitorCard inherits Rectangle {
                     text: root.mon.is-internal-wmi
                         ? (root.is-en ? "Display Controls" : "Controlli Display")
                         : (root.is-en ? "Monitor Details & RGB" : "Dettagli Monitor & RGB");
-                    color: #ffffff;
+                    color: btn-ta.has-hover ? root.accent-fg : #ffffff;
                     font-size: 12px;
                     font-weight: 600;
                     vertical-alignment: center;
@@ -1092,10 +1106,10 @@ component ReorderCardRow inherits Rectangle {
                 }
                 Text {
                     text: root.mon.ddc-supported
-                        ? "\{root.mon.brand} · \{root.mon.resolution} · DDC/CI Attivo"
+                        ? (root.is-en ? "\{root.mon.brand} · \{root.mon.resolution} · DDC/CI Active" : "\{root.mon.brand} · \{root.mon.resolution} · DDC/CI Attivo")
                         : (root.mon.is-internal-wmi
-                            ? "\{root.mon.brand} · \{root.mon.resolution} · WMI Integrato"
-                            : "\{root.mon.brand} · \{root.mon.resolution} · Solo Lettura");
+                            ? (root.is-en ? "\{root.mon.brand} · \{root.mon.resolution} · Built-in WMI" : "\{root.mon.brand} · \{root.mon.resolution} · WMI Integrato")
+                            : (root.is-en ? "\{root.mon.brand} · \{root.mon.resolution} · Read-Only" : "\{root.mon.brand} · \{root.mon.resolution} · Solo Lettura"));
                     color: #9da5b4;
                     font-size: 11px;
                 }
@@ -1334,10 +1348,11 @@ export component AppWindow inherits Window {
     in-out property <bool> window-maximized: false;
 
     // Stato Auto-Updater GitHub
-    in-out property <string> app-version: "1.19";
-    in-out property <string> update-status-text: "Monitor Manager v1.19 (Universal Monitor Suite, ASUS TUF/ROG, AOC G-Menu & Native Laptop)";
+    in-out property <string> app-version: "1.20";
+    in-out property <string> update-status-text: "Monitor Manager v\{root.app-version} (Universal Monitor Suite, ASUS TUF/ROG, AOC G-Menu & Native Laptop)";
     in-out property <bool> update-available: false;
-    in-out property <string> latest-version: "1.19";
+    in-out property <string> latest-version: "1.20";
+    property <color> accent-fg: (root.accent-palette == "cyan" || root.accent-palette == "emerald" || root.accent-palette == "amber") ? #11141a : #ffffff;
     in-out property <bool> update-checking: false;
     in-out property <bool> update-downloading: false;
     in-out property <bool> update-installing: false;
@@ -1350,28 +1365,17 @@ export component AppWindow inherits Window {
     in-out property <bool> show-update-modal: false;
 
     // Stato ASUS DisplayWidget Center & Sistema Windows
-    in-out property <bool> taskbar-autohide: false;
-    in-out property <bool> win-system-light: false;
-    in-out property <bool> win-apps-light: false;
     in-out property <bool> power-saving-mode: false;
     in-out property <string> update-policy: "manual";
     in-out property <bool> compare-active: false;
     in-out property <string> gameplus-delivery: "auto";
     in-out property <int> gameplus-offset-x: 0;
     in-out property <int> gameplus-offset-y: 0;
-    in-out property <[UiWindowEntry]> open-windows: [];
     in-out property <bool> hotkeys-enabled: true;
     in-out property <[UiHotkeyItem]> hotkey-items: [];
-    in-out property <bool> app-tweaker-enabled: false;
-    in-out property <[UiAppRule]> app-rules: [];
-    in-out property <bool> ai-visual-active: false;
     in-out property <bool> ai-night-schedule: false;
-    in-out property <string> ai-detected-scene: "Desktop";
-    in-out property <int> ai-avg-luma: 128;
-    in-out property <int> ai-dark-pct: 20;
     in-out property <int> ai-night-start: 21;
     in-out property <int> ai-night-end: 7;
-    in-out property <string> last-ai-feedback: "";
 
     // Stato AOC G-Menu Suite
     in-out property <[UiAocProfileItem]> aoc-profiles: [{ id: "profile1", name: "PROFILE1" }];
@@ -1435,21 +1439,11 @@ export component AppWindow inherits Window {
     callback gp-set-alignment(int /* monitor_id */, bool /* enabled */);
     callback gp-nudge-position(int /* monitor_id */, int /* dir */);
     callback gp-set-delivery(string /* mode */);
-    callback refresh-open-windows();
-    callback snap-window-zone(int /* monitor_idx */, string /* hwnd_str */, string /* layout_id */, int /* zone_idx */);
     callback toggle-hotkeys-global(bool);
     callback toggle-hotkey-item(int /* id */, bool /* enabled */);
     callback update-hotkey-shortcut(int /* id */, string /* shortcut */);
-    callback toggle-app-tweaker(bool);
-    callback add-app-rule(string /* exe */, string /* name */, int /* mode */, int /* bright */, int /* bluelight */, int /* od */, int /* shadow */);
-    callback remove-app-rule(int /* idx */);
-    callback toggle-app-rule(int /* idx */, bool /* enabled */);
-    callback toggle-ai-visual(bool);
     callback toggle-ai-night-schedule(bool);
     callback set-ai-night-hours(int /* start */, int /* end */);
-    callback run-ai-command(string /* text */);
-    callback set-taskbar-autohide(bool);
-    callback set-windows-theme(bool /* system_light */, bool /* apps_light */);
     callback set-power-saving-mode(bool);
     callback set-update-policy(string);
 
@@ -1551,7 +1545,7 @@ export component AppWindow inherits Window {
         };
 
     public function normalize-view-for-selected-monitor() {
-        if ((root.active-view == "aoc_gamemode" || root.active-view == "aoc_gamesync"
+        if ((root.active-view == "aoc_gamemode"
             || root.active-view == "aoc_lowblue" || root.active-view == "aoc_eco"
             || root.active-view == "aoc_display") && !root.current-monitor.is-aoc) {
             if (root.current-monitor.is-asus) {
@@ -1569,17 +1563,20 @@ export component AppWindow inherits Window {
             } else {
                 root.active-view = "dashboard";
             }
-        } else if (root.active-view == "native_display" && (root.current-monitor.is-aoc || root.current-monitor.is-asus)) {
+        } else if (root.active-view == "native_display" && !root.current-monitor.is-internal-wmi && (root.current-monitor.is-aoc || root.current-monitor.is-asus)) {
             root.active-view = root.current-monitor.is-aoc ? "aoc_gamemode" : "gamevisual";
         }
     }
 
     property <string> active-input-label:
+        root.current-monitor.input-source == 1 ? "VGA" :
+        root.current-monitor.input-source == 3 ? "DVI 1" :
+        root.current-monitor.input-source == 4 ? "DVI 2" :
         root.current-monitor.input-source == 15 ? "DisplayPort 1" :
         root.current-monitor.input-source == 16 ? "DisplayPort 2" :
         root.current-monitor.input-source == 17 ? "HDMI 1" :
         root.current-monitor.input-source == 18 ? "HDMI 2" :
-        root.current-monitor.input-source == 27 ? "USB-C" : "DisplayPort 1";
+        root.current-monitor.input-source == 27 ? "USB-C" : "Input #\{root.current-monitor.input-source}";
 
     // Contenitore principale con angoli arrotondati standard Windows
     main-container := Rectangle {
@@ -1779,7 +1776,7 @@ export component AppWindow inherits Window {
 
                             for mon[idx] in root.monitors : mon-entry := VerticalLayout {
                                 spacing: 3px;
-                                property <bool> is-mon-active: idx == root.selected-monitor-index && (root.active-view == "dashboard" || root.active-view == "profiles");
+                                property <bool> is-mon-active: idx == root.selected-monitor-index && root.active-view != "home" && root.active-view != "settings" && root.active-view != "reorder";
 
                                 mon-card := Rectangle {
                                     height: 44px;
@@ -1791,21 +1788,12 @@ export component AppWindow inherits Window {
                                         height: 100%;
                                         mouse-cursor: pointer;
                                         clicked => {
+                                            let same = root.selected-monitor-index == idx;
                                             root.selected-monitor-index = idx;
                                             root.sync-current-values();
-                                            if (root.active-view != "profiles"
-                                                && root.active-view != "gamevisual"
-                                                && root.active-view != "gameplus"
-                                                && root.active-view != "multiscreen"
-                                                && root.active-view != "hotkeys"
-                                                && root.active-view != "apptweaker"
-                                                && root.active-view != "ai"
-                                                && root.active-view != "native_display"
-                                                && root.active-view != "aoc_gamemode"
-                                                && root.active-view != "aoc_gamesync"
-                                                && root.active-view != "aoc_lowblue"
-                                                && root.active-view != "aoc_eco"
-                                                && root.active-view != "aoc_display") {
+                                            if (same && root.active-view != "dashboard") {
+                                                root.active-view = "dashboard";
+                                            } else if (root.active-view == "home" || root.active-view == "settings" || root.active-view == "reorder") {
                                                 root.active-view = "dashboard";
                                             }
                                             root.normalize-view-for-selected-monitor();
@@ -1833,6 +1821,7 @@ export component AppWindow inherits Window {
                                             alignment: space-between;
 
                                             HorizontalLayout {
+                                                horizontal-stretch: 1;
                                                 spacing: 10px;
                                                 alignment: start;
 
@@ -1843,6 +1832,7 @@ export component AppWindow inherits Window {
                                                 }
 
                                                 Text {
+                                                    horizontal-stretch: 1;
                                                     text: mon.name;
                                                     color: mon-entry.is-mon-active ? #ffffff : #c3c9d5;
                                                     font-size: 12.5px;
@@ -2005,15 +1995,12 @@ export component AppWindow inherits Window {
                                 spacing: 4px;
                                 for nav in [
                                     { id: "aoc_gamemode", it: "Modalità Gioco", en: "Game Mode", tag: "MG" },
-                                    { id: "aoc_gamesync", it: "Sinc. Gioco", en: "Game Sync", tag: "SG" },
-                                    { id: "aoc_lowblue", it: "Modo di Blu Basso", en: "Low Blue Mode", tag: "BL" },
+                                    { id: "aoc_lowblue", it: "Luce Blu Bassa", en: "Low Blue Mode", tag: "BL" },
                                     { id: "aoc_eco", it: "Eco.", en: "Eco.", tag: "EC" },
                                     { id: "aoc_display", it: "Display", en: "Display", tag: "DP" },
-                                    { id: "multiscreen", it: "Screen+", en: "Screen+", tag: "S+" },
                                     { id: "hotkeys", it: "Tasti Rapidi", en: "Hotkeys", tag: "HK" },
-                                    { id: "ai", it: "Assistente IA", en: "AI Assistant", tag: "AI" },
                                 ] : Rectangle {
-                                    height: 34px;
+                                    height: 35px;
                                     border-radius: 8px;
                                     background: root.active-view == nav.id ? #2f3441 : (aoc-nav-ta.has-hover ? #242833 : transparent);
                                     border-width: root.active-view == nav.id ? 1px : (aoc-nav-ta.has-hover ? 1px : 0px);
@@ -2027,9 +2014,6 @@ export component AppWindow inherits Window {
                                         mouse-cursor: pointer;
                                         clicked => {
                                             root.active-view = nav.id;
-                                            if (nav.id == "multiscreen" || nav.id == "apptweaker") {
-                                                root.refresh-open-windows();
-                                            }
                                         }
                                     }
                                     if root.active-view == nav.id : Rectangle {
@@ -2062,7 +2046,7 @@ export component AppWindow inherits Window {
                                             background: #1d2029; border-width: 1px; border-color: #2c313f;
                                             Text { text: "FX"; color: #6f788a; font-size: 9.5px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
                                         }
-                                        Text { text: "Light FX (N/D)"; color: #798194; font-size: 12px; vertical-alignment: center; }
+                                        Text { text: root.is-en ? "Light FX (N/A)" : "Light FX (N/D)"; color: #798194; font-size: 12px; vertical-alignment: center; }
                                     }
                                 }
                             }
@@ -2072,10 +2056,7 @@ export component AppWindow inherits Window {
                                 for nav in [
                                     { id: "gamevisual", it: "GameVisual", en: "GameVisual", tag: "GV" },
                                     { id: "gameplus", it: "GamePlus", en: "GamePlus", tag: "GP" },
-                                    { id: "multiscreen", it: "MultiScreen", en: "MultiScreen", tag: "MS" },
-                                    { id: "hotkeys", it: "Tasto di scelta rapida", en: "Hotkeys", tag: "HK" },
-                                    { id: "apptweaker", it: "App Tweaker", en: "App Tweaker", tag: "AT" },
-                                    { id: "ai", it: "Assistente IA", en: "AI Assistant", tag: "AI" },
+                                    { id: "hotkeys", it: "Tasti Rapidi", en: "Hotkeys", tag: "HK" },
                                 ] : Rectangle {
                                     height: 35px;
                                     border-radius: 8px;
@@ -2083,11 +2064,15 @@ export component AppWindow inherits Window {
                                     border-width: root.active-view == nav.id ? 1px : (asus-nav-ta.has-hover ? 1px : 0px);
                                     border-color: root.active-view == nav.id ? root.accent-main : (asus-nav-ta.has-hover ? root.accent-main.with-alpha(0.3) : transparent);
 
+                                    animate background, border-color {
+                                        duration: SpringTheme.animations-enabled ? 180ms : 0ms;
+                                        easing: cubic-bezier(0.34, 1.4, 0.64, 1);
+                                    }
+
                                     asus-nav-ta := TouchArea {
                                         width: 100%; height: 100%; mouse-cursor: pointer;
                                         clicked => {
                                             root.active-view = nav.id;
-                                            if (nav.id == "multiscreen" || nav.id == "apptweaker") { root.refresh-open-windows(); }
                                         }
                                     }
                                     if root.active-view == nav.id : Rectangle {
@@ -2116,10 +2101,7 @@ export component AppWindow inherits Window {
                                 spacing: 4px;
                                 for nav in [
                                     { id: "native_display", it: root.current-monitor.is-internal-wmi ? "Display Nativo" : "Display & OS", en: root.current-monitor.is-internal-wmi ? "Native Display" : "Display & OS", tag: "OS" },
-                                    { id: "multiscreen", it: "MultiScreen", en: "MultiScreen", tag: "MS" },
                                     { id: "hotkeys", it: "Tasti Rapidi", en: "Hotkeys", tag: "HK" },
-                                    { id: "apptweaker", it: "App Tweaker", en: "App Tweaker", tag: "AT" },
-                                    { id: "ai", it: "Assistente IA", en: "AI Assistant", tag: "AI" },
                                 ] : Rectangle {
                                 height: 35px;
                                 border-radius: 8px;
@@ -2138,9 +2120,6 @@ export component AppWindow inherits Window {
                                     mouse-cursor: pointer;
                                     clicked => {
                                         root.active-view = nav.id;
-                                        if (nav.id == "multiscreen" || nav.id == "apptweaker") {
-                                            root.refresh-open-windows();
-                                        }
                                     }
                                 }
 
@@ -2207,6 +2186,15 @@ export component AppWindow inherits Window {
                                     height: 100%;
                                     mouse-cursor: pointer;
                                     clicked => { root.active-view = "reorder"; }
+                                }
+
+                                if root.active-view == "reorder" : Rectangle {
+                                    x: 0px;
+                                    y: 9px;
+                                    width: 3px;
+                                    height: 20px;
+                                    border-radius: 1.5px;
+                                    background: root.accent-main;
                                 }
 
                                 HorizontalLayout {
@@ -2398,7 +2386,7 @@ export component AppWindow inherits Window {
                                             width: 10px;
                                             height: 2px;
                                             border-radius: 1px;
-                                            background: #ffffff;
+                                            background: root.accent-fg;
                                             x: (parent.width - self.width) / 2;
                                             y: (parent.height - self.height) / 2;
                                         }
@@ -2409,7 +2397,7 @@ export component AppWindow inherits Window {
                                         }
                                     }
 
-                                    // Ingrandisci / Ripristina (quadratino bianco)
+                                    // Ingrandisci / Ripristina (quadratino)
                                     max-btn := Rectangle {
                                         horizontal-stretch: 1;
                                         background: max-ta.has-hover ? #00000028 : transparent;
@@ -2423,7 +2411,7 @@ export component AppWindow inherits Window {
                                             width: 9px;
                                             height: 9px;
                                             border-width: 1.6px;
-                                            border-color: #ffffff;
+                                            border-color: root.accent-fg;
                                             border-radius: 1.5px;
                                             background: transparent;
                                             x: (parent.width - self.width) / 2;
@@ -2436,7 +2424,7 @@ export component AppWindow inherits Window {
                                         }
                                     }
 
-                                    // Chiudi / System Tray (X bianca vettoriale con hover rosso scuro)
+                                    // Chiudi / System Tray (X vettoriale con hover rosso scuro)
                                     cls-btn := Rectangle {
                                         horizontal-stretch: 1;
                                         background: cls-ta.has-hover ? #c5221f : transparent;
@@ -2449,7 +2437,7 @@ export component AppWindow inherits Window {
                                         Path {
                                             width: 9px;
                                             height: 9px;
-                                            stroke: #ffffff;
+                                            stroke: cls-ta.has-hover ? #ffffff : root.accent-fg;
                                             stroke-width: 1.8px;
                                             stroke-line-cap: round;
                                             x: (parent.width - self.width) / 2;
@@ -2498,7 +2486,7 @@ export component AppWindow inherits Window {
 
                                 // Header Sezione Home
                                 Rectangle {
-                                    height: 58px;
+                                    min-height: 58px;
                                     border-radius: 12px;
                                     background: #21252e;
                                     border-width: 1px;
@@ -2507,9 +2495,13 @@ export component AppWindow inherits Window {
                                     HorizontalLayout {
                                         padding-left: 20px;
                                         padding-right: 20px;
+                                        padding-top: 10px;
+                                        padding-bottom: 10px;
+                                        spacing: 12px;
                                         alignment: space-between;
 
                                         VerticalLayout {
+                                            horizontal-stretch: 1;
                                             alignment: center;
                                             spacing: 3px;
                                             Text {
@@ -2517,6 +2509,7 @@ export component AppWindow inherits Window {
                                                 color: #ffffff;
                                                 font-size: 16px;
                                                 font-weight: 700;
+                                                wrap: word-wrap;
                                             }
                                             Text {
                                                 text: root.is-en
@@ -2524,6 +2517,7 @@ export component AppWindow inherits Window {
                                                     : "Regola al volo luminosità e contrasto di monitor DDC/CI esterni e schermi laptop WMI.";
                                                 color: #9da5b4;
                                                 font-size: 11px;
+                                                wrap: word-wrap;
                                             }
                                         }
 
@@ -2560,6 +2554,7 @@ export component AppWindow inherits Window {
                                                 mon: root.monitors[row-idx * 2];
                                                 mon-index: row-idx * 2;
                                                 accent-main: root.accent-main;
+                                                accent-fg: root.accent-fg;
                                                 glow-style: root.glow-style;
                                                 is-en: root.is-en;
                                                 hide-unsupported: root.hide-unsupported;
@@ -2576,6 +2571,7 @@ export component AppWindow inherits Window {
                                                 mon: root.monitors[row-idx * 2 + 1];
                                                 mon-index: row-idx * 2 + 1;
                                                 accent-main: root.accent-main;
+                                                accent-fg: root.accent-fg;
                                                 glow-style: root.glow-style;
                                                 is-en: root.is-en;
                                                 hide-unsupported: root.hide-unsupported;
@@ -2593,6 +2589,34 @@ export component AppWindow inherits Window {
                                             }
                                         }
                                     }
+                                    if root.monitors.length == 0 : Rectangle {
+                                        border-radius: 12px;
+                                        background: #21252e;
+                                        border-width: 1px;
+                                        border-color: #2d323e;
+                                        VerticalLayout {
+                                            padding: 24px;
+                                            spacing: 12px;
+                                            alignment: center;
+                                            Text {
+                                                text: root.is-en ? "No monitors detected" : "Nessun monitor rilevato";
+                                                color: #ffffff;
+                                                font-size: 15px;
+                                                font-weight: 700;
+                                                horizontal-alignment: center;
+                                            }
+                                            HorizontalLayout {
+                                                alignment: center;
+                                                TitaniumChip {
+                                                    text: root.is-en ? "Rescan Monitors" : "Rileva Monitor";
+                                                    active: true;
+                                                    accent: root.accent-main;
+                                                    glow-style: root.glow-style;
+                                                    clicked => { root.rescan-monitors(); }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
@@ -2604,7 +2628,7 @@ export component AppWindow inherits Window {
 
                                 // 1. HERO HEADER CARD (Monitor Name, Status Badge, Spec Chip, SVG Arc Gauge)
                                 Rectangle {
-                                    height: root.is-compact ? 132px : 148px;
+                                    min-height: root.is-compact ? 142px : 156px;
                                     border-radius: 12px;
                                     background: #21252e;
                                     border-width: 1px;
@@ -2706,9 +2730,12 @@ export component AppWindow inherits Window {
                                                 label: root.is-en ? "Brightness" : "Luminosità";
                                                 accent: root.accent-main;
                                                 glow-style: root.glow-style;
+                                                enabled: root.current-monitor.brightness-sup;
                                                 adjusted(v) => {
                                                     if (root.current-monitor.brightness-sup) {
-                                                        root.set-vcp(root.current-monitor.id, 16, Math.round(v * root.current-monitor.brightness-max / 100));
+                                                        let raw = Math.round(v * root.current-monitor.brightness-max / 100);
+                                                        root.current-brightness = raw;
+                                                        root.set-vcp(root.current-monitor.id, 16, raw);
                                                     }
                                                 }
                                             }
@@ -2726,49 +2753,53 @@ export component AppWindow inherits Window {
 
                                     if !root.hide-unsupported || root.current-monitor.brightness-sup : TitaniumStatCard {
                                         horizontal-stretch: 1;
-                                        title: root.is-en ? "Brightness:" : "Luminosità:";
+                                        title: root.is-en ? "Brightness" : "Luminosità";
                                         value <=> root.current-brightness;
                                         maximum: root.current-monitor.brightness-max;
                                         supported: root.current-monitor.brightness-sup;
                                         accent: root.accent-main;
                                         glow-style: root.glow-style;
                                         compact: root.is-compact;
+                                        is-en: root.is-en;
                                         changed(v) => { root.set-vcp(root.current-monitor.id, 16, v); }
                                     }
 
                                     if !root.hide-unsupported || root.current-monitor.contrast-sup : TitaniumStatCard {
                                         horizontal-stretch: 1;
-                                        title: root.is-en ? "Contrast:" : "Contrasto:";
+                                        title: root.is-en ? "Contrast" : "Contrasto";
                                         value <=> root.current-contrast;
                                         maximum: root.current-monitor.contrast-max;
                                         supported: root.current-monitor.contrast-sup;
                                         accent: root.accent-main;
                                         glow-style: root.glow-style;
                                         compact: root.is-compact;
+                                        is-en: root.is-en;
                                         changed(v) => { root.set-vcp(root.current-monitor.id, 18, v); }
                                     }
 
                                     if !root.hide-unsupported || root.current-monitor.sharpness-sup : TitaniumStatCard {
                                         horizontal-stretch: 1;
-                                        title: root.is-en ? "Sharpness:" : "Nitidezza:";
+                                        title: root.is-en ? "Sharpness" : "Nitidezza";
                                         value <=> root.current-sharpness;
                                         maximum: root.current-monitor.sharpness-max;
                                         supported: root.current-monitor.sharpness-sup;
                                         accent: root.accent-main;
                                         glow-style: root.glow-style;
                                         compact: root.is-compact;
+                                        is-en: root.is-en;
                                         changed(v) => { root.set-vcp(root.current-monitor.id, 135, v); }
                                     }
 
                                     if !root.hide-unsupported || root.current-monitor.saturation-sup : TitaniumStatCard {
                                         horizontal-stretch: 1;
-                                        title: root.is-en ? "Saturation:" : "Saturazione:";
+                                        title: root.is-en ? "Saturation" : "Saturazione";
                                         value <=> root.current-saturation;
                                         maximum: root.current-monitor.saturation-max;
                                         supported: root.current-monitor.saturation-sup;
                                         accent: root.accent-main;
                                         glow-style: root.glow-style;
                                         compact: root.is-compact;
+                                        is-en: root.is-en;
                                         changed(v) => { root.set-vcp(root.current-monitor.id, 138, v); }
                                     }
                                 }
@@ -2801,9 +2832,10 @@ export component AppWindow inherits Window {
                                             Rectangle {
                                                 height: 26px;
                                                 border-radius: 6px;
-                                                background: reset-rgb-ta.has-hover ? #343b4a : #2a2f3b;
+                                                opacity: root.current-monitor.rgb-sup ? 1.0 : 0.45;
+                                                background: !root.current-monitor.rgb-sup ? #232732 : (reset-rgb-ta.has-hover ? #343b4a : #2a2f3b);
                                                 border-width: 1px;
-                                                border-color: reset-rgb-ta.has-hover ? root.accent-main.with-alpha(0.5) : #363c4a;
+                                                border-color: !root.current-monitor.rgb-sup ? #303542 : (reset-rgb-ta.has-hover ? root.accent-main.with-alpha(0.5) : #363c4a);
 
                                                 animate background, border-color {
                                                     duration: SpringTheme.animations-enabled ? 160ms : 0ms;
@@ -2815,14 +2847,14 @@ export component AppWindow inherits Window {
                                                     padding-right: 10px;
                                                     Text {
                                                         text: root.is-en ? "Reset 50%" : "Ripristina 50%";
-                                                        color: reset-rgb-ta.has-hover ? #ffffff : #b8bfcc;
+                                                        color: root.current-monitor.rgb-sup && reset-rgb-ta.has-hover ? #ffffff : #b8bfcc;
                                                         font-size: 11px;
                                                         font-weight: 600;
                                                         vertical-alignment: center;
                                                     }
                                                 }
                                                 reset-rgb-ta := TouchArea {
-                                                    mouse-cursor: pointer;
+                                                    mouse-cursor: root.current-monitor.rgb-sup ? pointer : default;
                                                     enabled: root.current-monitor.rgb-sup;
                                                     clicked => {
                                                         root.current-red-gain = 50;
@@ -3032,7 +3064,7 @@ export component AppWindow inherits Window {
                                         if root.current-monitor.hdr-supported : HorizontalLayout {
                                             alignment: space-between;
                                             Text {
-                                                text: root.is-en ? "Windows HDR Mode" : "Modalita HDR Windows";
+                                                text: root.is-en ? "Windows HDR Mode" : "Modalità HDR Windows";
                                                 color: #c5cbd6;
                                                 font-size: 13px;
                                                 font-weight: 500;
@@ -3206,7 +3238,7 @@ export component AppWindow inherits Window {
                                             spacing: 12px;
                                             Text {
                                                 width: 115px;
-                                                text: "RGB Gain (SW)";
+                                                text: root.is-en ? "RGB Gain (SW)" : "Guadagno RGB (SW)";
                                                 color: #c5cbd6;
                                                 font-size: 12.5px;
                                                 vertical-alignment: center;
@@ -3279,7 +3311,9 @@ export component AppWindow inherits Window {
 
                                         HorizontalLayout {
                                             alignment: space-between;
+                                            spacing: 12px;
                                             VerticalLayout {
+                                                horizontal-stretch: 1;
                                                 spacing: 2px;
                                                 HorizontalLayout {
                                                     spacing: 8px;
@@ -3335,6 +3369,7 @@ export component AppWindow inherits Window {
                                                             : (root.is-en ? "Internal display without DDC/CI hardware bus — use Windows Display & Software LUT above" : "Schermo interno senza bus hardware DDC/CI — usa Display Windows & LUT Software sopra"));
                                                     color: #9da5b4;
                                                     font-size: 11px;
+                                                    wrap: word-wrap;
                                                 }
                                             }
 
@@ -3349,57 +3384,61 @@ export component AppWindow inherits Window {
                                             }
                                         }
 
-                                        // Barra Categorie VCP
-                                        if root.current-monitor.discovered-vcps.length > 0 : HorizontalLayout {
-                                            spacing: 6px;
-                                            TitaniumChip {
-                                                text: root.is-en ? "All" : "Tutti";
-                                                active: root.dashboard-vcp-tab == "all";
-                                                accent: root.accent-main;
-                                                glow-style: root.glow-style;
-                                                clicked => { root.dashboard-vcp-tab = "all"; }
-                                            }
-                                            TitaniumChip {
-                                                text: "Gaming & Brand";
-                                                active: root.dashboard-vcp-tab == "gaming";
-                                                accent: root.accent-main;
-                                                glow-style: root.glow-style;
-                                                clicked => { root.dashboard-vcp-tab = "gaming"; }
-                                            }
-                                            TitaniumChip {
-                                                text: root.is-en ? "Picture" : "Immagine";
-                                                active: root.dashboard-vcp-tab == "image";
-                                                accent: root.accent-main;
-                                                glow-style: root.glow-style;
-                                                clicked => { root.dashboard-vcp-tab = "image"; }
-                                            }
-                                            TitaniumChip {
-                                                text: root.is-en ? "Color" : "Colore";
-                                                active: root.dashboard-vcp-tab == "color";
-                                                accent: root.accent-main;
-                                                glow-style: root.glow-style;
-                                                clicked => { root.dashboard-vcp-tab = "color"; }
-                                            }
-                                            TitaniumChip {
-                                                text: "Audio & Input";
-                                                active: root.dashboard-vcp-tab == "audio_input";
-                                                accent: root.accent-main;
-                                                glow-style: root.glow-style;
-                                                clicked => { root.dashboard-vcp-tab = "audio_input"; }
-                                            }
-                                            TitaniumChip {
-                                                text: root.is-en ? "System" : "Sistema";
-                                                active: root.dashboard-vcp-tab == "system";
-                                                accent: root.accent-main;
-                                                glow-style: root.glow-style;
-                                                clicked => { root.dashboard-vcp-tab = "system"; }
-                                            }
-                                            TitaniumChip {
-                                                text: "Raw VCP";
-                                                active: root.dashboard-vcp-tab == "raw";
-                                                accent: root.accent-main;
-                                                glow-style: root.glow-style;
-                                                clicked => { root.dashboard-vcp-tab = "raw"; }
+                                        // Barra Categorie VCP (scorrevole orizzontalmente per evitare overflow a 860px)
+                                        if root.current-monitor.discovered-vcps.length > 0 : Flickable {
+                                            height: 34px;
+                                            content-width: vcp-cats-row.preferred-width;
+                                            vcp-cats-row := HorizontalLayout {
+                                                spacing: 6px;
+                                                TitaniumChip {
+                                                    text: root.is-en ? "All" : "Tutti";
+                                                    active: root.dashboard-vcp-tab == "all";
+                                                    accent: root.accent-main;
+                                                    glow-style: root.glow-style;
+                                                    clicked => { root.dashboard-vcp-tab = "all"; }
+                                                }
+                                                TitaniumChip {
+                                                    text: root.is-en ? "Gaming & Brand" : "Gaming & Brand";
+                                                    active: root.dashboard-vcp-tab == "gaming";
+                                                    accent: root.accent-main;
+                                                    glow-style: root.glow-style;
+                                                    clicked => { root.dashboard-vcp-tab = "gaming"; }
+                                                }
+                                                TitaniumChip {
+                                                    text: root.is-en ? "Picture" : "Immagine";
+                                                    active: root.dashboard-vcp-tab == "image";
+                                                    accent: root.accent-main;
+                                                    glow-style: root.glow-style;
+                                                    clicked => { root.dashboard-vcp-tab = "image"; }
+                                                }
+                                                TitaniumChip {
+                                                    text: root.is-en ? "Color" : "Colore";
+                                                    active: root.dashboard-vcp-tab == "color";
+                                                    accent: root.accent-main;
+                                                    glow-style: root.glow-style;
+                                                    clicked => { root.dashboard-vcp-tab = "color"; }
+                                                }
+                                                TitaniumChip {
+                                                    text: "Audio & Input";
+                                                    active: root.dashboard-vcp-tab == "audio_input";
+                                                    accent: root.accent-main;
+                                                    glow-style: root.glow-style;
+                                                    clicked => { root.dashboard-vcp-tab = "audio_input"; }
+                                                }
+                                                TitaniumChip {
+                                                    text: root.is-en ? "System" : "Sistema";
+                                                    active: root.dashboard-vcp-tab == "system";
+                                                    accent: root.accent-main;
+                                                    glow-style: root.glow-style;
+                                                    clicked => { root.dashboard-vcp-tab = "system"; }
+                                                }
+                                                TitaniumChip {
+                                                    text: "Raw VCP";
+                                                    active: root.dashboard-vcp-tab == "raw";
+                                                    accent: root.accent-main;
+                                                    glow-style: root.glow-style;
+                                                    clicked => { root.dashboard-vcp-tab = "raw"; }
+                                                }
                                             }
                                         }
 
@@ -3407,10 +3446,9 @@ export component AppWindow inherits Window {
                                         if root.current-monitor.discovered-vcps.length > 0 : VerticalLayout {
                                             spacing: 8px;
 
-                                            for vcp in root.current-monitor.discovered-vcps : Rectangle {
-                                                visible: root.dashboard-vcp-tab == "all" || root.dashboard-vcp-tab == "raw" || vcp.category == root.dashboard-vcp-tab;
-                                                height: (root.dashboard-vcp-tab == "all" || root.dashboard-vcp-tab == "raw" || vcp.category == root.dashboard-vcp-tab) ? self.preferred-height : 0px;
-                                                clip: true;
+                                            for vcp in root.current-monitor.discovered-vcps : VerticalLayout {
+                                                spacing: 0px;
+                                                if (root.dashboard-vcp-tab == "all" || root.dashboard-vcp-tab == "raw" || vcp.category == root.dashboard-vcp-tab) : Rectangle {
                                                 border-radius: 8px;
                                                 background: #1a1e26;
                                                 border-width: 1px;
@@ -3491,26 +3529,30 @@ export component AppWindow inherits Window {
                                                         }
                                                     }
 
-                                                    if !vcp.is-read-only && !vcp.is-continuous && vcp.options.length > 0 : HorizontalLayout {
-                                                        spacing: 6px;
-                                                        for opt in vcp.options : TitaniumChip {
-                                                            text: opt.label;
-                                                            active: vcp.current == opt.value;
-                                                            subtle-danger: vcp.is-critical;
-                                                            accent: root.accent-main;
-                                                            glow-style: root.glow-style;
-                                                            clicked => {
-                                                                if (vcp.is-critical) {
-                                                                    root.confirm-vcp-monitor-id = root.current-monitor.id;
-                                                                    root.confirm-vcp-code = vcp.code;
-                                                                    root.confirm-vcp-value = opt.value;
-                                                                    root.confirm-vcp-title = root.is-en ? vcp.name-en : vcp.name-it;
-                                                                    root.confirm-vcp-desc = root.is-en
-                                                                        ? "Execute '\{opt.label}' on critical register \{vcp.hex-code}?"
-                                                                        : "Eseguire '\{opt.label}' sul registro critico \{vcp.hex-code}?";
-                                                                    root.confirm-vcp-open = true;
-                                                                } else {
-                                                                    root.set-vcp(root.current-monitor.id, vcp.code, opt.value);
+                                                    if !vcp.is-read-only && !vcp.is-continuous && vcp.options.length > 0 : Flickable {
+                                                        height: 32px;
+                                                        content-width: vcp-opts-row.preferred-width;
+                                                        vcp-opts-row := HorizontalLayout {
+                                                            spacing: 6px;
+                                                            for opt in vcp.options : TitaniumChip {
+                                                                text: opt.label;
+                                                                active: vcp.current == opt.value;
+                                                                subtle-danger: vcp.is-critical;
+                                                                accent: root.accent-main;
+                                                                glow-style: root.glow-style;
+                                                                clicked => {
+                                                                    if (vcp.is-critical) {
+                                                                        root.confirm-vcp-monitor-id = root.current-monitor.id;
+                                                                        root.confirm-vcp-code = vcp.code;
+                                                                        root.confirm-vcp-value = opt.value;
+                                                                        root.confirm-vcp-title = root.is-en ? vcp.name-en : vcp.name-it;
+                                                                        root.confirm-vcp-desc = root.is-en
+                                                                            ? "Execute '\{opt.label}' on critical register \{vcp.hex-code}?"
+                                                                            : "Eseguire '\{opt.label}' sul registro critico \{vcp.hex-code}?";
+                                                                        root.confirm-vcp-open = true;
+                                                                    } else {
+                                                                        root.set-vcp(root.current-monitor.id, vcp.code, opt.value);
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -3542,6 +3584,7 @@ export component AppWindow inherits Window {
                                                         }
                                                     }
                                                 }
+                                            }
                                             }
                                         }
                                     }
@@ -3633,6 +3676,7 @@ export component AppWindow inherits Window {
                                                     horizontal-stretch: 1;
                                                     text: root.is-en ? "5000K Warm" : "5000K Caldo";
                                                     active: root.current-monitor.color-temp == 4;
+                                                    enabled: root.current-monitor.color-temp-sup;
                                                     accent: root.accent-main;
                                                     glow-style: root.glow-style;
                                                     clicked => { root.set-vcp(root.current-monitor.id, 20, 4); }
@@ -3641,6 +3685,7 @@ export component AppWindow inherits Window {
                                                     horizontal-stretch: 1;
                                                     text: "6500K Standard";
                                                     active: root.current-monitor.color-temp == 5;
+                                                    enabled: root.current-monitor.color-temp-sup;
                                                     accent: root.accent-main;
                                                     glow-style: root.glow-style;
                                                     clicked => { root.set-vcp(root.current-monitor.id, 20, 5); }
@@ -3649,6 +3694,7 @@ export component AppWindow inherits Window {
                                                     horizontal-stretch: 1;
                                                     text: root.is-en ? "9300K Cool" : "9300K Freddo";
                                                     active: root.current-monitor.color-temp == 8;
+                                                    enabled: root.current-monitor.color-temp-sup;
                                                     accent: root.accent-main;
                                                     glow-style: root.glow-style;
                                                     clicked => { root.set-vcp(root.current-monitor.id, 20, 8); }
@@ -3657,6 +3703,7 @@ export component AppWindow inherits Window {
                                                     horizontal-stretch: 1;
                                                     text: root.is-en ? "User RGB" : "Utente RGB";
                                                     active: root.current-monitor.color-temp == 11;
+                                                    enabled: root.current-monitor.color-temp-sup;
                                                     accent: root.accent-main;
                                                     glow-style: root.glow-style;
                                                     clicked => { root.set-vcp(root.current-monitor.id, 20, 11); }
@@ -3715,47 +3762,24 @@ export component AppWindow inherits Window {
                                                 font-weight: 600;
                                             }
 
-                                            HorizontalLayout {
-                                                spacing: 10px;
-                                                TitaniumChip {
+                                             HorizontalLayout {
+                                                spacing: 8px;
+                                                for inp in (root.current-monitor.input-options.length > 0
+                                                    ? root.current-monitor.input-options
+                                                    : [
+                                                        { value: 15, label: "DisplayPort 1" },
+                                                        { value: 16, label: "DisplayPort 2" },
+                                                        { value: 17, label: "HDMI 1" },
+                                                        { value: 18, label: "HDMI 2" },
+                                                        { value: 27, label: "USB-C" },
+                                                    ]) : TitaniumChip {
                                                     horizontal-stretch: 1;
-                                                    text: "DisplayPort 1";
-                                                    active: root.current-monitor.input-source == 15;
+                                                    text: inp.label;
+                                                    active: root.current-monitor.input-source == inp.value;
+                                                    enabled: root.current-monitor.input-sup;
                                                     accent: root.accent-main;
                                                     glow-style: root.glow-style;
-                                                    clicked => { root.set-vcp(root.current-monitor.id, 96, 15); }
-                                                }
-                                                TitaniumChip {
-                                                    horizontal-stretch: 1;
-                                                    text: "DisplayPort 2";
-                                                    active: root.current-monitor.input-source == 16;
-                                                    accent: root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    clicked => { root.set-vcp(root.current-monitor.id, 96, 16); }
-                                                }
-                                                TitaniumChip {
-                                                    horizontal-stretch: 1;
-                                                    text: "HDMI 1";
-                                                    active: root.current-monitor.input-source == 17;
-                                                    accent: root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    clicked => { root.set-vcp(root.current-monitor.id, 96, 17); }
-                                                }
-                                                TitaniumChip {
-                                                    horizontal-stretch: 1;
-                                                    text: "HDMI 2";
-                                                    active: root.current-monitor.input-source == 18;
-                                                    accent: root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    clicked => { root.set-vcp(root.current-monitor.id, 96, 18); }
-                                                }
-                                                TitaniumChip {
-                                                    horizontal-stretch: 1;
-                                                    text: "USB-C";
-                                                    active: root.current-monitor.input-source == 27;
-                                                    accent: root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    clicked => { root.set-vcp(root.current-monitor.id, 96, 27); }
+                                                    clicked => { root.set-vcp(root.current-monitor.id, 96, inp.value); }
                                                 }
                                             }
                                         }
@@ -3763,25 +3787,28 @@ export component AppWindow inherits Window {
                                 }
 
                                 if root.hide-unsupported && !root.current-monitor.volume-sup && !root.current-monitor.input-sup : Rectangle {
-                                    height: 54px;
+                                    min-height: 54px;
                                     border-radius: 12px;
                                     background: #21252e;
                                     border-width: 1px;
                                     border-color: #2d323e;
-                                    Text {
-                                        text: root.is-en
-                                            ? "Audio volume & video input switching are hidden because this panel does not expose them via DDC/CI."
-                                            : "Volume altoparlanti e cambio ingresso video sono nascosti perché questo display non li espone via DDC/CI.";
-                                        color: #9da5b4;
-                                        font-size: 12px;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
+                                    HorizontalLayout {
+                                        padding: 14px;
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: root.is-en
+                                                ? "Audio volume & video input switching are hidden because this panel does not expose them via DDC/CI."
+                                                : "Volume altoparlanti e cambio ingresso video sono nascosti perché questo display non li espone via DDC/CI.";
+                                            color: #9da5b4;
+                                            font-size: 12px;
+                                            wrap: word-wrap;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
                                     }
                                 }
                             }
 
-                            // ========================================================
-                            // VISTA 3: ORDINA MONITOR (Gestione Ordine & Priorità)
                             // ========================================================
                             // VISTA 3: ORDINA MONITOR (Drag-and-Drop continuo su lista a passo fisso)
                             // ========================================================
@@ -3789,7 +3816,7 @@ export component AppWindow inherits Window {
                                 spacing: 14px;
 
                                 Rectangle {
-                                    height: 58px;
+                                    min-height: 58px;
                                     border-radius: 12px;
                                     background: #21252e;
                                     border-width: 1px;
@@ -3798,9 +3825,12 @@ export component AppWindow inherits Window {
                                     HorizontalLayout {
                                         padding-left: 20px;
                                         padding-right: 20px;
+                                        padding-top: 10px;
+                                        padding-bottom: 10px;
                                         alignment: space-between;
 
                                         VerticalLayout {
+                                            horizontal-stretch: 1;
                                             alignment: center;
                                             spacing: 3px;
                                             Text {
@@ -3808,6 +3838,7 @@ export component AppWindow inherits Window {
                                                 color: #ffffff;
                                                 font-size: 16px;
                                                 font-weight: 700;
+                                                wrap: word-wrap;
                                             }
                                             Text {
                                                 text: root.is-en
@@ -3815,7 +3846,26 @@ export component AppWindow inherits Window {
                                                     : "Tieni premuta una card display e trascinala su o giù per aggiornare subito sidebar e Home.";
                                                 color: #9da5b4;
                                                 font-size: 11px;
+                                                wrap: word-wrap;
                                             }
+                                        }
+                                    }
+                                }
+
+                                if root.monitors.length == 0 : Rectangle {
+                                    border-radius: 12px;
+                                    background: #21252e;
+                                    border-width: 1px;
+                                    border-color: #2d323e;
+                                    VerticalLayout {
+                                        padding: 24px;
+                                        spacing: 10px;
+                                        Text {
+                                            text: root.is-en ? "No monitors detected" : "Nessun monitor rilevato";
+                                            color: #ffffff;
+                                            font-size: 14px;
+                                            font-weight: 600;
+                                            horizontal-alignment: center;
                                         }
                                     }
                                 }
@@ -3993,31 +4043,6 @@ export component AppWindow inherits Window {
                                 set-game-mode(m) => { root.aoc-set-game-mode(root.current-monitor.id, m); }
                                 select-adv-slot(s) => { root.aoc-select-adv-slot(root.current-monitor.id, s); }
                                 set-setting(k, v) => { root.aoc-set-setting(root.current-monitor.id, k, v); }
-                                open-game-sync => { root.active-view = "aoc_gamesync"; }
-                                cancel-changes => { root.aoc-cancel-changes(root.current-monitor.id); }
-                                save-profile => { root.aoc-save-profile(root.current-monitor.id); }
-                                reset-all => { root.aoc-reset-all(root.current-monitor.id); }
-                            }
-
-                            if root.active-view == "aoc_gamesync" : AocGameSyncView {
-                                height: Math.max(580px, sv.visible-height - 38px);
-                                mon: root.current-monitor;
-                                is-it: !root.is-en;
-                                profiles: root.aoc-profiles;
-                                active-profile-id: root.aoc-active-profile-id;
-                                game-sync-enabled: root.app-tweaker-enabled;
-                                rules: root.app-rules;
-                                accent: root.accent-main;
-                                select-profile(id) => { root.aoc-select-profile(id); }
-                                create-profile(n) => { root.aoc-create-profile(n); }
-                                rename-profile(id, n) => { root.aoc-rename-profile(id, n); }
-                                import-profile => { root.aoc-import-profile(root.current-monitor.id); }
-                                export-profile => { root.aoc-export-profile(root.current-monitor.id); }
-                                toggle-game-sync(en) => { root.toggle-app-tweaker(en); }
-                                open-app-tweaker => {
-                                    root.refresh-open-windows();
-                                    root.active-view = "apptweaker";
-                                }
                                 cancel-changes => { root.aoc-cancel-changes(root.current-monitor.id); }
                                 save-profile => { root.aoc-save-profile(root.current-monitor.id); }
                                 reset-all => { root.aoc-reset-all(root.current-monitor.id); }
@@ -4153,16 +4178,6 @@ export component AppWindow inherits Window {
                                 set-delivery(m) => { root.gp-set-delivery(m); }
                             }
 
-                            if root.active-view == "multiscreen" : MultiScreenView {
-                                height: Math.max(600px, sv.visible-height - 38px);
-                                is-it: !root.is-en;
-                                active-monitor-idx: root.selected-monitor-index;
-                                windows: root.open-windows;
-                                accent: root.accent-main;
-                                refresh-windows => { root.refresh-open-windows(); }
-                                snap-window(hwnd, layout, z) => { root.snap-window-zone(root.selected-monitor-index, hwnd, layout, z); }
-                            }
-
                             if root.active-view == "hotkeys" : HotkeysView {
                                 height: Math.max(580px, sv.visible-height - 38px);
                                 is-it: !root.is-en;
@@ -4172,39 +4187,6 @@ export component AppWindow inherits Window {
                                 toggle-global(en) => { root.toggle-hotkeys-global(en); }
                                 toggle-item(id, en) => { root.toggle-hotkey-item(id, en); }
                                 update-shortcut(id, sc) => { root.update-hotkey-shortcut(id, sc); }
-                            }
-
-                            if root.active-view == "apptweaker" : AppTweakerView {
-                                height: Math.max(620px, sv.visible-height - 38px);
-                                is-it: !root.is-en;
-                                tweaker-enabled: root.app-tweaker-enabled;
-                                power-saving-mode: root.power-saving-mode;
-                                running-apps: root.open-windows;
-                                rules: root.app-rules;
-                                accent: root.accent-main;
-                                toggle-tweaker(en) => { root.toggle-app-tweaker(en); }
-                                refresh-apps => { root.refresh-open-windows(); }
-                                add-rule(exe, name, m, br, bl, od, sh) => { root.add-app-rule(exe, name, m, br, bl, od, sh); }
-                                remove-rule(idx) => { root.remove-app-rule(idx); }
-                                toggle-rule(idx, en) => { root.toggle-app-rule(idx, en); }
-                            }
-
-                            if root.active-view == "ai" : AiAssistantView {
-                                height: Math.max(620px, sv.visible-height - 38px);
-                                is-it: !root.is-en;
-                                ai-visual-active: root.ai-visual-active;
-                                ai-night-schedule: root.ai-night-schedule;
-                                ai-detected-scene: root.ai-detected-scene;
-                                ai-avg-luma: root.ai-avg-luma;
-                                ai-dark-pct: root.ai-dark-pct;
-                                night-start: root.ai-night-start;
-                                night-end: root.ai-night-end;
-                                last-ai-feedback: root.last-ai-feedback;
-                                accent: root.accent-main;
-                                toggle-ai-visual(en) => { root.toggle-ai-visual(en); }
-                                toggle-night-schedule(en) => { root.toggle-ai-night-schedule(en); }
-                                set-night-hours(st, en) => { root.set-ai-night-hours(st, en); }
-                                run-command(txt) => { root.run-ai-command(txt); }
                             }
 
                             // ========================================================
@@ -4232,7 +4214,7 @@ export component AppWindow inherits Window {
                                                 kind: "gaming";
                                             }
                                             Text {
-                                                text: root.is-en ? "Display, Audio, Theme & Power Settings" : "Impostazioni Applicazione, HDR, Tema & Alimentazione";
+                                                text: root.is-en ? "Display, Audio & Power Settings" : "Impostazioni Schermo, HDR, Luce Notturna & Alimentazione";
                                                 color: #ffffff;
                                                 font-size: 15px;
                                                 font-weight: 700;
@@ -4241,7 +4223,7 @@ export component AppWindow inherits Window {
                                         }
 
                                         // Display HDR (Windows DisplayConfig)
-                                        HorizontalLayout {
+                                        if root.current-monitor.hdr-supported : HorizontalLayout {
                                             alignment: space-between;
                                             spacing: 16px;
                                             VerticalLayout {
@@ -4271,94 +4253,7 @@ export component AppWindow inherits Window {
                                             }
                                         }
 
-                                        Rectangle { height: 1px; background: #2d323e; }
-
-                                        // Nascondi automaticamente la barra delle applicazioni in Modalità desktop
-                                        HorizontalLayout {
-                                            alignment: space-between;
-                                            Text {
-                                                text: root.is-en
-                                                    ? "Automatically hide the taskbar in desktop mode"
-                                                    : "Nascondi automaticamente la barra delle applicazioni in Modalità desktop";
-                                                color: #c5cbd6;
-                                                font-size: 13px;
-                                                vertical-alignment: center;
-                                            }
-                                            TitaniumToggle {
-                                                checked <=> root.taskbar-autohide;
-                                                accent: root.accent-main;
-                                                toggled(val) => { root.set-taskbar-autohide(val); }
-                                            }
-                                        }
-
-                                        Rectangle { height: 1px; background: #2d323e; }
-
-                                        // Tema del colore di sfondo Windows / App
-                                        VerticalLayout {
-                                            spacing: 10px;
-                                            Text {
-                                                text: root.is-en ? "Background Color Theme (Windows 10/11)" : "Tema del colore di sfondo";
-                                                color: #e9edf5;
-                                                font-size: 13px;
-                                                font-weight: 600;
-                                            }
-
-                                            HorizontalLayout {
-                                                alignment: space-between;
-                                                Text {
-                                                    text: root.is-en ? "Default Windows mode" : "Scegli il tema del colore per la modalità Windows predefinita";
-                                                    color: #c5cbd6;
-                                                    font-size: 12.5px;
-                                                    vertical-alignment: center;
-                                                }
-                                                HorizontalLayout {
-                                                    spacing: 8px;
-                                                    TitaniumChip {
-                                                        text: root.is-en ? "Light" : "Leggero";
-                                                        active: root.win-system-light;
-                                                        accent: root.accent-main;
-                                                        glow-style: root.glow-style;
-                                                        clicked => { root.set-windows-theme(true, root.win-apps-light); }
-                                                    }
-                                                    TitaniumChip {
-                                                        text: root.is-en ? "Dark" : "Scuro";
-                                                        active: !root.win-system-light;
-                                                        accent: root.accent-main;
-                                                        glow-style: root.glow-style;
-                                                        clicked => { root.set-windows-theme(false, root.win-apps-light); }
-                                                    }
-                                                }
-                                            }
-
-                                            HorizontalLayout {
-                                                alignment: space-between;
-                                                Text {
-                                                    text: root.is-en ? "Default App mode" : "Scegli il tema del colore per la modalità App predefinita";
-                                                    color: #c5cbd6;
-                                                    font-size: 12.5px;
-                                                    vertical-alignment: center;
-                                                }
-                                                HorizontalLayout {
-                                                    spacing: 8px;
-                                                    TitaniumChip {
-                                                        text: root.is-en ? "Light" : "Leggero";
-                                                        active: root.win-apps-light;
-                                                        accent: root.accent-main;
-                                                        glow-style: root.glow-style;
-                                                        clicked => { root.set-windows-theme(root.win-system-light, true); }
-                                                    }
-                                                    TitaniumChip {
-                                                        text: root.is-en ? "Dark" : "Scuro";
-                                                        active: !root.win-apps-light;
-                                                        accent: root.accent-main;
-                                                        glow-style: root.glow-style;
-                                                        clicked => { root.set-windows-theme(root.win-system-light, false); }
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        Rectangle { height: 1px; background: #2d323e; }
+                                        if root.current-monitor.hdr-supported : Rectangle { height: 1px; background: #2d323e; }
 
                                         // Impostazioni alimentazione (Modalità standard vs Risparmio energetico)
                                         VerticalLayout {
@@ -4372,14 +4267,16 @@ export component AppWindow inherits Window {
                                             HorizontalLayout {
                                                 spacing: 10px;
                                                 TitaniumChip {
-                                                    text: root.is-en ? "Standard Mode (Full Access)" : "Modalità standard (Tutte le funzioni)";
+                                                    horizontal-stretch: 1;
+                                                    text: root.is-en ? "Standard Mode (Full)" : "Modalità Standard (Completa)";
                                                     active: !root.power-saving-mode;
                                                     accent: root.accent-main;
                                                     glow-style: root.glow-style;
                                                     clicked => { root.set-power-saving-mode(false); }
                                                 }
                                                 TitaniumChip {
-                                                    text: root.is-en ? "Power Saving (Brightness Only)" : "Modalità risparmio energetico (Solo luminosità)";
+                                                    horizontal-stretch: 1;
+                                                    text: root.is-en ? "Power Saving (Brightness)" : "Risparmio Energetico (Solo Lum.)";
                                                     active: root.power-saving-mode;
                                                     accent: root.accent-main;
                                                     glow-style: root.glow-style;
@@ -4420,6 +4317,103 @@ export component AppWindow inherits Window {
                                             }
                                         }
 
+                                        Rectangle { height: 1px; background: #2d323e; }
+
+                                        // Pianificazione Cura Notturna (Filtro Luce Blu Hardware a fasce orarie)
+                                        VerticalLayout {
+                                            spacing: 10px;
+                                            HorizontalLayout {
+                                                alignment: space-between;
+                                                spacing: 16px;
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    spacing: 3px;
+                                                    Text {
+                                                        text: root.is-en ? "Night Care Schedule (Auto Blue Light)" : "Pianificazione Cura Notturna (Filtro Luce Blu)";
+                                                        color: #e9edf5;
+                                                        font-size: 13px;
+                                                        font-weight: 600;
+                                                    }
+                                                    Text {
+                                                        text: root.is-en
+                                                            ? "Automatically enables hardware Blue Light Filter between \{root.ai-night-start}:00 and \{root.ai-night-end}:00."
+                                                            : "Attiva automaticamente il filtro luce blu hardware tra le \{root.ai-night-start}:00 e le \{root.ai-night-end}:00.";
+                                                        color: #8f98ab;
+                                                        font-size: 11px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                }
+                                                TitaniumToggle {
+                                                    checked: root.ai-night-schedule;
+                                                    accent: root.accent-main;
+                                                    toggled(val) => {
+                                                        root.toggle-ai-night-schedule(val);
+                                                    }
+                                                }
+                                            }
+
+                                            HorizontalLayout {
+                                                spacing: 16px;
+                                                alignment: start;
+                                                HorizontalLayout {
+                                                    spacing: 6px;
+                                                    Text {
+                                                        text: root.is-en ? "Start:" : "Inizio:";
+                                                        color: #c5cbd6;
+                                                        font-size: 12px;
+                                                        vertical-alignment: center;
+                                                    }
+                                                    TitaniumChip {
+                                                        text: "-";
+                                                        accent: root.accent-main;
+                                                        glow-style: root.glow-style;
+                                                        clicked => { root.set-ai-night-hours(Math.mod(root.ai-night-start + 23, 24), root.ai-night-end); }
+                                                    }
+                                                    Text {
+                                                        text: root.ai-night-start + ":00";
+                                                        color: #ffffff;
+                                                        font-size: 12.5px;
+                                                        font-weight: 700;
+                                                        vertical-alignment: center;
+                                                    }
+                                                    TitaniumChip {
+                                                        text: "+";
+                                                        accent: root.accent-main;
+                                                        glow-style: root.glow-style;
+                                                        clicked => { root.set-ai-night-hours(Math.mod(root.ai-night-start + 1, 24), root.ai-night-end); }
+                                                    }
+                                                }
+                                                HorizontalLayout {
+                                                    spacing: 6px;
+                                                    Text {
+                                                        text: root.is-en ? "End:" : "Fine:";
+                                                        color: #c5cbd6;
+                                                        font-size: 12px;
+                                                        vertical-alignment: center;
+                                                    }
+                                                    TitaniumChip {
+                                                        text: "-";
+                                                        accent: root.accent-main;
+                                                        glow-style: root.glow-style;
+                                                        clicked => { root.set-ai-night-hours(root.ai-night-start, Math.mod(root.ai-night-end + 23, 24)); }
+                                                    }
+                                                    Text {
+                                                        text: root.ai-night-end + ":00";
+                                                        color: #ffffff;
+                                                        font-size: 12.5px;
+                                                        font-weight: 700;
+                                                        vertical-alignment: center;
+                                                    }
+                                                    TitaniumChip {
+                                                        text: "+";
+                                                        accent: root.accent-main;
+                                                        glow-style: root.glow-style;
+                                                        clicked => { root.set-ai-night-hours(root.ai-night-start, Math.mod(root.ai-night-end + 1, 24)); }
+                                                    }
+                                                }
+                                            }
+                                        }
+
                                         if !root.current-monitor.is-internal-wmi : Rectangle { height: 1px; background: #2d323e; }
 
                                         // Sel. Ingr. dinamico (solo per monitor esterni DDC/CI)
@@ -4432,21 +4426,27 @@ export component AppWindow inherits Window {
                                                 font-size: 13px;
                                                 vertical-alignment: center;
                                             }
-                                            HorizontalLayout {
-                                                spacing: 6px;
-                                                for inp in (root.current-monitor.input-options.length > 0
-                                                    ? root.current-monitor.input-options
-                                                    : [
-                                                        { value: 15, label: "DisplayPort 1" },
-                                                        { value: 17, label: "HDMI 1" },
-                                                        { value: 18, label: "HDMI 2" },
-                                                    ]) : TitaniumChip {
-                                                    text: inp.label;
-                                                    active: root.current-monitor.input-source == inp.value;
-                                                    enabled: root.current-monitor.input-sup;
-                                                    accent: root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    clicked => { root.set-vcp(root.current-monitor.id, 96, inp.value); }
+                                            Flickable {
+                                                horizontal-stretch: 1;
+                                                height: 32px;
+                                                content-width: s0-inputs-row.preferred-width;
+                                                s0-inputs-row := HorizontalLayout {
+                                                    spacing: 6px;
+                                                    alignment: end;
+                                                    for inp in (root.current-monitor.input-options.length > 0
+                                                        ? root.current-monitor.input-options
+                                                        : [
+                                                            { value: 15, label: "DisplayPort 1" },
+                                                            { value: 17, label: "HDMI 1" },
+                                                            { value: 18, label: "HDMI 2" },
+                                                        ]) : TitaniumChip {
+                                                        text: inp.label;
+                                                        active: root.current-monitor.input-source == inp.value;
+                                                        enabled: root.current-monitor.input-sup;
+                                                        accent: root.accent-main;
+                                                        glow-style: root.glow-style;
+                                                        clicked => { root.set-vcp(root.current-monitor.id, 96, inp.value); }
+                                                    }
                                                 }
                                             }
                                         }
@@ -4454,7 +4454,7 @@ export component AppWindow inherits Window {
                                         if !root.current-monitor.is-internal-wmi : HorizontalLayout {
                                             spacing: 14px;
                                             Text {
-                                                text: "Audio Volume (" + root.current-monitor.volume + ")";
+                                                text: (root.is-en ? "Audio Volume (" : "Volume Audio (") + root.current-monitor.volume + "%)";
                                                 color: #c5cbd6;
                                                 font-size: 13px;
                                                 vertical-alignment: center;
@@ -4512,9 +4512,9 @@ export component AppWindow inherits Window {
                                                 vertical-alignment: center;
                                             }
                                             TitaniumToggle {
-                                                checked <=> root.start-with-windows;
+                                                checked: root.start-with-windows;
                                                 accent: root.accent-main;
-                                                toggled => { root.save-settings(); }
+                                                toggled(v) => { root.start-with-windows = v; root.save-settings(); }
                                             }
                                         }
 
@@ -4529,9 +4529,9 @@ export component AppWindow inherits Window {
                                                 vertical-alignment: center;
                                             }
                                             TitaniumToggle {
-                                                checked <=> root.close-to-tray;
+                                                checked: root.close-to-tray;
                                                 accent: root.accent-main;
-                                                toggled => { root.save-settings(); }
+                                                toggled(v) => { root.close-to-tray = v; root.save-settings(); }
                                             }
                                         }
 
@@ -4546,9 +4546,9 @@ export component AppWindow inherits Window {
                                                 vertical-alignment: center;
                                             }
                                             TitaniumToggle {
-                                                checked <=> root.sync-monitors;
+                                                checked: root.sync-monitors;
                                                 accent: root.accent-main;
-                                                toggled => { root.save-settings(); }
+                                                toggled(v) => { root.sync-monitors = v; root.save-settings(); }
                                             }
                                         }
                                     }
@@ -4589,47 +4589,82 @@ export component AppWindow inherits Window {
                                             font-weight: 600;
                                         }
 
+                                        Flickable {
+                                            height: 36px;
+                                            content-width: swatches-row.preferred-width;
+                                            swatches-row := HorizontalLayout {
+                                                spacing: 8px;
+                                                AccentSwatchChip {
+                                                    text: "Coral Neon";
+                                                    active: root.accent-palette == "coral";
+                                                    swatch-color: #f05a46;
+                                                    glow-style: root.glow-style;
+                                                    clicked => { root.accent-palette = "coral"; root.save-settings(); }
+                                                }
+                                                AccentSwatchChip {
+                                                    text: "Cyber Cyan";
+                                                    active: root.accent-palette == "cyan";
+                                                    swatch-color: #00d8ff;
+                                                    glow-style: root.glow-style;
+                                                    clicked => { root.accent-palette = "cyan"; root.save-settings(); }
+                                                }
+                                                AccentSwatchChip {
+                                                    text: "Emerald";
+                                                    active: root.accent-palette == "emerald";
+                                                    swatch-color: #00e676;
+                                                    glow-style: root.glow-style;
+                                                    clicked => { root.accent-palette = "emerald"; root.save-settings(); }
+                                                }
+                                                AccentSwatchChip {
+                                                    text: "Electric Violet";
+                                                    active: root.accent-palette == "violet";
+                                                    swatch-color: #b356ff;
+                                                    glow-style: root.glow-style;
+                                                    clicked => { root.accent-palette = "violet"; root.save-settings(); }
+                                                }
+                                                AccentSwatchChip {
+                                                    text: "Amber Gold";
+                                                    active: root.accent-palette == "amber";
+                                                    swatch-color: #ffab00;
+                                                    glow-style: root.glow-style;
+                                                    clicked => { root.accent-palette = "amber"; root.save-settings(); }
+                                                }
+                                            }
+                                        }
+
+                                        // Stile Glow Bordi
+                                        Text {
+                                            text: root.is-en ? "Border Glow Style" : "Stile Glow Bordi";
+                                            color: #9da5b4;
+                                            font-size: 12px;
+                                            font-weight: 600;
+                                        }
+
                                         HorizontalLayout {
-                                            spacing: 8px;
-                                            AccentSwatchChip {
+                                            spacing: 10px;
+                                            TitaniumChip {
                                                 horizontal-stretch: 1;
-                                                text: "Coral Neon";
-                                                active: root.accent-palette == "coral";
-                                                swatch-color: #f05a46;
+                                                text: root.is-en ? "Minimal (Off)" : "Minimale (Spento)";
+                                                active: root.glow-style == "none";
+                                                accent: root.accent-main;
                                                 glow-style: root.glow-style;
-                                                clicked => { root.accent-palette = "coral"; root.save-settings(); }
+                                                clicked => { root.glow-style = "none"; root.save-settings(); }
                                             }
-                                            AccentSwatchChip {
+                                            TitaniumChip {
                                                 horizontal-stretch: 1;
-                                                text: "Cyber Cyan";
-                                                active: root.accent-palette == "cyan";
-                                                swatch-color: #00d8ff;
+                                                text: root.is-en ? "Subtle" : "Sottile";
+                                                active: root.glow-style == "subtle";
+                                                accent: root.accent-main;
                                                 glow-style: root.glow-style;
-                                                clicked => { root.accent-palette = "cyan"; root.save-settings(); }
+                                                clicked => { root.glow-style = "subtle"; root.save-settings(); }
                                             }
-                                            AccentSwatchChip {
+                                            TitaniumChip {
                                                 horizontal-stretch: 1;
-                                                text: "Emerald";
-                                                active: root.accent-palette == "emerald";
-                                                swatch-color: #00e676;
+                                                text: root.is-en ? "Intense (Gaming)" : "Marcato (Gaming)";
+                                                active: root.glow-style == "intense";
+                                                accent: root.accent-main;
                                                 glow-style: root.glow-style;
-                                                clicked => { root.accent-palette = "emerald"; root.save-settings(); }
-                                            }
-                                            AccentSwatchChip {
-                                                horizontal-stretch: 1;
-                                                text: "Electric Violet";
-                                                active: root.accent-palette == "violet";
-                                                swatch-color: #b356ff;
-                                                glow-style: root.glow-style;
-                                                clicked => { root.accent-palette = "violet"; root.save-settings(); }
-                                            }
-                                            AccentSwatchChip {
-                                                horizontal-stretch: 1;
-                                                text: "Amber Gold";
-                                                active: root.accent-palette == "amber";
-                                                swatch-color: #ffab00;
-                                                glow-style: root.glow-style;
-                                                clicked => { root.accent-palette = "amber"; root.save-settings(); }
+                                                clicked => { root.glow-style = "intense"; root.save-settings(); }
                                             }
                                         }
 
@@ -4684,9 +4719,9 @@ export component AppWindow inherits Window {
                                                 }
                                             }
                                             TitaniumToggle {
-                                                checked <=> root.acrylic-enabled;
+                                                checked: root.acrylic-enabled;
                                                 accent: root.accent-main;
-                                                toggled(v) => { root.toggle-acrylic(v); }
+                                                toggled(v) => { root.acrylic-enabled = v; root.toggle-acrylic(v); }
                                             }
                                         }
 
@@ -4711,9 +4746,9 @@ export component AppWindow inherits Window {
                                                 }
                                             }
                                             TitaniumToggle {
-                                                checked <=> root.animations-enabled;
+                                                checked: root.animations-enabled;
                                                 accent: root.accent-main;
-                                                toggled(v) => { root.save-settings(); }
+                                                toggled(v) => { root.animations-enabled = v; root.save-settings(); }
                                             }
                                         }
                                     }
@@ -4785,9 +4820,9 @@ export component AppWindow inherits Window {
                                                 vertical-alignment: center;
                                             }
                                             TitaniumToggle {
-                                                checked <=> root.hide-unsupported;
+                                                checked: root.hide-unsupported;
                                                 accent: root.accent-main;
-                                                toggled => { root.save-settings(); }
+                                                toggled(v) => { root.hide-unsupported = v; root.save-settings(); }
                                             }
                                         }
 
@@ -4872,19 +4907,21 @@ export component AppWindow inherits Window {
                                             background: #2e3340;
                                         }
 
-                                        HorizontalLayout {
-                                            alignment: space-between;
+                                        VerticalLayout {
+                                            spacing: 10px;
                                             VerticalLayout {
-                                                spacing: 2px;
-                                                alignment: center;
+                                                spacing: 3px;
                                                 Text {
                                                     text: root.update-status-text;
                                                     color: root.update-failed ? #ffb4a8 : #e9edf5;
                                                     font-size: 13px;
                                                     font-weight: 600;
+                                                    wrap: word-wrap;
                                                 }
                                                 Text {
-                                                    text: "Ultra-Lightweight Rust Engine · Slint Native UI";
+                                                    text: root.is-en
+                                                        ? "Ultra-Lightweight Rust Engine · Slint Native UI · v\{root.app-version}"
+                                                        : "Motore Rust Ultra-Leggero · UI Nativa Slint · v\{root.app-version}";
                                                     color: #9da5b4;
                                                     font-size: 11px;
                                                 }
@@ -4892,7 +4929,7 @@ export component AppWindow inherits Window {
 
                                             HorizontalLayout {
                                                 spacing: 8px;
-                                                alignment: center;
+                                                alignment: start;
 
                                                 TitaniumChip {
                                                     text: root.update-downloading
@@ -4920,7 +4957,7 @@ export component AppWindow inherits Window {
                                                             : (root.update-downloading
                                                                 ? (root.update-indeterminate
                                                                     ? (root.is-en ? "Downloading..." : "Download...")
-                                                                    : (root.is-en ? "Download \{Math.round(root.update-progress * 100)}%..." : "Download \{Math.round(root.update-progress * 100)}%..."))
+                                                                    : (root.is-en ? "Downloading \{Math.round(root.update-progress * 100)}%..." : "Download \{Math.round(root.update-progress * 100)}%..."))
                                                                 : (root.update-failed
                                                                     ? (root.is-en ? "Retry Update" : "Riprova Aggiornamento")
                                                                     : (root.is-en ? "Update Now" : "Aggiorna Ora"))));
@@ -5068,11 +5105,13 @@ export component AppWindow inherits Window {
                         Text {
                             text: root.update-progress-phase != ""
                                 ? root.update-progress-phase
-                                : (root.update-ready-to-restart
-                                    ? (root.is-en ? "Phase 3/3 · Ready to restart" : "Fase 3/3 · Pronto al riavvio")
-                                    : (root.update-downloading
-                                        ? (root.is-en ? "Phase 2/3 · Downloading binary" : "Fase 2/3 · Download eseguibile")
-                                        : (root.is-en ? "Phase 1/3 · Release verified" : "Fase 1/3 · Versione verificata")));
+                                : (root.update-failed
+                                    ? (root.is-en ? "Update failed · Check connection or retry" : "Aggiornamento fallito · Riprova")
+                                    : (root.update-ready-to-restart
+                                        ? (root.is-en ? "Phase 3/3 · Ready to restart" : "Fase 3/3 · Pronto al riavvio")
+                                        : (root.update-downloading
+                                            ? (root.is-en ? "Phase 2/3 · Downloading binary" : "Fase 2/3 · Download eseguibile")
+                                            : (root.is-en ? "Phase 1/3 · Release verified" : "Fase 1/3 · Versione verificata"))));
                             color: #e9edf5;
                             font-size: 12px;
                             font-weight: 600;
@@ -5239,10 +5278,11 @@ export component AppWindow inherits Window {
 // FINESTRA INSTALLER SETUP v1.19 (DARK MATTE TITANIUM & SPRING ANIMATIONS)
 // ============================================================================
 export component SetupWindow inherits Window {
-    title: "Installazione Monitor Manager v1.19";
+    in-out property <string> app-version: "1.20";
+    title: "Installazione Monitor Manager v\{root.app-version}";
     preferred-width: 520px;
-    preferred-height: 430px;
-    background: transparent;
+    preferred-height: 450px;
+    background: #171a21;
 
     in-out property <bool> opt-desktop: true;
     in-out property <bool> opt-start-menu: true;
@@ -5251,7 +5291,7 @@ export component SetupWindow inherits Window {
     in-out property <bool> installing: false;
     in-out property <bool> installed: false;
     in-out property <float> install-progress: 0.0;
-    in-out property <string> status-text: "Pronto per installare Monitor Manager v1.19 (Universal Monitor Suite, ASUS TUF/ROG, AOC G-Menu & Native Laptop)";
+    in-out property <string> status-text: "Pronto per installare Monitor Manager v\{root.app-version} (Universal Monitor Suite, ASUS TUF/ROG, AOC G-Menu & Native Laptop)";
     in-out property <string> install-path: "";
 
     callback start-install();
@@ -5260,11 +5300,7 @@ export component SetupWindow inherits Window {
     Rectangle {
         width: 100%;
         height: 100%;
-        border-radius: 12px;
-        clip: true;
         background: #171a21;
-        border-width: 1px;
-        border-color: #2c313d;
 
         VerticalLayout {
             padding: 24px;
@@ -5284,7 +5320,7 @@ export component SetupWindow inherits Window {
                     alignment: center;
                     spacing: 4px;
                     Text {
-                        text: "Monitor Manager v1.19";
+                        text: "Monitor Manager v\{root.app-version}";
                         color: #ffffff;
                         font-size: 20px;
                         font-weight: 700;
@@ -5318,7 +5354,7 @@ export component SetupWindow inherits Window {
                         font-size: 13px;
                         vertical-alignment: center;
                     }
-                    TitaniumToggle { checked <=> root.opt-desktop; }
+                    TitaniumToggle { checked: root.opt-desktop; toggled(v) => { root.opt-desktop = v; } }
                 }
 
                 HorizontalLayout {
@@ -5329,7 +5365,7 @@ export component SetupWindow inherits Window {
                         font-size: 13px;
                         vertical-alignment: center;
                     }
-                    TitaniumToggle { checked <=> root.opt-start-menu; }
+                    TitaniumToggle { checked: root.opt-start-menu; toggled(v) => { root.opt-start-menu = v; } }
                 }
 
                 HorizontalLayout {
@@ -5340,7 +5376,7 @@ export component SetupWindow inherits Window {
                         font-size: 13px;
                         vertical-alignment: center;
                     }
-                    TitaniumToggle { checked <=> root.opt-autostart; }
+                    TitaniumToggle { checked: root.opt-autostart; toggled(v) => { root.opt-autostart = v; } }
                 }
 
                 HorizontalLayout {
@@ -5351,7 +5387,14 @@ export component SetupWindow inherits Window {
                         font-size: 13px;
                         vertical-alignment: center;
                     }
-                    TitaniumToggle { checked <=> root.opt-launch; }
+                    TitaniumToggle { checked: root.opt-launch; toggled(v) => { root.opt-launch = v; } }
+                }
+
+                if root.install-path != "" : Text {
+                    text: "Cartella: \{root.install-path}";
+                    color: #7c8599;
+                    font-size: 11px;
+                    overflow: elide;
                 }
 
                 Text {
@@ -5359,6 +5402,7 @@ export component SetupWindow inherits Window {
                     color: root.installed ? #39d353 : #9da5b4;
                     font-size: 12px;
                     font-weight: 600;
+                    wrap: word-wrap;
                 }
 
                 if root.installing || root.installed : Rectangle {
@@ -5393,7 +5437,7 @@ export component SetupWindow inherits Window {
                 border-radius: 8px;
                 background: root.installing ? #454b59 : #f05a46;
                 Text {
-                    text: root.installing ? "Installazione... \{Math.round(root.install-progress * 100)}%" : "Installa v1.19 Ora";
+                    text: root.installing ? "Installazione... \{Math.round(root.install-progress * 100)}%" : "Installa v\{root.app-version} Ora";
                     color: #ffffff;
                     font-size: 13px;
                     font-weight: 700;

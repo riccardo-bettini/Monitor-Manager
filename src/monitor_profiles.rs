@@ -185,7 +185,7 @@ pub fn collect_probe_codes(
 
 /// Restituisce true per i codici VCP potenzialmente distruttivi (richiedono conferma UI)
 pub fn is_critical_vcp(code: u8) -> bool {
-    matches!(code, 0x04 | 0x05 | 0x06 | 0x08 | 0xD6)
+    matches!(code, 0x04 | 0x05 | 0x06 | 0x08 | 0xD6 | 0xF6)
 }
 
 /// Codici one-shot / interni di sola lettura o non adatti a slider continui in UI
@@ -366,11 +366,15 @@ fn default_options_for_code(code: u8, brand: &str) -> Vec<VcpValueOption> {
             if b.contains("ASUS") {
                 vec![
                     VcpValueOption { value: 0, label: "Standard".to_string() },
-                    VcpValueOption { value: 1, label: "Productivity".to_string() },
-                    VcpValueOption { value: 2, label: "Mixed / Scenery".to_string() },
-                    VcpValueOption { value: 3, label: "Movie / Cinema".to_string() },
-                    VcpValueOption { value: 4, label: "User / Racing".to_string() },
-                    VcpValueOption { value: 5, label: "Games / FPS".to_string() },
+                    VcpValueOption { value: 1, label: "RTS/RPG".to_string() },
+                    VcpValueOption { value: 2, label: "FPS".to_string() },
+                    VcpValueOption { value: 3, label: "Cinema".to_string() },
+                    VcpValueOption { value: 4, label: "Scenery".to_string() },
+                    VcpValueOption { value: 5, label: "Racing".to_string() },
+                    VcpValueOption { value: 6, label: "sRGB".to_string() },
+                    VcpValueOption { value: 7, label: "MOBA".to_string() },
+                    VcpValueOption { value: 8, label: "User".to_string() },
+                    VcpValueOption { value: 9, label: "HDR".to_string() },
                 ]
             } else if b.contains("AOC") {
                 vec![
@@ -448,15 +452,15 @@ pub fn describe_vcp(
     if let Some(vals) = cap_values {
         if !vals.is_empty() {
             is_continuous = false;
+            let fallback_opts = default_options_for_code(code, brand);
             for (&val, opt_name) in vals {
-                let fallback_opts = default_options_for_code(code, brand);
                 let label = opt_name
                     .clone()
                     .or_else(|| {
                         fallback_opts
-                            .into_iter()
+                            .iter()
                             .find(|o| o.value == val as u32)
-                            .map(|o| o.label)
+                            .map(|o| o.label.clone())
                     })
                     .unwrap_or_else(|| format!("0x{:02X} ({})", val, val));
                 options.push(VcpValueOption {
@@ -563,5 +567,14 @@ mod tests {
             assert!(codes.contains(&0xE1));
             assert!(codes.contains(&0xE2));
         }
+    }
+
+    #[test]
+    fn critical_vcp_includes_0xf6_and_asus_0xdc_labels_match_gamevisual() {
+        assert!(is_critical_vcp(0xF6));
+        let (_caps, db) = parse_capabilities_resilient("(model(VG27WQ3B)vcp(DC(01 02 03 04 05 06 07 08 09)))");
+        let meta = describe_vcp(0xDC, "ASUS", &db, None);
+        assert_eq!(meta.options.len(), 9);
+        assert!(meta.options.iter().any(|o| o.value == 5 && o.label == "Racing"));
     }
 }

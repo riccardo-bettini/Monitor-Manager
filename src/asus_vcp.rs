@@ -48,11 +48,10 @@ pub mod vcp {
     pub const GAMEPLUS_EXTRA: u8 = 0xFB; // Extended GamePlus sub-styles
 }
 
-/// All 10 GameVisual cards shown in ASUS DisplayWidget Center.
+/// All 9 hardware GameVisual modes shown in ASUS DisplayWidget Center.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum GameVisualMode {
-    AiVisual = 0,
     RtsRpg = 1,
     Fps = 2,
     Cinema = 3,
@@ -67,7 +66,6 @@ pub enum GameVisualMode {
 impl GameVisualMode {
     pub fn from_index(idx: i32) -> Self {
         match idx {
-            0 => Self::AiVisual,
             1 => Self::RtsRpg,
             2 => Self::Fps,
             3 => Self::Cinema,
@@ -96,17 +94,14 @@ impl GameVisualMode {
         }
     }
 
-    /// Returns the hardware `0xDC` VCP payload for hardware modes (`None` for software `AiVisual`).
+    /// Returns the hardware `0xDC` VCP payload for hardware modes.
     pub fn hardware_vcp_value(self) -> Option<u32> {
-        match self {
-            Self::AiVisual => None,
-            other => Some(other as u32),
-        }
+        Some(self as u32)
     }
 
+    #[allow(dead_code)]
     pub fn label_it(self) -> &'static str {
         match self {
-            Self::AiVisual => "AI Visual",
             Self::RtsRpg => "RTS/RPG",
             Self::Fps => "FPS",
             Self::Cinema => "CINEMA",
@@ -120,9 +115,23 @@ impl GameVisualMode {
     }
 
     #[allow(dead_code)]
+    pub fn label_en(self) -> &'static str {
+        match self {
+            Self::RtsRpg => "RTS/RPG",
+            Self::Fps => "FPS",
+            Self::Cinema => "Cinema",
+            Self::Scenery => "Scenery",
+            Self::Racing => "Racing",
+            Self::Srgb => "sRGB",
+            Self::Moba => "MOBA",
+            Self::User => "User",
+            Self::Hdr => "HDR",
+        }
+    }
+
+    #[allow(dead_code)]
     pub fn title_it(self) -> &'static str {
         match self {
-            Self::AiVisual => "Modalità AI Visual",
             Self::RtsRpg => "Modalità RTS/RPG",
             Self::Fps => "Modalità FPS",
             Self::Cinema => "Modalità Cinema",
@@ -138,7 +147,6 @@ impl GameVisualMode {
     #[allow(dead_code)]
     pub fn title_en(self) -> &'static str {
         match self {
-            Self::AiVisual => "AI Visual Mode",
             Self::RtsRpg => "RTS/RPG Mode",
             Self::Fps => "FPS Mode",
             Self::Cinema => "Cinema Mode",
@@ -345,21 +353,28 @@ pub fn resolve_asus_state(
     let b_up = brand.to_uppercase();
     let m_up = model_name.to_uppercase();
     let caps_low = caps_raw.to_lowercase();
+    let brand_known_other = !b_up.is_empty()
+        && !b_up.contains("ASUS")
+        && !b_up.contains("AUS")
+        && !b_up.contains("ACI")
+        && b_up != "DISPLAY"
+        && b_up != "GENERIC";
 
     state.is_asus = b_up.contains("ASUS")
         || b_up.contains("AUS")
         || b_up.contains("ACI")
-        || m_up.contains("VG")
-        || m_up.contains("PG")
-        || m_up.contains("XG")
-        || m_up.contains("PA")
-        || m_up.contains("TUF")
-        || m_up.contains("ROG")
-        || m_up.contains("PROART")
-        || caps_low.contains("model(vg")
-        || caps_low.contains("model(pg")
-        || caps_low.contains("model(xg")
-        || caps_low.contains("model(pa");
+        || (!brand_known_other
+            && (m_up.contains("VG")
+                || m_up.contains("PG")
+                || m_up.contains("XG")
+                || m_up.contains("PA")
+                || m_up.contains("TUF")
+                || m_up.contains("ROG")
+                || m_up.contains("PROART")
+                || caps_low.contains("model(vg")
+                || caps_low.contains("model(pg")
+                || caps_low.contains("model(xg")
+                || caps_low.contains("model(pa")));
 
     state.is_oled_panel = m_up.contains("OLED")
         || caps_low.contains("type(oled)")
@@ -413,8 +428,8 @@ pub fn resolve_asus_state(
             .copied()
             .max()
             .map(|v| v as u32)
-            .unwrap_or(*max)
-            .max(100);
+            .unwrap_or_else(|| if *max > 0 { *max } else { 100 })
+            .max(1);
     }
 
     if let Some((_, cur, max, _)) = find(vcp::ELMB) {
@@ -604,6 +619,20 @@ mod tests {
         assert!(oled.uniform_brightness);
         assert!(oled.oled_anti_flicker_supported);
     }
+
+    #[test]
+    fn acer_viewsonic_hp_are_not_detected_as_asus_and_labels_exist() {
+        for (brand, model) in [
+            ("Acer", "Predator VG271U"),
+            ("ViewSonic", "XG270QG"),
+            ("HP", "OMEN PG27q"),
+        ] {
+            let st = resolve_asus_state(brand, model, "", &[], false);
+            assert!(!st.is_asus, "{} {} should not be detected as ASUS", brand, model);
+        }
+        assert_eq!(GameVisualMode::Racing.label_en(), "Racing");
+        assert_eq!(GameVisualMode::RtsRpg.label_en(), "RTS/RPG");
+    }
 }
 
 /// Configurazione persistente DisplayWidget Center salvata in %APPDATA%\MonitorManager\dwc_config.json
@@ -611,7 +640,6 @@ mod tests {
 #[serde(default)]
 pub struct DwcConfig {
     pub power_saving_mode: bool,
-    pub ai_visual_enabled: bool,
     pub ai_night_schedule: bool,
     pub ai_night_start_hour: u32,
     pub ai_night_end_hour: u32,
@@ -620,8 +648,6 @@ pub struct DwcConfig {
     pub gameplus_offset_y: i32,
     pub hotkeys_enabled: bool,
     pub hotkeys: Vec<crate::automation::HotkeyBinding>,
-    pub app_tweaker_enabled: bool,
-    pub app_rules: Vec<crate::automation::AppTweakerRule>,
     pub update_policy: String,
 }
 
@@ -629,7 +655,6 @@ impl Default for DwcConfig {
     fn default() -> Self {
         Self {
             power_saving_mode: false,
-            ai_visual_enabled: false,
             ai_night_schedule: false,
             ai_night_start_hour: 21,
             ai_night_end_hour: 7,
@@ -638,8 +663,6 @@ impl Default for DwcConfig {
             gameplus_offset_y: 0,
             hotkeys_enabled: true,
             hotkeys: crate::automation::default_hotkeys(),
-            app_tweaker_enabled: false,
-            app_rules: Vec::new(),
             update_policy: "manual".to_string(),
         }
     }

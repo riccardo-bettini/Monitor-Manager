@@ -117,18 +117,57 @@ impl AppSettings {
                 if !matches!(settings.language.as_str(), "it" | "en") {
                     settings.language = "it".to_string();
                 }
+                if !matches!(settings.layout_mode.as_str(), "single" | "multi") {
+                    settings.layout_mode = "single".to_string();
+                }
                 return settings;
             }
         }
-        let default = Self::default();
+        let mut default = Self::default();
+        default.start_with_windows = Self::has_autostart_registry();
         let _ = default.save();
         default
+    }
+
+    fn has_autostart_registry() -> bool {
+        use windows_sys::Win32::System::Registry::{
+            RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+        };
+        let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Run\0"
+            .encode_utf16()
+            .collect();
+        let value_name: Vec<u16> = "MonitorManager\0".encode_utf16().collect();
+        unsafe {
+            let mut hkey: HKEY = std::ptr::null_mut();
+            if RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) == 0
+                && !hkey.is_null()
+            {
+                let mut kind: u32 = 0;
+                let mut size: u32 = 0;
+                let exists = RegQueryValueExW(
+                    hkey,
+                    value_name.as_ptr(),
+                    std::ptr::null_mut(),
+                    &mut kind,
+                    std::ptr::null_mut(),
+                    &mut size,
+                ) == 0;
+                let _ = RegCloseKey(hkey);
+                return exists;
+            }
+        }
+        false
     }
 
     pub fn save(&self) -> Result<(), String> {
         let path = Self::settings_path();
         let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        fs::write(path, json).map_err(|e| e.to_string())?;
+        let tmp_path = path.with_extension("json.tmp");
+        fs::write(&tmp_path, &json).map_err(|e| e.to_string())?;
+        if fs::rename(&tmp_path, &path).is_err() {
+            fs::write(&path, &json).map_err(|e| e.to_string())?;
+            let _ = fs::remove_file(&tmp_path);
+        }
         self.apply_autostart();
         Ok(())
     }

@@ -48,15 +48,18 @@ component NativePill inherits Rectangle {
     opacity: enabled ? 1.0 : 0.42;
     animate background, border-color { duration: 110ms; }
 
-    Text {
-        text: label;
-        color: active ? #ffffff : #dce1ec;
-        font-size: 11px;
-        font-weight: active ? 700 : 600;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        x: 10px;
-        width: parent.width - 20px;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Text {
+            text: label;
+            color: active ? #ffffff : #dce1ec;
+            font-size: 11px;
+            font-weight: active ? 700 : 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
     }
 
     ta := TouchArea {
@@ -78,7 +81,9 @@ component NativeSlider inherits Rectangle {
     height: 38px;
     opacity: enabled ? 1.0 : 0.4;
     property <int> safe-max: Math.max(1, maximum);
-    property <int> clamped: Math.max(0, Math.min(safe-max, value));
+    property <bool> is-dragging: false;
+    property <int> drag-val: 0;
+    property <int> clamped: Math.max(0, Math.min(safe-max, is-dragging ? drag-val : value));
 
     VerticalLayout {
         spacing: 4px;
@@ -102,13 +107,19 @@ component NativeSlider inherits Rectangle {
                 function apply-x(px: length) {
                     let ratio = Math.max(0.0, Math.min(1.0, (px - 6px) / Math.max(1px, parent.width - 12px)));
                     let v = Math.round(ratio * safe-max);
-                    if (v != value) {
-                        value = v;
+                    if (v != drag-val) {
+                        drag-val = v;
                         changed(v);
                     }
                 }
                 pointer-event(ev) => {
-                    if (ev.kind == PointerEventKind.down) { apply-x(self.mouse-x); }
+                    if (ev.kind == PointerEventKind.down) {
+                        is-dragging = true;
+                        drag-val = Math.max(0, Math.min(safe-max, value));
+                        apply-x(self.mouse-x);
+                    } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                        is-dragging = false;
+                    }
                 }
                 moved => {
                     if (self.pressed) { apply-x(self.mouse-x); }
@@ -183,44 +194,46 @@ export component NativeDisplayView inherits Rectangle {
 
     property <bool> show-modes: false;
 
-    ScrollView {
-        VerticalLayout {
-            spacing: 14px;
-            padding: 4px;
+    VerticalLayout {
+        spacing: 14px;
+        padding: 4px;
 
-            // Header Schermo Nativo / Universale
-            NativeCard {
-                VerticalLayout {
-                    padding: 16px;
-                    spacing: 8px;
-                    HorizontalLayout {
-                        alignment: space-between;
-                        VerticalLayout {
-                            spacing: 3px;
-                            Text {
-                                text: mon.is-internal-wmi
-                                    ? (is-it ? "Schermo Nativo Laptop · " + mon.name : "Native Laptop Display · " + mon.name)
-                                    : (is-it ? "Controllo Universale Display · " + mon.name : "Universal Display Control · " + mon.name);
-                                color: #ffffff;
-                                font-size: 16px;
-                                font-weight: 700;
-                            }
-                            Text {
-                                text: mon.is-internal-wmi
-                                    ? (asus-laptop-detected ? (asus-laptop-model + " · WMI + Windows CloudStore + ATK Sync") : "WMI Brightness + Windows DisplayConfig")
-                                    : (mon.brand + " · " + mon.resolution + (mon.mccs-version != "" ? (" · MCCS " + mon.mccs-version) : ""));
-                                color: #9aa3b6;
-                                font-size: 11px;
-                            }
+        // Header Schermo Nativo / Universale
+        NativeCard {
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 3px;
+                        Text {
+                            text: mon.is-internal-wmi
+                                ? (is-it ? "Schermo Nativo Laptop · " + mon.name : "Native Laptop Display · " + mon.name)
+                                : (is-it ? "Controllo Universale Display · " + mon.name : "Universal Display Control · " + mon.name);
+                            color: #ffffff;
+                            font-size: 16px;
+                            font-weight: 700;
+                            overflow: elide;
                         }
-                        NativeBadge {
-                            y: (parent.height - self.height) / 2;
-                            text: mon.is-internal-wmi ? "WMI · SYNC" : "DDC/CI · SYNC";
-                            badge-color: mon.is-internal-wmi ? #38bdf8 : #39d353;
+                        Text {
+                            text: mon.is-internal-wmi
+                                ? (asus-laptop-detected ? (asus-laptop-model + " · WMI + Windows CloudStore + ATK Sync") : "WMI Brightness + Windows DisplayConfig")
+                                : (mon.brand + " · " + mon.resolution + (mon.mccs-version != "" ? (" · MCCS " + mon.mccs-version) : ""));
+                            color: #9aa3b6;
+                            font-size: 11px;
+                            overflow: elide;
                         }
+                    }
+                    NativeBadge {
+                        y: (parent.height - self.height) / 2;
+                        text: mon.is-internal-wmi ? "WMI · SYNC" : "DDC/CI · SYNC";
+                        badge-color: mon.is-internal-wmi ? #38bdf8 : #39d353;
                     }
                 }
             }
+        }
 
             // Card 1: Luminosità Nativa + Luce Notturna Windows (sincronizzata bidirezionalmente)
             NativeCard {
@@ -242,7 +255,7 @@ export component NativeDisplayView inherits Rectangle {
                     NativeSlider {
                         title: is-it ? "Luminosità Pannello (sincronizzata con tasti Fn / Windows)" : "Panel Brightness (synced with Fn keys / Windows)";
                         value: mon.brightness;
-                        maximum: Math.max(100, mon.brightness-max);
+                        maximum: mon.brightness-max > 0 ? mon.brightness-max : 100;
                         accent: accent;
                         enabled: mon.brightness-sup || mon.is-internal-wmi;
                         changed(v) => { set-brightness(v); }
@@ -330,17 +343,23 @@ export component NativeDisplayView inherits Rectangle {
                     }
 
                     HorizontalLayout {
-                        alignment: space-between;
+                        spacing: 10px;
                         Text { text: is-it ? "Scala DPI Windows" : "Windows DPI Scale"; color: #dde2ee; font-size: 12px; vertical-alignment: center; }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            for pct in mon.available-dpi-scales : NativePill {
-                                min-width: 52px;
-                                height: 28px;
-                                label: "\{pct}%";
-                                active: mon.dpi-scale-pct == pct;
-                                accent: accent;
-                                clicked => { set-dpi-scale(pct); }
+                        Flickable {
+                            horizontal-stretch: 1;
+                            height: 28px;
+                            interactive: true;
+                            HorizontalLayout {
+                                alignment: end;
+                                spacing: 6px;
+                                for pct in mon.available-dpi-scales : NativePill {
+                                    min-width: 52px;
+                                    height: 28px;
+                                    label: "\{pct}%";
+                                    active: mon.dpi-scale-pct == pct;
+                                    accent: accent;
+                                    clicked => { set-dpi-scale(pct); }
+                                }
                             }
                         }
                     }
@@ -390,7 +409,7 @@ export component NativeDisplayView inherits Rectangle {
             }
 
             // Card 4: Audio & Ingressi (solo per monitor esterni universali che li supportano)
-            if !mon.is-internal-wmi && (mon.volume-sup || mon.input-sup) : NativeCard {
+            if !mon.is-internal-wmi && (mon.volume-sup || (mon.input-sup && mon.input-options.length > 0)) : NativeCard {
                 VerticalLayout {
                     padding: 16px;
                     spacing: 12px;
@@ -401,16 +420,22 @@ export component NativeDisplayView inherits Rectangle {
                         font-weight: 700;
                     }
                     if mon.input-sup && mon.input-options.length > 0 : HorizontalLayout {
-                        alignment: space-between;
+                        spacing: 10px;
                         Text { text: is-it ? "Sorgente Input" : "Input Source"; color: #dde2ee; font-size: 12px; vertical-alignment: center; }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            for inp in mon.input-options : NativePill {
-                                height: 28px;
-                                label: inp.label;
-                                active: mon.input-source == inp.value;
-                                accent: accent;
-                                clicked => { set-input-source(inp.value); }
+                        Flickable {
+                            horizontal-stretch: 1;
+                            height: 28px;
+                            interactive: true;
+                            HorizontalLayout {
+                                alignment: end;
+                                spacing: 6px;
+                                for inp in mon.input-options : NativePill {
+                                    height: 28px;
+                                    label: inp.label;
+                                    active: mon.input-source == inp.value;
+                                    accent: accent;
+                                    clicked => { set-input-source(inp.value); }
+                                }
                             }
                         }
                     }
@@ -424,5 +449,4 @@ export component NativeDisplayView inherits Rectangle {
                 }
             }
         }
-    }
 }

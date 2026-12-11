@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-pub const APP_VERSION: &str = "1.19";
+pub const APP_VERSION: &str = "1.21";
 pub const GITHUB_REPO: &str = "riccardo-bettini/Monitor-Manager";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,24 +62,23 @@ pub fn cleanup_old_executable() {
     }
 }
 
-/// Converte una stringa di versione come "v1.00", "1.01", "1.0.1" in un valore numerico confrontabile
-fn parse_version_score(ver: &str) -> i64 {
+/// Converte una stringa di versione come "v1.19", "1.100", "1.0.20" in una tupla (major, minor, patch)
+pub fn parse_version_tuple(ver: &str) -> (u32, u32, u32) {
     let clean = ver.trim().trim_start_matches(['v', 'V']);
-    // Se è nel formato "1.00", "1.01", "1.02", moltiplichiamo per 100
-    if let Ok(val) = clean.parse::<f64>() {
-        return (val * 100.0).round() as i64;
-    }
-    // Fallback per X.Y.Z
-    let parts: Vec<i64> = clean
+    let mut parts = clean
         .split('.')
-        .filter_map(|p| p.parse::<i64>().ok())
-        .collect();
-    match parts.as_slice() {
-        [maj, min] => maj * 100 + min,
-        [maj, min, patch] => maj * 100 + min * 10 + patch,
-        [maj] => maj * 100,
-        _ => 100,
-    }
+        .map(|p| p.trim().parse::<u32>().unwrap_or(0));
+    let maj = parts.next().unwrap_or(1);
+    let min = parts.next().unwrap_or(0);
+    let patch = parts.next().unwrap_or(0);
+    (maj, min, patch)
+}
+
+fn http_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(10))
+        .timeout_read(std::time::Duration::from_secs(15))
+        .build()
 }
 
 pub fn check_for_updates() -> UpdateCheckResult {
@@ -87,9 +86,11 @@ pub fn check_for_updates() -> UpdateCheckResult {
         "https://api.github.com/repos/{}/releases/latest",
         GITHUB_REPO
     );
+    let ua = format!("Monitor-Manager-Updater/{}", APP_VERSION);
 
-    let response = ureq::get(&api_url)
-        .set("User-Agent", "Monitor-Manager-Updater/1.00")
+    let response = http_agent()
+        .get(&api_url)
+        .set("User-Agent", &ua)
         .set("Accept", "application/vnd.github+json")
         .call();
 
@@ -101,9 +102,9 @@ pub fn check_for_updates() -> UpdateCheckResult {
                     .trim()
                     .trim_start_matches(['v', 'V'])
                     .to_string();
-                let current_score = parse_version_score(APP_VERSION);
-                let latest_score = parse_version_score(&latest_clean);
-                let update_available = latest_score > current_score;
+                let current_ver = parse_version_tuple(APP_VERSION);
+                let latest_ver = parse_version_tuple(&latest_clean);
+                let update_available = latest_ver > current_ver;
 
                 let exe_asset = release
                     .assets
@@ -220,8 +221,10 @@ where
     let current_exe = env::current_exe().map_err(|e| format!("Percorso exe non trovato: {}", e))?;
     let is_setup = download_url.to_lowercase().contains("setup");
 
-    let resp = ureq::get(download_url)
-        .set("User-Agent", "Monitor-Manager-Updater/1.19")
+    let ua = format!("Monitor-Manager-Updater/{}", APP_VERSION);
+    let resp = http_agent()
+        .get(download_url)
+        .set("User-Agent", &ua)
         .call()
         .map_err(|e| format!("Errore download aggiornamento: {}", e))?;
 
@@ -358,5 +361,13 @@ mod tests {
         );
         assert!(res.is_err());
         assert!(updates.is_empty());
+    }
+
+    #[test]
+    fn parse_version_tuple_orders_double_digit_minors_correctly() {
+        assert_eq!(parse_version_tuple("v1.20"), (1, 20, 0));
+        assert_eq!(parse_version_tuple("1.2.3"), (1, 2, 3));
+        assert!(parse_version_tuple("v1.10") > parse_version_tuple("v1.9"));
+        assert!(parse_version_tuple("1.20") > parse_version_tuple("1.19"));
     }
 }

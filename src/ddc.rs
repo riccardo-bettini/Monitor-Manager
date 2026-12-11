@@ -16,12 +16,10 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::Devices::Display::{
     CapabilitiesRequestAndCapabilitiesReply, DestroyPhysicalMonitors, DisplayConfigGetDeviceInfo,
-    GetCapabilitiesStringLength, GetDisplayConfigBufferSizes,
-    GetNumberOfPhysicalMonitorsFromHMONITOR, GetPhysicalMonitorsFromHMONITOR,
-    GetVCPFeatureAndVCPFeatureReply, QueryDisplayConfig, SetVCPFeature,
+    GetCapabilitiesStringLength, GetNumberOfPhysicalMonitorsFromHMONITOR,
+    GetPhysicalMonitorsFromHMONITOR, GetVCPFeatureAndVCPFeatureReply, SetVCPFeature,
     DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
-    DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME,
-    DISPLAYCONFIG_TARGET_DEVICE_NAME, PHYSICAL_MONITOR, QDC_ONLY_ACTIVE_PATHS,
+    DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_TARGET_DEVICE_NAME, PHYSICAL_MONITOR,
 };
 use windows_sys::Win32::Foundation::{BOOL, HANDLE, LPARAM, RECT, TRUE};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -105,23 +103,24 @@ struct PhysicalHandleWrap(HANDLE);
 unsafe impl Send for PhysicalHandleWrap {}
 unsafe impl Sync for PhysicalHandleWrap {}
 
-struct ManagedMonitor {
-    pub info: MonitorInfo,
-    pub handle: PhysicalHandleWrap,
-}
-
-impl Drop for ManagedMonitor {
+impl Drop for PhysicalHandleWrap {
     fn drop(&mut self) {
-        if !self.handle.0.is_null() {
+        if !self.0.is_null() {
             unsafe {
                 let pm = PHYSICAL_MONITOR {
-                    hPhysicalMonitor: self.handle.0,
+                    hPhysicalMonitor: self.0,
                     szPhysicalMonitorDescription: [0; 128],
                 };
                 let _ = DestroyPhysicalMonitors(1, &pm);
             }
+            self.0 = std::ptr::null_mut();
         }
     }
+}
+
+struct ManagedMonitor {
+    pub info: MonitorInfo,
+    pub handle: Arc<Mutex<PhysicalHandleWrap>>,
 }
 
 /// Coda con coalescenza per applicare le modifiche VCP in tempo reale senza accumulare lag I2C
@@ -173,7 +172,18 @@ impl DdcEngine {
         engine.spawn_worker();
         engine
     }
+}
 
+impl Drop for DdcEngine {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.queue;
+        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+        q.shutdown = true;
+        cvar.notify_all();
+    }
+}
+
+impl DdcEngine {
     pub fn set_resync_callback(&self, cb: ResyncCallback) {
         if let Ok(mut g) = self.on_resync.lock() {
             *g = Some(cb);
@@ -191,9 +201,9 @@ impl DdcEngine {
             loop {
                 let (next_discrete, next_batch) = {
                     let (lock, cvar) = &*queue_ref;
-                    let mut q = lock.lock().unwrap();
+                    let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
                     while q.pending.is_empty() && q.discrete.is_empty() && !q.shutdown {
-                        q = cvar.wait(q).unwrap();
+                        q = cvar.wait(q).unwrap_or_else(|e| e.into_inner());
                     }
                     if q.shutdown {
                         return;
@@ -211,10 +221,10 @@ impl DdcEngine {
 
                 for (monitor_id, vcp_code, value) in all_ops {
                     let target = {
-                        let guard = monitors_ref.lock().unwrap();
+                        let guard = monitors_ref.lock().unwrap_or_else(|e| e.into_inner());
                         guard.iter().find(|m| m.info.id == monitor_id).map(|m| {
                             (
-                                m.handle.0 as isize,
+                                Arc::clone(&m.handle),
                                 m.info.is_internal_wmi,
                                 m.info.wmi_instance.clone(),
                                 m.info.name.clone(),
@@ -222,18 +232,33 @@ impl DdcEngine {
                         })
                     };
 
-                    if let Some((h_int, is_wmi, wmi_instance, mon_name)) = target {
+                    if let Some((handle_arc, is_wmi, wmi_instance, mon_name)) = target {
                         if is_wmi {
                             if vcp_code == VCP_BRIGHTNESS {
                                 if wmi_session.is_none() {
                                     wmi_session = crate::wmi_brightness::WmiSession::connect();
                                 }
-                                if let Some(ref session) = wmi_session {
-                                    let _ = session.set_brightness(&wmi_instance, value);
+                                let failed = if let Some(ref session) = wmi_session {
+                                    !session.set_brightness(&wmi_instance, value)
+                                } else {
+                                    false
+                                };
+                                if failed {
+                                    wmi_session = crate::wmi_brightness::WmiSession::connect();
+                                    if let Some(ref session) = wmi_session {
+                                        let _ = session.set_brightness(&wmi_instance, value);
+                                    }
                                 }
                             }
-                        } else if h_int != 0 {
-                            let ok = unsafe { SetVCPFeature(h_int as HANDLE, vcp_code, value) != 0 };
+                        } else {
+                            let ok = {
+                                let h_guard = handle_arc.lock().unwrap_or_else(|e| e.into_inner());
+                                if !h_guard.0.is_null() {
+                                    unsafe { SetVCPFeature(h_guard.0, vcp_code, value) != 0 }
+                                } else {
+                                    false
+                                }
+                            };
                             if !ok {
                                 write_vcp_ddc_hi_fallback(&mon_name, vcp_code, value);
                             }
@@ -257,7 +282,7 @@ impl DdcEngine {
                         readback_picture_and_asus(&monitors_ref, id);
                     }
                     let snapshot = {
-                        let guard = monitors_ref.lock().unwrap();
+                        let guard = monitors_ref.lock().unwrap_or_else(|e| e.into_inner());
                         guard.iter().map(|m| m.info.clone()).collect::<Vec<_>>()
                     };
                     if let Ok(cb_guard) = resync_ref.lock() {
@@ -288,14 +313,14 @@ impl DdcEngine {
                     .unwrap_or(usize::MAX)
             });
         }
-        let mut guard = self.monitors.lock().unwrap();
+        let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
         *guard = discovered;
         guard.iter().map(|m| m.info.clone()).collect()
     }
 
     /// Sposta un monitor nell'ordine personalizzato e restituisce la lista aggiornata
     pub fn reorder_monitors(&self, from_idx: usize, to_idx: usize) -> Vec<MonitorInfo> {
-        let mut guard = self.monitors.lock().unwrap();
+        let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
         if from_idx < guard.len() && to_idx < guard.len() && from_idx != to_idx {
             let item = guard.remove(from_idx);
             guard.insert(to_idx, item);
@@ -305,25 +330,66 @@ impl DdcEngine {
 
     /// Restituisce il numero di monitor fisici rilevati
     pub fn monitor_count(&self) -> usize {
-        self.monitors.lock().unwrap().len()
+        self.monitors.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     /// Restituisce l'elenco dei monitor attualmente in cache senza attendere il bus I2C
     #[allow(dead_code)]
     pub fn get_cached_monitors(&self) -> Vec<MonitorInfo> {
-        let guard = self.monitors.lock().unwrap();
+        let guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
         guard.iter().map(|m| m.info.clone()).collect()
+    }
+
+    /// Aggiorna in-place lo stato AOC di un monitor in cache e applica l'eventuale Software LUT
+    pub fn update_aoc_state<F>(&self, monitor_id: usize, f: F) -> Vec<MonitorInfo>
+    where
+        F: FnOnce(&mut crate::aoc_vcp::AocMonitorState) -> Option<SoftwareLutSettings>,
+    {
+        let mut gdi_and_lut: Option<(String, SoftwareLutSettings)> = None;
+        {
+            let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(m) = guard.iter_mut().find(|m| m.info.id == monitor_id) {
+                if let Some(lut) = f(&mut m.info.aoc) {
+                    m.info.software_lut = lut.clone();
+                    if !m.info.gdi_device.is_empty() {
+                        gdi_and_lut = Some((m.info.gdi_device.clone(), lut));
+                    }
+                }
+            }
+        }
+        if let Some((gdi, lut)) = gdi_and_lut {
+            let _ = apply_software_lut(&gdi, &lut);
+        }
+        self.get_cached_monitors()
     }
 
     /// Imposta in modo istantaneo (con coalescing) un valore VCP su un monitor (o su tutti se sync è attivo)
     pub fn set_vcp_value(&self, monitor_id: usize, vcp_code: u8, value: u32, sync_all: bool) {
         self.last_write_ms.store(now_epoch_ms(), Ordering::Relaxed);
         let target_ids: Vec<usize> = {
-            let mut guard = self.monitors.lock().unwrap();
+            let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
+            let source_brand = guard
+                .iter()
+                .find(|m| m.info.id == monitor_id)
+                .map(|m| m.info.brand.clone())
+                .unwrap_or_default();
+            let is_vendor_or_preset = vcp_code >= 0xDC;
             let mut ids = Vec::new();
             for m in guard.iter_mut() {
-                if sync_all || m.info.id == monitor_id {
+                if m.info.id == monitor_id {
                     if m.info.is_internal_wmi && vcp_code != VCP_BRIGHTNESS {
+                        continue;
+                    }
+                    update_cached_vcp(&mut m.info, vcp_code, value);
+                    ids.push(m.info.id);
+                } else if sync_all {
+                    if m.info.is_internal_wmi && vcp_code != VCP_BRIGHTNESS {
+                        continue;
+                    }
+                    if is_vendor_or_preset
+                        && !source_brand.is_empty()
+                        && !m.info.brand.eq_ignore_ascii_case(&source_brand)
+                    {
                         continue;
                     }
                     update_cached_vcp(&mut m.info, vcp_code, value);
@@ -334,7 +400,7 @@ impl DdcEngine {
         };
 
         let (lock, cvar) = &*self.queue;
-        let mut q = lock.lock().unwrap();
+        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
         for id in target_ids {
             q.pending.insert((id, vcp_code), value);
         }
@@ -345,7 +411,7 @@ impl DdcEngine {
     pub fn send_discrete_vcp(&self, monitor_id: usize, vcp_code: u8, value: u32) {
         self.last_write_ms.store(now_epoch_ms(), Ordering::Relaxed);
         let valid = {
-            let mut guard = self.monitors.lock().unwrap();
+            let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(m) = guard.iter_mut().find(|m| m.info.id == monitor_id) {
                 if !m.info.is_internal_wmi {
                     update_cached_vcp(&mut m.info, vcp_code, value);
@@ -359,7 +425,7 @@ impl DdcEngine {
         };
         if valid {
             let (lock, cvar) = &*self.queue;
-            let mut q = lock.lock().unwrap();
+            let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
             q.discrete.push_back((monitor_id, vcp_code, value));
             cvar.notify_one();
         }
@@ -367,19 +433,29 @@ impl DdcEngine {
 
     /// Esegue in background la scoperta completa delle Capabilities MCCS e di tutti i VCP supportati.
     pub fn probe_capabilities_for_all(&self) -> Vec<MonitorInfo> {
-        let targets: Vec<(usize, isize, String, String, bool)> = {
-            let guard = self.monitors.lock().unwrap();
+        let targets: Vec<(usize, Arc<Mutex<PhysicalHandleWrap>>, String, String, bool)> = {
+            let guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
             guard
                 .iter()
-                .filter(|m| !m.info.is_internal_wmi && m.handle.0 as isize != 0)
-                .map(|m| {
-                    (
-                        m.info.id,
-                        m.handle.0 as isize,
-                        m.info.brand.clone(),
-                        m.info.model_code.clone(),
-                        m.info.ddc_supported,
-                    )
+                .filter(|m| !m.info.is_internal_wmi)
+                .filter_map(|m| {
+                    let has_handle = !m
+                        .handle
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0
+                        .is_null();
+                    if has_handle {
+                        Some((
+                            m.info.id,
+                            Arc::clone(&m.handle),
+                            m.info.brand.clone(),
+                            m.info.model_code.clone(),
+                            m.info.ddc_supported,
+                        ))
+                    } else {
+                        None
+                    }
                 })
                 .collect()
         };
@@ -387,12 +463,15 @@ impl DdcEngine {
         // Leggiamo prima le capabilities via Win32 Dxva2; ricorriamo a ddc-hi solo se qualche monitor non le espone
         let mut initial_caps: HashMap<usize, String> = HashMap::new();
         let mut any_missing_caps = false;
-        for &(id, h_int, _, _, _) in &targets {
-            let s = read_capabilities_string(h_int as HANDLE).unwrap_or_default();
+        for (id, handle_arc, _, _, _) in &targets {
+            let s = {
+                let h_guard = handle_arc.lock().unwrap_or_else(|e| e.into_inner());
+                read_capabilities_string(h_guard.0).unwrap_or_default()
+            };
             if s.is_empty() {
                 any_missing_caps = true;
             }
-            initial_caps.insert(id, s);
+            initial_caps.insert(*id, s);
         }
 
         let hi_caps_fallback: Vec<(String, String)> = if any_missing_caps {
@@ -418,11 +497,10 @@ impl DdcEngine {
         };
 
         let mut joins = Vec::new();
-        for (id, h_int, brand, model_code, _already_ddc) in targets {
+        for (id, handle_arc, brand, model_code, _already_ddc) in targets {
             let fallback_pool = hi_caps_fallback.clone();
             let pre_caps = initial_caps.remove(&id).unwrap_or_default();
             joins.push(thread::spawn(move || {
-                let h = h_int as HANDLE;
                 let mut raw_caps = pre_caps;
                 if raw_caps.is_empty() {
                     let b_up = brand.to_uppercase();
@@ -477,12 +555,15 @@ impl DdcEngine {
                         continue;
                     }
 
-                    let vcp = read_vcp(h, code, 100);
+                    let (vcp, raw_max) = {
+                        let h_guard = handle_arc.lock().unwrap_or_else(|e| e.into_inner());
+                        read_vcp_raw(h_guard.0, code, 100)
+                    };
                     let enums: Vec<u16> = cap_values
                         .map(|m| m.keys().map(|&k| k as u16).collect())
                         .unwrap_or_default();
                     if vcp.supported {
-                        asus_readings.push((code, vcp.current, vcp.max.max(1), enums.clone()));
+                        asus_readings.push((code, vcp.current, raw_max, enums.clone()));
                         let meta = describe_vcp(code, &brand, &db, cap_values);
                         discovered_vcps.push(DiscoveredVcp {
                             code,
@@ -525,7 +606,7 @@ impl DdcEngine {
             }
         }
 
-        let mut guard = self.monitors.lock().unwrap();
+        let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
         for (id, raw_caps, mccs_ver, vcps, asus_readings) in results {
             if let Some(m) = guard.iter_mut().find(|m| m.info.id == id) {
                 if !vcps.is_empty() {
@@ -750,7 +831,25 @@ impl DdcEngine {
     pub fn sync_os_display_state(&self) -> Option<Vec<MonitorInfo>> {
         let hdr_map = query_hdr_map();
         let wmi_panels = crate::wmi_brightness::query_wmi_panels();
-        let mut guard = self.monitors.lock().unwrap();
+
+        let gdi_targets: Vec<(usize, String)> = {
+            let guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .iter()
+                .filter(|m| !m.info.gdi_device.is_empty())
+                .map(|m| (m.info.id, m.info.gdi_device.clone()))
+                .collect()
+        };
+
+        let mut os_snapshots: HashMap<usize, (u32, u32, u32, u32, u32)> = HashMap::new();
+        for (id, gdi) in gdi_targets {
+            let (cur_hz, _) = query_refresh_rates(&gdi);
+            let (cur_w, cur_h, orient_deg, _) = query_display_modes(&gdi);
+            let (cur_dpi, _) = query_dpi_scale(&gdi);
+            os_snapshots.insert(id, (cur_hz, cur_w, cur_h, orient_deg, cur_dpi));
+        }
+
+        let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
         let mut changed = false;
 
         for m in guard.iter_mut() {
@@ -763,36 +862,34 @@ impl DdcEngine {
                         changed = true;
                     }
                 }
-                let (cur_hz, _) = query_refresh_rates(&gdi);
-                let (cur_w, cur_h, orient_deg, _) = query_display_modes(&gdi);
-                let (cur_dpi, _) = query_dpi_scale(&gdi);
-
-                if cur_hz > 0 && m.info.os_info.current_refresh_rate != cur_hz {
-                    m.info.os_info.current_refresh_rate = cur_hz;
-                    changed = true;
-                }
-                if cur_w > 0 && cur_h > 0 && (m.info.os_info.current_width != cur_w || m.info.os_info.current_height != cur_h) {
-                    m.info.os_info.current_width = cur_w;
-                    m.info.os_info.current_height = cur_h;
-                    changed = true;
-                }
-                if m.info.os_info.orientation_deg != orient_deg {
-                    m.info.os_info.orientation_deg = orient_deg;
-                    changed = true;
-                }
-                if cur_dpi > 0 && m.info.os_info.dpi_scale_pct != cur_dpi {
-                    m.info.os_info.dpi_scale_pct = cur_dpi;
-                    changed = true;
-                }
-                if cur_w > 0 && cur_h > 0 {
-                    let expected_res = if cur_hz > 0 {
-                        format!("{}×{} | {}Hz", cur_w, cur_h, cur_hz)
-                    } else {
-                        format!("{}×{}", cur_w, cur_h)
-                    };
-                    if m.info.resolution != expected_res {
-                        m.info.resolution = expected_res;
+                if let Some(&(cur_hz, cur_w, cur_h, orient_deg, cur_dpi)) = os_snapshots.get(&m.info.id) {
+                    if cur_hz > 0 && m.info.os_info.current_refresh_rate != cur_hz {
+                        m.info.os_info.current_refresh_rate = cur_hz;
                         changed = true;
+                    }
+                    if cur_w > 0 && cur_h > 0 && (m.info.os_info.current_width != cur_w || m.info.os_info.current_height != cur_h) {
+                        m.info.os_info.current_width = cur_w;
+                        m.info.os_info.current_height = cur_h;
+                        changed = true;
+                    }
+                    if m.info.os_info.orientation_deg != orient_deg {
+                        m.info.os_info.orientation_deg = orient_deg;
+                        changed = true;
+                    }
+                    if cur_dpi > 0 && m.info.os_info.dpi_scale_pct != cur_dpi {
+                        m.info.os_info.dpi_scale_pct = cur_dpi;
+                        changed = true;
+                    }
+                    if cur_w > 0 && cur_h > 0 {
+                        let expected_res = if cur_hz > 0 {
+                            format!("{}×{} | {}Hz", cur_w, cur_h, cur_hz)
+                        } else {
+                            format!("{}×{}", cur_w, cur_h)
+                        };
+                        if m.info.resolution != expected_res {
+                            m.info.resolution = expected_res;
+                            changed = true;
+                        }
                     }
                 }
             }
@@ -821,16 +918,18 @@ impl DdcEngine {
             return None;
         }
 
-        let (h_int, is_asus, is_aoc) = {
-            let guard = self.monitors.lock().unwrap();
+        let (handle_arc, is_asus, is_aoc) = {
+            let guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
             let m = guard.iter().find(|m| m.info.id == monitor_id)?;
-            if m.info.is_internal_wmi || !m.info.ddc_supported || m.handle.0.is_null() {
+            if m.info.is_internal_wmi || !m.info.ddc_supported {
                 return None;
             }
-            (m.handle.0 as isize, m.info.asus.is_asus, m.info.aoc.is_aoc)
+            if m.handle.lock().unwrap_or_else(|e| e.into_inner()).0.is_null() {
+                return None;
+            }
+            (Arc::clone(&m.handle), m.info.asus.is_asus, m.info.aoc.is_aoc)
         };
 
-        let h = h_int as HANDLE;
         let mut codes = vec![
             VCP_BRIGHTNESS,
             VCP_CONTRAST,
@@ -861,47 +960,29 @@ impl DdcEngine {
         }
 
         let mut readings = Vec::new();
-        for c in codes {
-            let v = read_vcp(h, c, 100);
-            if v.supported {
-                readings.push((c, v.current));
+        {
+            let h_guard = handle_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if h_guard.0.is_null() {
+                return None;
+            }
+            for c in codes {
+                let v = read_vcp(h_guard.0, c, 100);
+                if v.supported {
+                    readings.push((c, v.current));
+                }
             }
         }
         if readings.is_empty() {
             return None;
         }
 
-        let mut guard = self.monitors.lock().unwrap();
+        let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
         let m = guard.iter_mut().find(|m| m.info.id == monitor_id)?;
         let mut changed = false;
         for (code, val) in readings {
-            let prev = match code {
-                VCP_BRIGHTNESS => m.info.brightness.current,
-                VCP_CONTRAST => m.info.contrast.current,
-                VCP_COLOR_TEMP => m.info.color_temp.current,
-                VCP_RED_GAIN => m.info.red_gain.current,
-                VCP_GREEN_GAIN => m.info.green_gain.current,
-                VCP_BLUE_GAIN => m.info.blue_gain.current,
-                VCP_INPUT_SOURCE => m.info.input_source.current,
-                VCP_VOLUME => m.info.volume.current,
-                _ => u32::MAX,
-            };
-            if prev != u32::MAX && prev != val {
+            if update_cached_vcp(&mut m.info, code, val) {
                 changed = true;
             }
-            if code == crate::asus_vcp::vcp::GAME_VISUAL {
-                if m.info.aoc.is_aoc && m.info.aoc.eco_hw {
-                    if m.info.aoc.eco_mode != crate::aoc_vcp::AocMonitorState::eco_vcp_to_ui(val) {
-                        changed = true;
-                    }
-                } else if m.info.asus.is_asus {
-                    let gv = crate::asus_vcp::GameVisualMode::from_vcp_value(val) as i32;
-                    if m.info.asus.gamevisual_mode != gv {
-                        changed = true;
-                    }
-                }
-            }
-            update_cached_vcp(&mut m.info, code, val);
         }
 
         if changed {
@@ -935,78 +1016,239 @@ fn read_capabilities_string(handle: HANDLE) -> Option<String> {
     }
 }
 
-fn update_cached_vcp(info: &mut MonitorInfo, vcp_code: u8, value: u32) {
+fn update_cached_vcp(info: &mut MonitorInfo, vcp_code: u8, value: u32) -> bool {
+    let mut changed = false;
     for dv in &mut info.discovered_vcps {
         if dv.code == vcp_code {
-            dv.current = if dv.is_continuous {
+            let next_val = if dv.is_continuous {
                 value.min(dv.max.max(1))
             } else {
                 value
             };
+            if dv.current != next_val {
+                dv.current = next_val;
+                changed = true;
+            }
         }
     }
+
+    if info.asus.is_asus {
+        match vcp_code {
+            crate::asus_vcp::vcp::GAME_VISUAL => {
+                let gv = crate::asus_vcp::GameVisualMode::from_vcp_value(value) as i32;
+                if info.asus.gamevisual_mode != gv {
+                    info.asus.gamevisual_mode = gv;
+                    changed = true;
+                }
+            }
+            crate::asus_vcp::vcp::VARIABLE_OD => {
+                if info.asus.variable_od != value {
+                    info.asus.variable_od = value;
+                    changed = true;
+                }
+            }
+            crate::asus_vcp::vcp::BLUE_LIGHT_FILTER => {
+                if info.asus.blue_light_filter != value {
+                    info.asus.blue_light_filter = value;
+                    changed = true;
+                }
+            }
+            crate::asus_vcp::vcp::ELMB => {
+                if info.asus.elmb != value {
+                    info.asus.elmb = value;
+                    changed = true;
+                }
+            }
+            crate::asus_vcp::vcp::OLED_ANTI_FLICKER => {
+                if info.asus.oled_anti_flicker != value {
+                    info.asus.oled_anti_flicker = value;
+                    changed = true;
+                }
+            }
+            crate::asus_vcp::vcp::SHADOW_BOOST | crate::asus_vcp::vcp::SHADOW_BOOST_ALT => {
+                if vcp_code == info.asus.shadow_boost_vcp && info.asus.shadow_boost != value {
+                    info.asus.shadow_boost = value;
+                    changed = true;
+                }
+            }
+            crate::asus_vcp::vcp::DYNAMIC_SHADOW_BOOST => {
+                let next = value > 0;
+                if info.asus.dynamic_shadow_boost != next {
+                    info.asus.dynamic_shadow_boost = next;
+                    changed = true;
+                }
+            }
+            crate::asus_vcp::vcp::FRAME_RATE_BOOST => {
+                let next = value > 0;
+                if info.asus.frame_rate_boost != next {
+                    info.asus.frame_rate_boost = next;
+                    changed = true;
+                }
+            }
+            crate::asus_vcp::vcp::VRR_ENABLE => {
+                let next = value > 0;
+                if info.asus.vrr_enabled != next {
+                    info.asus.vrr_enabled = next;
+                    changed = true;
+                }
+            }
+            crate::asus_vcp::vcp::UNIFORM_BRIGHTNESS => {
+                let next = value > 0;
+                if info.asus.uniform_brightness != next {
+                    info.asus.uniform_brightness = next;
+                    changed = true;
+                }
+            }
+            crate::asus_vcp::vcp::ASPECT_CONTROL => {
+                if info.asus.aspect_control != value {
+                    info.asus.aspect_control = value;
+                    changed = true;
+                }
+            }
+            crate::asus_vcp::vcp::COLOR_SPACE => {
+                if info.asus.color_space != value {
+                    info.asus.color_space = value;
+                    changed = true;
+                }
+            }
+            crate::asus_vcp::vcp::GAMEPLUS_CROSSHAIR => {
+                let next = info.asus.crosshair_vcp_to_ui(value);
+                if info.asus.crosshair_style != next {
+                    info.asus.crosshair_style = next;
+                    changed = true;
+                }
+            }
+            crate::asus_vcp::vcp::GAMEPLUS_TIMER => {
+                if info.asus.timer_preset != value {
+                    info.asus.timer_preset = value;
+                    changed = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if info.aoc.is_aoc {
+        match vcp_code {
+            crate::aoc_vcp::vcp::ECO_MODE => {
+                if info.aoc.eco_hw {
+                    let next = crate::aoc_vcp::AocMonitorState::eco_vcp_to_ui(value);
+                    if info.aoc.eco_mode != next {
+                        info.aoc.eco_mode = next;
+                        changed = true;
+                    }
+                }
+            }
+            crate::aoc_vcp::vcp::LOW_BLUE => {
+                if info.aoc.low_blue_hw {
+                    let next = value as i32;
+                    if info.aoc.low_blue_mode != next {
+                        info.aoc.low_blue_mode = next;
+                        changed = true;
+                    }
+                }
+            }
+            crate::aoc_vcp::vcp::OVERDRIVE => {
+                if info.aoc.overdrive_hw {
+                    let next = value as i32;
+                    if info.aoc.overdrive != next {
+                        info.aoc.overdrive = next;
+                        changed = true;
+                    }
+                }
+            }
+            crate::aoc_vcp::vcp::GAME_MODE => {
+                if info.aoc.game_mode_hw {
+                    let next = value as i32;
+                    if info.aoc.game_mode != next {
+                        info.aoc.game_mode = next;
+                        changed = true;
+                    }
+                }
+            }
+            crate::aoc_vcp::vcp::DCB_MODE => {
+                if info.aoc.dcb_hw {
+                    let next = value as i32;
+                    if info.aoc.dcb_mode != next {
+                        info.aoc.dcb_mode = next;
+                        changed = true;
+                    }
+                }
+            }
+            crate::aoc_vcp::vcp::SHADOW_CONTROL => {
+                if info.aoc.shadow_control_hw {
+                    let next = value as i32;
+                    if info.aoc.shadow_control != next {
+                        info.aoc.shadow_control = next;
+                        changed = true;
+                    }
+                }
+            }
+            crate::aoc_vcp::vcp::DIAL_POINT => {
+                if info.aoc.dial_point_hw {
+                    let next = value > 0;
+                    if info.aoc.dial_point_enabled != next {
+                        info.aoc.dial_point_enabled = next;
+                        changed = true;
+                    }
+                }
+            }
+            crate::aoc_vcp::vcp::IMAGE_RATIO => {
+                if info.aoc.image_ratio != value {
+                    info.aoc.image_ratio = value;
+                    changed = true;
+                }
+            }
+            crate::aoc_vcp::vcp::DCR => {
+                if info.aoc.dcr_hw {
+                    let next = value > 0;
+                    if info.aoc.dcr_enabled != next {
+                        info.aoc.dcr_enabled = next;
+                        changed = true;
+                    }
+                }
+            }
+            crate::aoc_vcp::vcp::GAMMA => {
+                if info.aoc.gamma_hw {
+                    let next = value as i32;
+                    if info.aoc.gamma_mode != next {
+                        info.aoc.gamma_mode = next;
+                        changed = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     match vcp_code {
-        crate::asus_vcp::vcp::GAME_VISUAL => {
-            info.asus.gamevisual_mode =
-                crate::asus_vcp::GameVisualMode::from_vcp_value(value) as i32;
-            if info.aoc.is_aoc && info.aoc.eco_hw {
-                info.aoc.eco_mode = crate::aoc_vcp::AocMonitorState::eco_vcp_to_ui(value);
-            }
-        }
-        crate::asus_vcp::vcp::VARIABLE_OD => info.asus.variable_od = value,
-        crate::asus_vcp::vcp::BLUE_LIGHT_FILTER => info.asus.blue_light_filter = value,
-        crate::asus_vcp::vcp::ELMB => info.asus.elmb = value,
-        crate::asus_vcp::vcp::OLED_ANTI_FLICKER => info.asus.oled_anti_flicker = value,
-        crate::asus_vcp::vcp::SHADOW_BOOST | crate::asus_vcp::vcp::SHADOW_BOOST_ALT => {
-            if vcp_code == info.asus.shadow_boost_vcp {
-                info.asus.shadow_boost = value;
-            }
-            if vcp_code == crate::aoc_vcp::vcp::OVERDRIVE && info.aoc.overdrive_hw {
-                info.aoc.overdrive = value as i32;
-            }
-        }
-        crate::asus_vcp::vcp::DYNAMIC_SHADOW_BOOST => {
-            info.asus.dynamic_shadow_boost = value > 0;
-        }
-        crate::asus_vcp::vcp::FRAME_RATE_BOOST => {
-            info.asus.frame_rate_boost = value > 0;
-            if info.aoc.low_blue_hw {
-                info.aoc.low_blue_mode = value as i32;
-            }
-        }
-        crate::asus_vcp::vcp::VRR_ENABLE => info.asus.vrr_enabled = value > 0,
-        crate::asus_vcp::vcp::UNIFORM_BRIGHTNESS => info.asus.uniform_brightness = value > 0,
-        crate::asus_vcp::vcp::ASPECT_CONTROL => {
-            info.asus.aspect_control = value;
-            info.aoc.image_ratio = value;
-        }
-        crate::asus_vcp::vcp::COLOR_SPACE => info.asus.color_space = value,
-        crate::asus_vcp::vcp::GAMEPLUS_CROSSHAIR => {
-            info.asus.crosshair_style = info.asus.crosshair_vcp_to_ui(value);
-        }
-        crate::asus_vcp::vcp::GAMEPLUS_TIMER => info.asus.timer_preset = value,
-        crate::aoc_vcp::vcp::AUDIO_MUTE => info.aoc.audio_mute = value == 1,
-        crate::aoc_vcp::vcp::DCR => {
-            if info.aoc.dcr_hw {
-                info.aoc.dcr_enabled = value > 0;
-            }
-        }
-        crate::aoc_vcp::vcp::GAMMA => {
-            if info.aoc.gamma_hw {
-                info.aoc.gamma_mode = value as i32;
+        crate::aoc_vcp::vcp::AUDIO_MUTE => {
+            let next = value == 1;
+            if info.aoc.audio_mute != next {
+                info.aoc.audio_mute = next;
+                changed = true;
             }
         }
         crate::aoc_vcp::vcp::INPUT_SOURCE => {
-            info.aoc.dsub_available = value == 1;
+            let next = value == 1;
+            if info.aoc.dsub_available != next {
+                info.aoc.dsub_available = next;
+                changed = true;
+            }
         }
         _ => {}
     }
+
+    let is_discrete_std = matches!(vcp_code, VCP_INPUT_SOURCE | VCP_COLOR_TEMP);
     let feature = match vcp_code {
         VCP_BRIGHTNESS => &mut info.brightness,
         VCP_CONTRAST => &mut info.contrast,
         VCP_SATURATION => &mut info.saturation,
         VCP_SHARPNESS => {
-            info.asus.vivid_pixel = value;
+            if info.asus.is_asus && info.asus.vivid_pixel != value {
+                info.asus.vivid_pixel = value;
+                changed = true;
+            }
             &mut info.sharpness
         }
         VCP_RED_GAIN => &mut info.red_gain,
@@ -1015,42 +1257,54 @@ fn update_cached_vcp(info: &mut MonitorInfo, vcp_code: u8, value: u32) {
         VCP_COLOR_TEMP => &mut info.color_temp,
         VCP_VOLUME => &mut info.volume,
         VCP_INPUT_SOURCE => &mut info.input_source,
-        _ => return,
+        _ => return changed,
     };
-    feature.current = value.min(feature.max.max(1));
+    let next_val = if is_discrete_std {
+        value
+    } else {
+        value.min(feature.max.max(1))
+    };
+    if feature.current != next_val {
+        feature.current = next_val;
+        changed = true;
+    }
+    changed
 }
 
 fn write_vcp_ddc_hi_fallback(mon_name: &str, vcp_code: u8, value: u32) {
     use ddc::Ddc;
+    let Ok(val_u16) = u16::try_from(value) else {
+        return;
+    };
     let needle = mon_name.to_uppercase();
-    for mut d in ddc_hi::Display::enumerate() {
-        let model = d
-            .info
-            .model_name
-            .as_deref()
-            .unwrap_or("")
-            .to_uppercase();
-        if needle.contains(&model) || model.is_empty() {
-            if d.handle.set_vcp_feature(vcp_code, value as u16).is_ok() {
-                break;
+    let _ = std::panic::catch_unwind(|| {
+        for mut d in ddc_hi::Display::enumerate() {
+            let model = d
+                .info
+                .model_name
+                .as_deref()
+                .unwrap_or("")
+                .to_uppercase();
+            if !model.is_empty() && needle.contains(&model) {
+                if d.handle.set_vcp_feature(vcp_code, val_u16).is_ok() {
+                    break;
+                }
             }
         }
-    }
+    });
 }
 
 fn readback_picture_and_asus(monitors_ref: &Arc<Mutex<Vec<ManagedMonitor>>>, monitor_id: usize) {
-    let h_int = {
-        let guard = monitors_ref.lock().unwrap();
+    let handle_arc = {
+        let guard = monitors_ref.lock().unwrap_or_else(|e| e.into_inner());
         guard
             .iter()
             .find(|m| m.info.id == monitor_id)
-            .map(|m| m.handle.0 as isize)
-            .unwrap_or(0)
+            .map(|m| Arc::clone(&m.handle))
     };
-    if h_int == 0 {
+    let Some(handle_arc) = handle_arc else {
         return;
-    }
-    let h = h_int as HANDLE;
+    };
     let codes = [
         VCP_BRIGHTNESS,
         VCP_CONTRAST,
@@ -1081,16 +1335,22 @@ fn readback_picture_and_asus(monitors_ref: &Arc<Mutex<Vec<ManagedMonitor>>>, mon
         crate::asus_vcp::vcp::OLED_ANTI_FLICKER,
     ];
     let mut updates = Vec::new();
-    for code in codes {
-        let v = read_vcp(h, code, 100);
-        if v.supported {
-            updates.push((code, v.current));
+    {
+        let h_guard = handle_arc.lock().unwrap_or_else(|e| e.into_inner());
+        if h_guard.0.is_null() {
+            return;
+        }
+        for code in codes {
+            let v = read_vcp(h_guard.0, code, 100);
+            if v.supported {
+                updates.push((code, v.current));
+            }
         }
     }
     if updates.is_empty() {
         return;
     }
-    let mut guard = monitors_ref.lock().unwrap();
+    let mut guard = monitors_ref.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(m) = guard.iter_mut().find(|m| m.info.id == monitor_id) {
         for (code, val) in updates {
             update_cached_vcp(&mut m.info, code, val);
@@ -1108,32 +1368,10 @@ struct EdidDisplayIdentity {
 /// Usa QueryDisplayConfig per mappare ogni GDI Device (`\\.\DISPLAY1`) al vero nome EDID e produttore
 fn query_edid_identities() -> HashMap<String, EdidDisplayIdentity> {
     let mut map = HashMap::new();
+    let Some(paths) = crate::win_display::query_active_display_paths() else {
+        return map;
+    };
     unsafe {
-        let mut num_paths: u32 = 0;
-        let mut num_modes: u32 = 0;
-        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut num_paths, &mut num_modes) != 0 {
-            return map;
-        }
-
-        let mut paths: Vec<DISPLAYCONFIG_PATH_INFO> =
-            vec![std::mem::zeroed(); num_paths as usize];
-        let mut modes: Vec<DISPLAYCONFIG_MODE_INFO> =
-            vec![std::mem::zeroed(); num_modes as usize];
-
-        if QueryDisplayConfig(
-            QDC_ONLY_ACTIVE_PATHS,
-            &mut num_paths,
-            paths.as_mut_ptr(),
-            &mut num_modes,
-            modes.as_mut_ptr(),
-            std::ptr::null_mut(),
-        ) != 0
-        {
-            return map;
-        }
-
-        paths.truncate(num_paths as usize);
-
         for path in paths {
             let mut source_name: DISPLAYCONFIG_SOURCE_DEVICE_NAME = std::mem::zeroed();
             source_name.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
@@ -1198,9 +1436,9 @@ fn parse_brand_and_model(
         let parts: Vec<&str> = id.device_path.split('#').collect();
         if parts.len() >= 2 {
             let hw_id = parts[1].to_uppercase();
-            if hw_id.len() >= 3 {
-                pnp_code = hw_id[..3].to_string();
-                if raw_model.is_empty() && hw_id.len() > 3 {
+            if hw_id.chars().count() >= 3 {
+                pnp_code = hw_id.chars().take(3).collect();
+                if raw_model.is_empty() && hw_id.chars().count() > 3 {
                     raw_model = hw_id;
                 }
             }
@@ -1270,7 +1508,7 @@ fn parse_brand_and_model(
     (brand, display_name, model_code)
 }
 
-fn read_vcp(handle: HANDLE, code: u8, default_max: u32) -> VcpFeatureState {
+fn read_vcp_raw(handle: HANDLE, code: u8, default_max: u32) -> (VcpFeatureState, u32) {
     unsafe {
         let mut current: u32 = 0;
         let mut max: u32 = 0;
@@ -1287,16 +1525,23 @@ fn read_vcp(handle: HANDLE, code: u8, default_max: u32) -> VcpFeatureState {
             } else {
                 max.max(current).max(1)
             };
-            VcpFeatureState {
-                code,
-                supported: true,
-                current,
-                max: safe_max,
-            }
+            (
+                VcpFeatureState {
+                    code,
+                    supported: true,
+                    current,
+                    max: safe_max,
+                },
+                max,
+            )
         } else {
-            VcpFeatureState::unsupported(code, default_max)
+            (VcpFeatureState::unsupported(code, default_max), 0)
         }
     }
+}
+
+fn read_vcp(handle: HANDLE, code: u8, default_max: u32) -> VcpFeatureState {
+    read_vcp_raw(handle, code, default_max).0
 }
 
 struct EnumMonitorEntry {
@@ -1347,7 +1592,7 @@ fn enumerate_all_monitors() -> Vec<ManagedMonitor> {
     }
 
     // Prepariamo i task di lettura VCP in parallelo per ogni monitor fisico così la scansione è velocissima
-    let mut handles_to_probe: Vec<(usize, EnumMonitorEntry, HANDLE, String)> = Vec::new();
+    let mut handles_to_probe: Vec<(usize, EnumMonitorEntry, Arc<Mutex<PhysicalHandleWrap>>, String)> = Vec::new();
     let mut next_id: usize = 1;
 
     for entry in entries {
@@ -1361,7 +1606,7 @@ fn enumerate_all_monitors() -> Vec<ManagedMonitor> {
                     for pm in phys {
                         let desc_arr = pm.szPhysicalMonitorDescription;
                         let desc = wide_to_string(&desc_arr);
-                        let handle_val = pm.hPhysicalMonitor;
+                        let handle_arc = Arc::new(Mutex::new(PhysicalHandleWrap(pm.hPhysicalMonitor)));
                         handles_to_probe.push((
                             next_id,
                             EnumMonitorEntry {
@@ -1370,7 +1615,7 @@ fn enumerate_all_monitors() -> Vec<ManagedMonitor> {
                                 resolution: entry.resolution.clone(),
                                 is_primary: entry.is_primary,
                             },
-                            handle_val,
+                            handle_arc,
                             desc,
                         ));
                         next_id += 1;
@@ -1385,14 +1630,13 @@ fn enumerate_all_monitors() -> Vec<ManagedMonitor> {
     let wmi_identities = crate::wmi_brightness::query_wmi_identities();
     let hdr_map = query_hdr_map();
     let mut join_handles = Vec::new();
-    for (idx, (id, entry, raw_handle, desc)) in handles_to_probe.into_iter().enumerate() {
+    for (idx, (id, entry, handle_arc, desc)) in handles_to_probe.into_iter().enumerate() {
         let edid = edid_map.get(&entry.gdi_device).cloned();
         let edid_path = edid
             .as_ref()
             .map(|e| e.device_path.clone())
             .unwrap_or_default();
         let hdr_entry = hdr_map.get(&entry.gdi_device).copied().unwrap_or((false, false));
-        let handle_int = raw_handle as isize;
         let serial_number = wmi_identities
             .iter()
             .find(|wid| {
@@ -1407,7 +1651,6 @@ fn enumerate_all_monitors() -> Vec<ManagedMonitor> {
             .unwrap_or_default();
 
         join_handles.push(thread::spawn(move || {
-            let h = handle_int as HANDLE;
             let (brand, name, model_code) = parse_brand_and_model(edid.as_ref(), &desc, idx);
             let (cur_hz, avail_hz) = query_refresh_rates(&entry.gdi_device);
             let (cur_w, cur_h, orient_deg, avail_modes) = query_display_modes(&entry.gdi_device);
@@ -1422,16 +1665,33 @@ fn enumerate_all_monitors() -> Vec<ManagedMonitor> {
                 _ => entry.resolution,
             };
 
-            let brightness = read_vcp(h, VCP_BRIGHTNESS, 100);
-            let contrast = read_vcp(h, VCP_CONTRAST, 100);
-            let saturation = read_vcp(h, VCP_SATURATION, 100);
-            let sharpness = read_vcp(h, VCP_SHARPNESS, 100);
-            let red_gain = read_vcp(h, VCP_RED_GAIN, 100);
-            let green_gain = read_vcp(h, VCP_GREEN_GAIN, 100);
-            let blue_gain = read_vcp(h, VCP_BLUE_GAIN, 100);
-            let color_temp = read_vcp(h, VCP_COLOR_TEMP, 20);
-            let volume = read_vcp(h, VCP_VOLUME, 100);
-            let input_source = read_vcp(h, VCP_INPUT_SOURCE, 30);
+            let (
+                brightness,
+                contrast,
+                saturation,
+                sharpness,
+                red_gain,
+                green_gain,
+                blue_gain,
+                color_temp,
+                volume,
+                input_source,
+            ) = {
+                let h_guard = handle_arc.lock().unwrap_or_else(|e| e.into_inner());
+                let h = h_guard.0;
+                (
+                    read_vcp(h, VCP_BRIGHTNESS, 100),
+                    read_vcp(h, VCP_CONTRAST, 100),
+                    read_vcp(h, VCP_SATURATION, 100),
+                    read_vcp(h, VCP_SHARPNESS, 100),
+                    read_vcp(h, VCP_RED_GAIN, 100),
+                    read_vcp(h, VCP_GREEN_GAIN, 100),
+                    read_vcp(h, VCP_BLUE_GAIN, 100),
+                    read_vcp(h, VCP_COLOR_TEMP, 20),
+                    read_vcp(h, VCP_VOLUME, 100),
+                    read_vcp(h, VCP_INPUT_SOURCE, 30),
+                )
+            };
 
             let ddc_supported = brightness.supported
                 || contrast.supported
@@ -1484,7 +1744,7 @@ fn enumerate_all_monitors() -> Vec<ManagedMonitor> {
             (
                 ManagedMonitor {
                     info,
-                    handle: PhysicalHandleWrap(h),
+                    handle: handle_arc,
                 },
                 edid_path,
             )
@@ -1604,7 +1864,7 @@ mod tests {
                 serial_number: String::new(),
                 aoc: crate::aoc_vcp::AocMonitorState::default(),
             },
-            handle: PhysicalHandleWrap(std::ptr::null_mut()),
+            handle: Arc::new(Mutex::new(PhysicalHandleWrap(std::ptr::null_mut()))),
         }
     }
 
@@ -1653,5 +1913,50 @@ mod tests {
         assert_eq!(cached[1].brightness.current, 42);
         // Il pannello WMI non supporta contrasto DDC/CI, quindi sync_all non deve alterarlo
         assert_eq!(cached[1].contrast.current, 50);
+    }
+
+    #[test]
+    fn update_cached_vcp_skips_input_clamping_and_isolates_brands() {
+        let mut aoc = sample_monitor(1, "AOC 24G1WG4", false);
+        aoc.info.aoc.is_aoc = true;
+        aoc.info.asus.is_asus = false;
+        aoc.info.input_source.max = 4; // non-continuous max count, must NOT clamp 0x11 (HDMI-1)
+        update_cached_vcp(&mut aoc.info, VCP_INPUT_SOURCE, 0x11);
+        assert_eq!(aoc.info.input_source.current, 0x11);
+
+        // ASUS VCP 0xDC on an AOC monitor must update AOC eco_mode, not ASUS gamevisual_mode
+        aoc.info.asus.gamevisual_mode = 2;
+        aoc.info.aoc.eco_hw = true;
+        update_cached_vcp(&mut aoc.info, 0xDC, 0x0B);
+        assert_eq!(aoc.info.asus.gamevisual_mode, 2);
+        assert_eq!(aoc.info.aoc.eco_mode, 1);
+    }
+
+    #[test]
+    fn update_aoc_state_and_sync_all_isolate_brands() {
+        let engine = DdcEngine::new();
+        {
+            let mut guard = engine.monitors.lock().unwrap();
+            let mut aoc = sample_monitor(1, "AOC 24G1WG4", false);
+            aoc.info.aoc.is_aoc = true;
+            let mut asus = sample_monitor(2, "ASUS VG27WQ3B", false);
+            asus.info.brand = "ASUS".to_string();
+            asus.info.asus.is_asus = true;
+            asus.info.asus.gamevisual_mode = 2;
+            guard.push(aoc);
+            guard.push(asus);
+        }
+
+        engine.update_aoc_state(1, |st| {
+            st.low_blue_mode = 3;
+            None
+        });
+        let cached = engine.get_cached_monitors();
+        assert_eq!(cached[0].aoc.low_blue_mode, 3);
+
+        // sync_all with vendor VCP >= 0xDC from AOC must NOT overwrite ASUS monitor state
+        engine.set_vcp_value(1, 0xDC, 0x0C, true);
+        let after = engine.get_cached_monitors();
+        assert_eq!(after[1].asus.gamevisual_mode, 2);
     }
 }

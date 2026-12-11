@@ -17,7 +17,7 @@ slint::include_modules!();
 
 use aoc_vcp::{vcp as aocvcp, AocAdvancedSlot, AocConfig, AocProfile};
 use asus_vcp::{vcp as avcp, DisplayProfileSnapshot, DwcConfig, GameVisualMode};
-use automation::{AiAction, AppTweakerRule, GlobalHotkeyService};
+use automation::GlobalHotkeyService;
 use ddc::{DdcEngine, MonitorInfo};
 use gameplus_overlay::{GamePlusOverlayEngine, OverlayConfig};
 use raw_window_handle::HasWindowHandle;
@@ -331,8 +331,8 @@ fn install_borderless_resize_subclass(hwnd: windows_sys::Win32::Foundation::HWND
     use windows_sys::Win32::Foundation::{LPARAM, LRESULT, RECT, WPARAM};
     use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, DefWindowProcW, GetWindowRect, IsZoomed, SetWindowLongPtrW, GWLP_WNDPROC,
-        WM_NCHITTEST, WNDPROC,
+        CallWindowProcW, DefWindowProcW, GetWindowLongPtrW, GetWindowRect, IsZoomed,
+        SetWindowLongPtrW, GWLP_WNDPROC, WM_NCHITTEST, WNDPROC,
     };
 
     static PREV_WNDPROC: AtomicIsize = AtomicIsize::new(0);
@@ -411,9 +411,10 @@ fn install_borderless_resize_subclass(hwnd: windows_sys::Win32::Foundation::HWND
 
     unsafe {
         let wnd_proc_ptr = resize_wnd_proc as *const () as isize;
-        let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, wnd_proc_ptr);
-        if prev != 0 && prev != wnd_proc_ptr {
-            PREV_WNDPROC.store(prev, Ordering::Release);
+        let current_proc = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+        if current_proc != 0 && current_proc != wnd_proc_ptr {
+            PREV_WNDPROC.store(current_proc, Ordering::Release);
+            let _ = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, wnd_proc_ptr);
             SUBCLASSED_HWND.store(hwnd_val, Ordering::Release);
         }
     }
@@ -535,12 +536,37 @@ fn perform_uninstall() {
     }
 
     if let Ok(exe) = env::current_exe() {
+        use std::os::windows::process::CommandExt;
+        let my_pid = std::process::id();
+        let filter = format!("PID ne {}", my_pid);
+        let _ = std::process::Command::new("taskkill")
+            .creation_flags(0x0800_0000)
+            .args(["/F", "/FI", &filter, "/IM", "monitor-manager.exe"])
+            .output();
+
         if let Some(dir) = exe.parent() {
-            let cmd_arg = format!(
-                "ping 127.0.0.1 -n 2 > nul & rmdir /s /q \"{}\"",
-                dir.display()
-            );
+            let expected_dir = env::var("LOCALAPPDATA")
+                .map(|la| PathBuf::from(la).join("Programs").join("Monitor Manager"))
+                .ok();
+            let is_dedicated_install_dir = expected_dir
+                .as_ref()
+                .is_some_and(|exp| dir.to_string_lossy().eq_ignore_ascii_case(&exp.to_string_lossy()));
+
+            let cmd_arg = if is_dedicated_install_dir {
+                format!(
+                    "ping 127.0.0.1 -n 2 > nul & rmdir /s /q \"{}\"",
+                    dir.display()
+                )
+            } else {
+                let ico = dir.join("MonitorManager.ico");
+                format!(
+                    "ping 127.0.0.1 -n 2 > nul & del /f /q \"{}\" \"{}\"",
+                    exe.display(),
+                    ico.display()
+                )
+            };
             let _ = std::process::Command::new("cmd")
+                .creation_flags(0x0800_0000)
                 .args(["/C", &cmd_arg])
                 .spawn();
         }
@@ -769,8 +795,18 @@ fn to_ui_monitor(m: &MonitorInfo, vcps_probing: bool) -> UiMonitor {
 
 fn push_monitors_to_ui(ui: &AppWindow, list: &[MonitorInfo], vcps_probing: bool) {
     let vec_ui: Vec<UiMonitor> = list.iter().map(|m| to_ui_monitor(m, vcps_probing)).collect();
+    let count = vec_ui.len();
     ui.set_monitors(ModelRc::from(Rc::new(VecModel::from(vec_ui))));
+    if count > 0 {
+        let cur = ui.get_selected_monitor_index();
+        if cur < 0 || (cur as usize) >= count {
+            ui.set_selected_monitor_index(0);
+        }
+    } else {
+        ui.set_selected_monitor_index(0);
+    }
     ui.invoke_sync_current_values();
+    ui.invoke_normalize_view_for_selected_monitor();
 }
 
 fn hotkey_labels(action: &str) -> (&'static str, &'static str) {
@@ -806,46 +842,6 @@ fn sync_hotkeys_to_ui(ui: &AppWindow, cfg: &DwcConfig) {
     ui.set_hotkey_items(ModelRc::from(Rc::new(VecModel::from(vec))));
 }
 
-fn sync_rules_to_ui(ui: &AppWindow, cfg: &DwcConfig) {
-    let vec: Vec<UiAppRule> = cfg
-        .app_rules
-        .iter()
-        .enumerate()
-        .map(|(i, r)| UiAppRule {
-            index: i as i32,
-            exe_name: SharedString::from(r.exe_name.as_str()),
-            display_name: SharedString::from(r.display_name.as_str()),
-            gamevisual_mode: r.gamevisual_mode,
-            brightness: r.brightness,
-            blue_light: r.blue_light,
-            variable_od: r.variable_od,
-            shadow_boost: r.shadow_boost,
-            enabled: r.enabled,
-        })
-        .collect();
-    ui.set_app_tweaker_enabled(cfg.app_tweaker_enabled);
-    ui.set_app_rules(ModelRc::from(Rc::new(VecModel::from(vec))));
-}
-
-fn push_open_windows_to_ui(ui_weak: slint::Weak<AppWindow>) {
-    thread::spawn(move || {
-        let wins = win_system::enumerate_open_windows();
-        let _ = slint::invoke_from_event_loop(move || {
-            if let Some(u) = ui_weak.upgrade() {
-                let entries: Vec<UiWindowEntry> = wins
-                    .into_iter()
-                    .map(|w| UiWindowEntry {
-                        hwnd_str: SharedString::from(w.hwnd.to_string()),
-                        title: SharedString::from(w.title),
-                        exe_name: SharedString::from(w.exe_name),
-                    })
-                    .collect();
-                u.set_open_windows(ModelRc::from(Rc::new(VecModel::from(entries))));
-            }
-        });
-    });
-}
-
 fn active_ui_monitor(u: &AppWindow) -> Option<UiMonitor> {
     let mons = u.get_monitors();
     let count = mons.row_count();
@@ -862,7 +858,8 @@ fn sync_gameplus_overlay(
     timer_paused: bool,
     mon: &MonitorInfo,
 ) {
-    let (_work, full) = win_system::get_monitor_rects(mon.id).unwrap_or(([0, 0, 1920, 1080], [0, 0, 1920, 1080]));
+    let (_work, full) = win_system::get_monitor_rects_by_gdi(&mon.gdi_device, mon.id)
+        .unwrap_or(([0, 0, 1920, 1080], [0, 0, 1920, 1080]));
     let any_active = mon.asus.crosshair_style > 0
         || mon.asus.timer_preset > 0
         || mon.asus.fps_counter_mode != 0
@@ -907,7 +904,8 @@ fn sync_gameplus_overlay(
 }
 
 fn sync_aoc_overlay(overlay: &GamePlusOverlayEngine, mon: &MonitorInfo) {
-    let (_work, full) = win_system::get_monitor_rects(mon.id).unwrap_or(([0, 0, 1920, 1080], [0, 0, 1920, 1080]));
+    let (_work, full) = win_system::get_monitor_rects_by_gdi(&mon.gdi_device, mon.id)
+        .unwrap_or(([0, 0, 1920, 1080], [0, 0, 1920, 1080]));
     let show_fps = mon.aoc.frame_counter_pos > 0 && !mon.aoc.frame_counter_hw;
     let show_crosshair = mon.aoc.dial_point_enabled && !mon.aoc.dial_point_hw;
     overlay.update_config(OverlayConfig {
@@ -955,20 +953,24 @@ fn apply_aoc_slot_to_monitor(
     ddc.set_vcp_value(monitor_id, aocvcp::GREEN_GAIN, slot.green_gain.clamp(0, 100) as u32, false);
     ddc.set_vcp_value(monitor_id, aocvcp::BLUE_GAIN, slot.blue_gain.clamp(0, 100) as u32, false);
 
-    if let Some(mut mon) = ddc.get_cached_monitors().into_iter().find(|m| m.id == monitor_id) {
-        mon.aoc.shadow_control = slot.shadow_control;
-        mon.aoc.game_color = slot.game_color;
-        mon.aoc.dcb_mode = slot.dcb_mode;
-        mon.aoc.overdrive = slot.overdrive;
-        mon.aoc.gamma_mode = slot.gamma_mode;
-        if mon.aoc.overdrive_hw {
-            ddc.send_discrete_vcp(monitor_id, aocvcp::OVERDRIVE, slot.overdrive.max(0) as u32);
-        }
-        if mon.aoc.gamma_hw {
-            ddc.send_discrete_vcp(monitor_id, aocvcp::GAMMA, slot.gamma_mode.max(0) as u32);
-        }
-        let lut = aoc_vcp::build_lut_from_aoc_state(&mon.aoc);
-        ddc.update_software_lut(monitor_id, lut);
+    let slot_for_cache = slot.clone();
+    let mut od_hw = false;
+    let mut gamma_hw = false;
+    ddc.update_aoc_state(monitor_id, |aoc| {
+        aoc.shadow_control = slot_for_cache.shadow_control;
+        aoc.game_color = slot_for_cache.game_color;
+        aoc.dcb_mode = slot_for_cache.dcb_mode;
+        aoc.overdrive = slot_for_cache.overdrive;
+        aoc.gamma_mode = slot_for_cache.gamma_mode;
+        od_hw = aoc.overdrive_hw;
+        gamma_hw = aoc.gamma_hw;
+        Some(aoc_vcp::build_lut_from_aoc_state(aoc))
+    });
+    if od_hw {
+        ddc.send_discrete_vcp(monitor_id, aocvcp::OVERDRIVE, slot.overdrive.max(0) as u32);
+    }
+    if gamma_hw {
+        ddc.send_discrete_vcp(monitor_id, aocvcp::GAMMA, slot.gamma_mode.max(0) as u32);
     }
 
     let slot_c = slot.clone();
@@ -1000,29 +1002,31 @@ fn apply_aoc_slot_to_monitor(
 }
 
 fn apply_gamevisual_mode(
-    ddc: &DdcEngine,
+    ddc: &Arc<DdcEngine>,
     monitor_id: usize,
     mode_idx: i32,
     sync_all: bool,
-    dwc_state: &Arc<Mutex<DwcConfig>>,
+    _dwc_state: &Arc<Mutex<DwcConfig>>,
     ui_weak: &slint::Weak<AppWindow>,
 ) {
     let mode = GameVisualMode::from_index(mode_idx);
-    if matches!(mode, GameVisualMode::AiVisual) {
-        let mut cfg = dwc_state.lock().unwrap();
-        cfg.ai_visual_enabled = true;
-        cfg.save();
-        let uw = ui_weak.clone();
-        let _ = slint::invoke_from_event_loop(move || {
-            if let Some(u) = uw.upgrade() {
-                u.set_ai_visual_active(true);
+    if matches!(mode, GameVisualMode::Hdr) {
+        let ddc_bg = Arc::clone(ddc);
+        let uw_bg = ui_weak.clone();
+        let vcp_val = mode.hardware_vcp_value();
+        thread::spawn(move || {
+            if let Ok(list) = ddc_bg.set_monitor_hdr(monitor_id, true) {
+                let uw2 = uw_bg.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(u) = uw2.upgrade() {
+                        push_monitors_to_ui(&u, &list, false);
+                    }
+                });
+            }
+            if let Some(v) = vcp_val {
+                ddc_bg.send_discrete_vcp(monitor_id, avcp::GAME_VISUAL, v);
             }
         });
-    } else if matches!(mode, GameVisualMode::Hdr) {
-        let _ = ddc.set_monitor_hdr(monitor_id, true);
-        if let Some(v) = mode.hardware_vcp_value() {
-            ddc.send_discrete_vcp(monitor_id, avcp::GAME_VISUAL, v);
-        }
     } else if let Some(v) = mode.hardware_vcp_value() {
         ddc.set_vcp_value(monitor_id, avcp::GAME_VISUAL, v, sync_all);
     }
@@ -1227,12 +1231,14 @@ fn main() {
     let dwc_state = Arc::new(Mutex::new(DwcConfig::load()));
     let aoc_state = Arc::new(Mutex::new(AocConfig::load()));
     let aoc_session_backup: Arc<Mutex<Option<AocProfile>>> = Arc::new(Mutex::new({
-        let g = aoc_state.lock().unwrap();
-        Some(g.active_profile().clone())
+        let g = aoc_state.lock().unwrap_or_else(|e| e.into_inner());
+        Some(g.active_profile().cloned().unwrap_or_default())
     }));
     let ddc_engine = Arc::new(DdcEngine::new());
     let overlay_engine = Arc::new(GamePlusOverlayEngine::spawn());
-    let compare_backup: Arc<Mutex<Option<DisplayProfileSnapshot>>> = Arc::new(Mutex::new(None));
+    let compare_backup: Arc<Mutex<std::collections::HashMap<usize, DisplayProfileSnapshot>>> =
+        Arc::new(Mutex::new(std::collections::HashMap::new()));
+    let selected_monitor_atomic = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let timer_paused = Arc::new(AtomicBool::new(false));
     let latest_download_url: Arc<Mutex<Option<(Option<String>, String, u64)>>> =
         Arc::new(Mutex::new(None));
@@ -1245,8 +1251,14 @@ fn main() {
     let ui = create_app_window_with_fallback();
 
     // Inizializza impostazioni nella UI
+    let unified_update_policy: String;
     {
-        let s = settings_state.lock().unwrap();
+        let s = settings_state.lock().unwrap_or_else(|e| e.into_inner());
+        unified_update_policy = if s.auto_check_updates {
+            "auto".to_string()
+        } else {
+            "manual".to_string()
+        };
         ui.set_app_version(SharedString::from(APP_VERSION));
         ui.set_lang(SharedString::from(s.language.as_str()));
         ui.set_accent_palette(SharedString::from(s.accent_palette.as_str()));
@@ -1263,38 +1275,43 @@ fn main() {
         ui.set_animations_enabled(s.animations_enabled);
     }
 
-    // Inizializza stato DisplayWidget Center & Windows nella UI
+    // Inizializza stato DisplayWidget Center nella UI (senza I/O bloccante sul thread UI)
     {
-        let dwc = dwc_state.lock().unwrap();
-        let theme = win_system::get_windows_theme();
-        ui.set_taskbar_autohide(win_system::get_taskbar_autohide());
-        ui.set_win_system_light(theme.system_light);
-        ui.set_win_apps_light(theme.apps_light);
+        let mut dwc = dwc_state.lock().unwrap_or_else(|e| e.into_inner());
+        if dwc.update_policy != unified_update_policy {
+            dwc.update_policy = unified_update_policy.clone();
+        }
         ui.set_power_saving_mode(dwc.power_saving_mode);
         ui.set_update_policy(SharedString::from(dwc.update_policy.as_str()));
         ui.set_gameplus_delivery(SharedString::from(dwc.gameplus_delivery_mode.as_str()));
         ui.set_gameplus_offset_x(dwc.gameplus_offset_x);
         ui.set_gameplus_offset_y(dwc.gameplus_offset_y);
-        ui.set_ai_visual_active(dwc.ai_visual_enabled);
         ui.set_ai_night_schedule(dwc.ai_night_schedule);
         ui.set_ai_night_start(dwc.ai_night_start_hour as i32);
         ui.set_ai_night_end(dwc.ai_night_end_hour as i32);
         sync_hotkeys_to_ui(&ui, &dwc);
-        sync_rules_to_ui(&ui, &dwc);
     }
     {
-        let aoc = aoc_state.lock().unwrap();
+        let aoc = aoc_state.lock().unwrap_or_else(|e| e.into_inner());
         sync_aoc_config_to_ui(&ui, &aoc);
     }
+    // Query OS/hardware lente (Night Light, ASUS ATKACPI) in background all'avvio
     {
-        let nl = win_display::get_windows_night_light();
-        ui.set_night_light_enabled(nl.enabled);
-        ui.set_night_light_strength(nl.strength_pct);
-        let laptop = asus_laptop::detect_asus_laptop_info();
-        ui.set_asus_laptop_detected(laptop.is_asus_laptop);
-        ui.set_asus_laptop_model(SharedString::from(laptop.model_name.as_str()));
-        ui.set_asus_panel_od_sup(laptop.panel_overdrive_supported);
-        ui.set_asus_panel_od_en(laptop.panel_overdrive_enabled);
+        let uw_os = ui.as_weak();
+        thread::spawn(move || {
+            let nl = win_display::get_windows_night_light();
+            let laptop = asus_laptop::detect_asus_laptop_info();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(u) = uw_os.upgrade() {
+                    u.set_night_light_enabled(nl.enabled);
+                    u.set_night_light_strength(nl.strength_pct);
+                    u.set_asus_laptop_detected(laptop.is_asus_laptop);
+                    u.set_asus_laptop_model(SharedString::from(laptop.model_name.as_str()));
+                    u.set_asus_panel_od_sup(laptop.panel_overdrive_supported);
+                    u.set_asus_panel_od_en(laptop.panel_overdrive_enabled);
+                }
+            });
+        });
     }
 
     // Callback di resync hardware automatico da DDC worker (es. cambio GameVisual -> reload slider reali)
@@ -1499,11 +1516,14 @@ fn main() {
             } else {
                 u.window().set_maximized(false);
                 u.set_window_maximized(false);
-                let (w, h) = last_ws_clone.lock().unwrap().unwrap_or((980, 600));
-                let w = w.max(860);
-                let h = h.max(540);
+                let (w, h) = last_ws_clone.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or((980, 600));
+                let scale = u.window().scale_factor().max(1.0);
+                let min_w = (860.0 * scale).round() as u32;
+                let min_h = (540.0 * scale).round() as u32;
+                let w = w.max(min_w);
+                let h = h.max(min_h);
                 u.window().set_size(slint::PhysicalSize::new(w, h));
-                let acrylic = s_max.lock().unwrap().acrylic_transparency;
+                let acrylic = s_max.lock().unwrap_or_else(|e| e.into_inner()).acrylic_transparency;
                 set_window_acrylic(get_slint_hwnd(&u), acrylic);
             }
         }
@@ -1536,9 +1556,9 @@ fn main() {
         if let Some(u) = ui_weak_vcp.upgrade() {
             let sync_all = u.get_sync_monitors();
             ddc_vcp.set_vcp_value(
-                monitor_id as usize,
-                vcp_code as u8,
-                value as u32,
+                monitor_id.max(0) as usize,
+                vcp_code.clamp(0, 255) as u8,
+                value.max(0) as u32,
                 sync_all,
             );
 
@@ -1550,10 +1570,31 @@ fn main() {
                         if row.is_internal_wmi && vcp_code != 16 {
                             continue;
                         }
+                        if sync_all && row.id != monitor_id {
+                            let supported = match vcp_code {
+                                16 => row.brightness_sup,
+                                18 => row.contrast_sup,
+                                135 => row.sharpness_sup,
+                                138 => row.saturation_sup,
+                                22 | 24 | 26 => row.rgb_sup,
+                                20 => row.color_temp_sup,
+                                98 => row.volume_sup,
+                                96 => row.input_sup,
+                                _ => true,
+                            };
+                            if !supported {
+                                continue;
+                            }
+                        }
                         match vcp_code {
                             16 => row.brightness = value,
                             18 => row.contrast = value,
-                            135 => row.sharpness = value,
+                            135 => {
+                                row.sharpness = value;
+                                if row.is_asus {
+                                    row.vivid_pixel = value;
+                                }
+                            }
                             138 => row.saturation = value,
                             22 => row.red_gain = value,
                             24 => row.green_gain = value,
@@ -1757,7 +1798,6 @@ fn main() {
             blue_pct: b.clamp(50, 150),
             ..Default::default()
         };
-        ddc_lut.update_software_lut(monitor_id as usize, cfg.clone());
         if let Some(u) = ui_weak_lut.upgrade() {
             let monitors_rc = u.get_monitors();
             for i in 0..monitors_rc.row_count() {
@@ -1776,22 +1816,35 @@ fn main() {
                 }
             }
         }
+        let ddc_bg = Arc::clone(&ddc_lut);
+        let mid = monitor_id.max(0) as usize;
+        thread::spawn(move || {
+            ddc_bg.update_software_lut(mid, cfg);
+        });
     });
 
     // Callback: Ripristina Calibrazione Software LUT
     let ddc_lut_rst = Arc::clone(&ddc_engine);
     let ui_weak_lut_rst = ui.as_weak();
     ui.on_reset_software_lut(move |monitor_id| {
-        let updated = ddc_lut_rst.reset_monitor_software_lut(monitor_id as usize);
-        if let Some(u) = ui_weak_lut_rst.upgrade() {
-            push_monitors_to_ui(&u, &updated, false);
-        }
+        let ddc_bg = Arc::clone(&ddc_lut_rst);
+        let uw = ui_weak_lut_rst.clone();
+        let mid = monitor_id.max(0) as usize;
+        thread::spawn(move || {
+            let updated = ddc_bg.reset_monitor_software_lut(mid);
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(u) = uw.upgrade() {
+                    push_monitors_to_ui(&u, &updated, false);
+                }
+            });
+        });
     });
 
     // Callback: Riordina Monitor da from_idx a to_idx con aggiornamento in-place dopo lo snap animato
     let ddc_move = Arc::clone(&ddc_engine);
     let settings_move = Arc::clone(&settings_state);
     let ui_weak_move = ui.as_weak();
+    let sel_atomic_move = Arc::clone(&selected_monitor_atomic);
     ui.on_move_monitor(move |from_idx, to_idx| {
         if from_idx < 0 || to_idx < 0 || from_idx == to_idx {
             return;
@@ -1813,7 +1866,7 @@ fn main() {
             .map(|m| format!("{} {}", m.brand, m.name))
             .collect();
         thread::spawn(move || {
-            let mut s = settings_c.lock().unwrap();
+            let mut s = settings_c.lock().unwrap_or_else(|e| e.into_inner());
             s.monitor_order = order;
             let _ = s.save();
         });
@@ -1843,6 +1896,7 @@ fn main() {
                     for i in 0..monitors_rc.row_count() {
                         if monitors_rc.row_data(i).is_some_and(|r| r.id == sel_id) {
                             u.set_selected_monitor_index(i as i32);
+                            sel_atomic_move.store(i, Ordering::Relaxed);
                             break;
                         }
                     }
@@ -1855,22 +1909,29 @@ fn main() {
     // Callback: Salvataggio Impostazioni (Zero RAM Overhead)
     let settings_save = Arc::clone(&settings_state);
     let ui_weak_save = ui.as_weak();
+    let sel_atomic_save = Arc::clone(&selected_monitor_atomic);
     ui.on_save_settings(move || {
         if let Some(u) = ui_weak_save.upgrade() {
-            let mut s = settings_save.lock().unwrap();
-            s.language = u.get_lang().to_string();
-            s.accent_palette = u.get_accent_palette().to_string();
-            s.glow_style = u.get_glow_style().to_string();
-            s.layout_density = u.get_layout_density().to_string();
-            s.layout_mode = u.get_layout_mode().to_string();
-            s.sync_monitors = u.get_sync_monitors();
-            s.hide_unsupported = u.get_hide_unsupported();
-            s.close_to_tray = u.get_close_to_tray();
-            s.start_with_windows = u.get_start_with_windows();
-            s.auto_check_updates = u.get_auto_check_updates();
-            s.acrylic_transparency = u.get_acrylic_enabled();
-            s.animations_enabled = u.get_animations_enabled();
-            let _ = s.save();
+            sel_atomic_save.store(u.get_selected_monitor_index().max(0) as usize, Ordering::Relaxed);
+            let snapshot = {
+                let mut s = settings_save.lock().unwrap_or_else(|e| e.into_inner());
+                s.language = u.get_lang().to_string();
+                s.accent_palette = u.get_accent_palette().to_string();
+                s.glow_style = u.get_glow_style().to_string();
+                s.layout_density = u.get_layout_density().to_string();
+                s.layout_mode = u.get_layout_mode().to_string();
+                s.sync_monitors = u.get_sync_monitors();
+                s.hide_unsupported = u.get_hide_unsupported();
+                s.close_to_tray = u.get_close_to_tray();
+                s.start_with_windows = u.get_start_with_windows();
+                s.auto_check_updates = u.get_auto_check_updates();
+                s.acrylic_transparency = u.get_acrylic_enabled();
+                s.animations_enabled = u.get_animations_enabled();
+                s.clone()
+            };
+            thread::spawn(move || {
+                let _ = snapshot.save();
+            });
         }
     });
 
@@ -1881,9 +1942,12 @@ fn main() {
         if let Some(u) = ui_weak_acrylic.upgrade() {
             set_window_acrylic(get_slint_hwnd(&u), enabled);
         }
-        let mut s = settings_acrylic.lock().unwrap();
-        s.acrylic_transparency = enabled;
-        let _ = s.save();
+        let s_arc = Arc::clone(&settings_acrylic);
+        thread::spawn(move || {
+            let mut s = s_arc.lock().unwrap_or_else(|e| e.into_inner());
+            s.acrylic_transparency = enabled;
+            let _ = s.save();
+        });
     });
 
     // Callback: Verifica Aggiornamenti GitHub
@@ -2183,23 +2247,34 @@ fn main() {
         let uw_sel = ui.as_weak();
         ui.on_aoc_select_profile(move |id| {
             let prof = {
-                let mut cfg = aoc_sel.lock().unwrap();
+                let mut cfg = aoc_sel.lock().unwrap_or_else(|e| e.into_inner());
                 if cfg.profiles.iter().any(|p| p.id == id.as_str()) {
                     cfg.active_profile_id = id.to_string();
                     cfg.save();
                 }
-                let p = cfg.active_profile().clone();
+                let p = cfg.active_profile().cloned().unwrap_or_default();
                 if let Some(u) = uw_sel.upgrade() {
                     sync_aoc_config_to_ui(&u, &cfg);
                 }
                 p
             };
-            *aoc_bk.lock().unwrap() = Some(prof.clone());
+            *aoc_bk.lock().unwrap_or_else(|e| e.into_inner()) = Some(prof.clone());
             if let Some(u) = uw_sel.upgrade() {
                 if let Some(cm) = active_ui_monitor(&u) {
-                    let mid = cm.id as usize;
-                    let slot = prof.slot(prof.game_mode);
-                    apply_aoc_slot_to_monitor(&ddc_sel, mid, slot, &uw_sel);
+                    if cm.is_aoc {
+                        let mid = cm.id.max(0) as usize;
+                        let slot = prof.slot(prof.game_mode);
+                        apply_aoc_slot_to_monitor(&ddc_sel, mid, slot, &uw_sel);
+                        let rc = u.get_monitors();
+                        for i in 0..rc.row_count() {
+                            if let Some(mut r) = rc.row_data(i) {
+                                if r.id == cm.id {
+                                    r.aoc_game_mode = prof.game_mode;
+                                    rc.set_row_data(i, r);
+                                }
+                            }
+                        }
+                    }
                 }
             }
         });
@@ -2213,9 +2288,16 @@ fn main() {
             if trimmed.is_empty() {
                 return;
             }
-            let mut cfg = aoc_cr.lock().unwrap();
-            let id = format!("profile_{}", cfg.profiles.len() + 1);
-            let mut new_prof = cfg.active_profile().clone();
+            let mut cfg = aoc_cr.lock().unwrap_or_else(|e| e.into_inner());
+            let mut idx = cfg.profiles.len() + 1;
+            let id = loop {
+                let cand = format!("profile_{}", idx);
+                if !cfg.profiles.iter().any(|p| p.id == cand) {
+                    break cand;
+                }
+                idx += 1;
+            };
+            let mut new_prof = cfg.active_profile().cloned().unwrap_or_default();
             new_prof.id = id.clone();
             new_prof.name = trimmed.to_uppercase();
             cfg.profiles.push(new_prof);
@@ -2235,7 +2317,7 @@ fn main() {
             if trimmed.is_empty() {
                 return;
             }
-            let mut cfg = aoc_rn.lock().unwrap();
+            let mut cfg = aoc_rn.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(p) = cfg.profiles.iter_mut().find(|p| p.id == id.as_str()) {
                 p.name = trimmed.to_uppercase();
                 cfg.save();
@@ -2261,10 +2343,18 @@ fn main() {
                 ) {
                     if let Ok(raw) = std::fs::read_to_string(&path) {
                         if let Ok(mut prof) = serde_json::from_str::<AocProfile>(&raw) {
-                            let mut cfg = aoc_c.lock().unwrap();
-                            prof.id = format!("profile_{}", cfg.profiles.len() + 1);
+                            let mut cfg = aoc_c.lock().unwrap_or_else(|e| e.into_inner());
+                            let mut idx = cfg.profiles.len() + 1;
+                            prof.id = loop {
+                                let cand = format!("profile_{}", idx);
+                                if !cfg.profiles.iter().any(|p| p.id == cand) {
+                                    break cand;
+                                }
+                                idx += 1;
+                            };
                             let pid = prof.id.clone();
-                            let slot = prof.slot(prof.game_mode).clone();
+                            let gm = prof.game_mode;
+                            let slot = prof.slot(gm).clone();
                             cfg.profiles.push(prof);
                             cfg.active_profile_id = pid;
                             cfg.save();
@@ -2274,9 +2364,18 @@ fn main() {
                             let _ = slint::invoke_from_event_loop(move || {
                                 if let Some(u) = uw_ui.upgrade() {
                                     sync_aoc_config_to_ui(&u, &cfg_clone);
+                                    let rc = u.get_monitors();
+                                    for i in 0..rc.row_count() {
+                                        if let Some(mut r) = rc.row_data(i) {
+                                            if r.id == monitor_id {
+                                                r.aoc_game_mode = gm;
+                                                rc.set_row_data(i, r);
+                                            }
+                                        }
+                                    }
                                 }
                             });
-                            apply_aoc_slot_to_monitor(&ddc_c, monitor_id as usize, &slot, &uw_c);
+                            apply_aoc_slot_to_monitor(&ddc_c, monitor_id.max(0) as usize, &slot, &uw_c);
                         }
                     }
                 }
@@ -2287,7 +2386,12 @@ fn main() {
     {
         let aoc_exp = Arc::clone(&aoc_state);
         ui.on_aoc_export_profile(move |_monitor_id| {
-            let prof = aoc_exp.lock().unwrap().active_profile().clone();
+            let prof = aoc_exp
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .active_profile()
+                .cloned()
+                .unwrap_or_default();
             let default_name = format!("{}_aoc_profile.json", prof.name.replace([' ', '/', '\\', ':'], "_"));
             thread::spawn(move || {
                 if let Some(path) = win_system::pick_save_file(
@@ -2309,15 +2413,26 @@ fn main() {
         let ddc_can = Arc::clone(&ddc_engine);
         let uw_can = ui.as_weak();
         ui.on_aoc_cancel_changes(move |monitor_id| {
-            if let Some(prev) = aoc_bk.lock().unwrap().clone() {
+            if let Some(prev) = aoc_bk.lock().unwrap_or_else(|e| e.into_inner()).clone() {
                 {
-                    let mut cfg = aoc_can.lock().unwrap();
+                    let mut cfg = aoc_can.lock().unwrap_or_else(|e| e.into_inner());
                     let active = cfg.active_profile_mut();
                     *active = prev.clone();
                     cfg.save();
                 }
                 let slot = prev.slot(prev.game_mode);
-                apply_aoc_slot_to_monitor(&ddc_can, monitor_id as usize, slot, &uw_can);
+                apply_aoc_slot_to_monitor(&ddc_can, monitor_id.max(0) as usize, slot, &uw_can);
+                if let Some(u) = uw_can.upgrade() {
+                    let rc = u.get_monitors();
+                    for i in 0..rc.row_count() {
+                        if let Some(mut r) = rc.row_data(i) {
+                            if r.id == monitor_id {
+                                r.aoc_game_mode = prev.game_mode;
+                                rc.set_row_data(i, r);
+                            }
+                        }
+                    }
+                }
             }
         });
     }
@@ -2326,35 +2441,53 @@ fn main() {
         let aoc_sav = Arc::clone(&aoc_state);
         let aoc_bk = Arc::clone(&aoc_session_backup);
         ui.on_aoc_save_profile(move |_monitor_id| {
-            let cfg = aoc_sav.lock().unwrap();
+            let cfg = aoc_sav.lock().unwrap_or_else(|e| e.into_inner());
             cfg.save();
-            *aoc_bk.lock().unwrap() = Some(cfg.active_profile().clone());
+            *aoc_bk.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(cfg.active_profile().cloned().unwrap_or_default());
         });
     }
 
     {
         let aoc_rst = Arc::clone(&aoc_state);
+        let aoc_bk = Arc::clone(&aoc_session_backup);
         let ddc_rst = Arc::clone(&ddc_engine);
         let ov_rst = Arc::clone(&overlay_engine);
         let uw_rst = ui.as_weak();
         ui.on_aoc_reset_all(move |monitor_id| {
-            let mid = monitor_id as usize;
+            let mid = monitor_id.max(0) as usize;
             ddc_rst.send_discrete_vcp(mid, aocvcp::COLOR_RESET, 1);
             ddc_rst.set_vcp_value(mid, aocvcp::BRIGHTNESS, 90, false);
             ddc_rst.set_vcp_value(mid, aocvcp::CONTRAST, 50, false);
             ddc_rst.send_discrete_vcp(mid, aocvcp::ECO_MODE, 0);
             ddc_rst.send_discrete_vcp(mid, aocvcp::DCR, 0);
+            ddc_rst.update_aoc_state(mid, |aoc| {
+                aoc.game_mode = 7;
+                aoc.shadow_control = 50;
+                aoc.game_color = 10;
+                aoc.dcb_mode = 0;
+                aoc.overdrive = 2;
+                aoc.gamma_mode = 0;
+                aoc.low_blue_mode = 0;
+                aoc.eco_mode = 0;
+                aoc.dcr_enabled = false;
+                aoc.frame_counter_pos = 0;
+                aoc.dial_point_enabled = false;
+                None
+            });
             ddc_rst.reset_monitor_software_lut(mid);
             let def = AocProfile::default();
             {
-                let mut cfg = aoc_rst.lock().unwrap();
+                let mut cfg = aoc_rst.lock().unwrap_or_else(|e| e.into_inner());
                 let cur = cfg.active_profile_mut();
                 let keep_id = cur.id.clone();
                 let keep_name = cur.name.clone();
                 *cur = def;
                 cur.id = keep_id;
                 cur.name = keep_name;
+                let cur_clone = cur.clone();
                 cfg.save();
+                *aoc_bk.lock().unwrap_or_else(|e| e.into_inner()) = Some(cur_clone);
             }
             if let Some(mut mon) = ddc_rst.get_cached_monitors().into_iter().find(|m| m.id == mid) {
                 mon.aoc.frame_counter_pos = 0;
@@ -2368,6 +2501,11 @@ fn main() {
                         if r.id == monitor_id {
                             r.brightness = 90;
                             r.contrast = 50;
+                            r.color_temp = 5;
+                            r.red_gain = 50;
+                            r.green_gain = 50;
+                            r.blue_gain = 50;
+                            r.sw_lut_enabled = false;
                             r.aoc_game_mode = 7;
                             r.aoc_shadow_control = 50;
                             r.aoc_game_color = 10;
@@ -2459,10 +2597,10 @@ fn main() {
         let ddc_st = Arc::clone(&ddc_engine);
         let uw_st = ui.as_weak();
         ui.on_aoc_set_setting(move |monitor_id, key, val| {
-            let mid = monitor_id as usize;
+            let mid = monitor_id.max(0) as usize;
             let k = key.as_str();
-            {
-                let mut cfg = aoc_st.lock().unwrap();
+            let cfg_snap = {
+                let mut cfg = aoc_st.lock().unwrap_or_else(|e| e.into_inner());
                 let p = cfg.active_profile_mut();
                 let gm = p.game_mode;
                 let slot = p.slot_mut(gm);
@@ -2480,57 +2618,83 @@ fn main() {
                     "gamma" => slot.gamma_mode = val,
                     _ => {}
                 }
-                cfg.save();
-            }
+                cfg.clone()
+            };
+            thread::spawn(move || {
+                cfg_snap.save();
+            });
 
-            if let Some(mut mon) = ddc_st.get_cached_monitors().into_iter().find(|m| m.id == mid) {
-                match k {
-                    "brightness" => ddc_st.set_vcp_value(mid, aocvcp::BRIGHTNESS, val.max(0) as u32, false),
-                    "contrast" => ddc_st.set_vcp_value(mid, aocvcp::CONTRAST, val.max(0) as u32, false),
-                    "color_temp" => ddc_st.send_discrete_vcp(mid, aocvcp::COLOR_PRESET, val.max(1) as u32),
-                    "red" => ddc_st.set_vcp_value(mid, aocvcp::RED_GAIN, val.max(0) as u32, false),
-                    "green" => ddc_st.set_vcp_value(mid, aocvcp::GREEN_GAIN, val.max(0) as u32, false),
-                    "blue" => ddc_st.set_vcp_value(mid, aocvcp::BLUE_GAIN, val.max(0) as u32, false),
-                    "shadow_control" => {
-                        mon.aoc.shadow_control = val;
-                        if mon.aoc.shadow_control_hw {
-                            ddc_st.set_vcp_value(mid, aocvcp::SHADOW_CONTROL, val.max(0) as u32, false);
-                        } else {
-                            ddc_st.update_software_lut(mid, aoc_vcp::build_lut_from_aoc_state(&mon.aoc));
+            match k {
+                "brightness" => ddc_st.set_vcp_value(mid, aocvcp::BRIGHTNESS, val.max(0) as u32, false),
+                "contrast" => ddc_st.set_vcp_value(mid, aocvcp::CONTRAST, val.max(0) as u32, false),
+                "color_temp" => ddc_st.send_discrete_vcp(mid, aocvcp::COLOR_PRESET, val.max(1) as u32),
+                "red" => ddc_st.set_vcp_value(mid, aocvcp::RED_GAIN, val.max(0) as u32, false),
+                "green" => ddc_st.set_vcp_value(mid, aocvcp::GREEN_GAIN, val.max(0) as u32, false),
+                "blue" => ddc_st.set_vcp_value(mid, aocvcp::BLUE_GAIN, val.max(0) as u32, false),
+                "shadow_control" | "game_color" | "dcb_mode" | "overdrive" | "gamma" => {
+                    let key_owned = k.to_string();
+                    let ddc_bg = Arc::clone(&ddc_st);
+                    thread::spawn(move || {
+                        let mut hw_vcp: Option<(u8, u32)> = None;
+                        ddc_bg.update_aoc_state(mid, |aoc| {
+                            let mut needs_lut = false;
+                            match key_owned.as_str() {
+                                "shadow_control" => {
+                                    aoc.shadow_control = val;
+                                    if aoc.shadow_control_hw {
+                                        hw_vcp = Some((aocvcp::SHADOW_CONTROL, val.max(0) as u32));
+                                    } else {
+                                        needs_lut = true;
+                                    }
+                                }
+                                "game_color" => {
+                                    aoc.game_color = val;
+                                    if aoc.game_color_hw {
+                                        hw_vcp = Some((aocvcp::SATURATION, (val * 5).clamp(0, 100) as u32));
+                                    } else {
+                                        needs_lut = true;
+                                    }
+                                }
+                                "dcb_mode" => {
+                                    aoc.dcb_mode = val;
+                                    if aoc.dcb_hw {
+                                        hw_vcp = Some((aocvcp::DCB_MODE, val.max(0) as u32));
+                                    } else {
+                                        needs_lut = true;
+                                    }
+                                }
+                                "overdrive" => {
+                                    aoc.overdrive = val;
+                                    if aoc.overdrive_hw {
+                                        hw_vcp = Some((aocvcp::OVERDRIVE, val.max(0) as u32));
+                                    }
+                                }
+                                "gamma" => {
+                                    aoc.gamma_mode = val;
+                                    if aoc.gamma_hw {
+                                        hw_vcp = Some((aocvcp::GAMMA, val.max(0) as u32));
+                                    } else {
+                                        needs_lut = true;
+                                    }
+                                }
+                                _ => {}
+                            }
+                            if needs_lut {
+                                Some(aoc_vcp::build_lut_from_aoc_state(aoc))
+                            } else {
+                                None
+                            }
+                        });
+                        if let Some((code, v)) = hw_vcp {
+                            if code == aocvcp::SHADOW_CONTROL || code == aocvcp::SATURATION {
+                                ddc_bg.set_vcp_value(mid, code, v, false);
+                            } else {
+                                ddc_bg.send_discrete_vcp(mid, code, v);
+                            }
                         }
-                    }
-                    "game_color" => {
-                        mon.aoc.game_color = val;
-                        if mon.aoc.game_color_hw {
-                            ddc_st.set_vcp_value(mid, aocvcp::SATURATION, (val * 5).clamp(0, 100) as u32, false);
-                        } else {
-                            ddc_st.update_software_lut(mid, aoc_vcp::build_lut_from_aoc_state(&mon.aoc));
-                        }
-                    }
-                    "dcb_mode" => {
-                        mon.aoc.dcb_mode = val;
-                        if mon.aoc.dcb_hw {
-                            ddc_st.send_discrete_vcp(mid, aocvcp::DCB_MODE, val.max(0) as u32);
-                        } else {
-                            ddc_st.update_software_lut(mid, aoc_vcp::build_lut_from_aoc_state(&mon.aoc));
-                        }
-                    }
-                    "overdrive" => {
-                        mon.aoc.overdrive = val;
-                        if mon.aoc.overdrive_hw {
-                            ddc_st.send_discrete_vcp(mid, aocvcp::OVERDRIVE, val.max(0) as u32);
-                        }
-                    }
-                    "gamma" => {
-                        mon.aoc.gamma_mode = val;
-                        if mon.aoc.gamma_hw {
-                            ddc_st.send_discrete_vcp(mid, aocvcp::GAMMA, val.max(0) as u32);
-                        } else {
-                            ddc_st.update_software_lut(mid, aoc_vcp::build_lut_from_aoc_state(&mon.aoc));
-                        }
-                    }
-                    _ => {}
+                    });
                 }
+                _ => {}
             }
 
             if let Some(u) = uw_st.upgrade() {
@@ -2566,20 +2730,28 @@ fn main() {
         let ddc_lb = Arc::clone(&ddc_engine);
         let uw_lb = ui.as_weak();
         ui.on_aoc_set_low_blue(move |monitor_id, mode| {
-            let mid = monitor_id as usize;
+            let mid = monitor_id.max(0) as usize;
             {
-                let mut cfg = aoc_lb.lock().unwrap();
+                let mut cfg = aoc_lb.lock().unwrap_or_else(|e| e.into_inner());
                 cfg.active_profile_mut().low_blue_mode = mode;
                 cfg.save();
             }
-            if let Some(mut mon) = ddc_lb.get_cached_monitors().into_iter().find(|m| m.id == mid) {
-                mon.aoc.low_blue_mode = mode;
-                if mon.aoc.low_blue_hw {
-                    ddc_lb.send_discrete_vcp(mid, aocvcp::LOW_BLUE, mode.max(0) as u32);
-                } else {
-                    ddc_lb.update_software_lut(mid, aoc_vcp::build_lut_from_aoc_state(&mon.aoc));
+            let ddc_bg = Arc::clone(&ddc_lb);
+            thread::spawn(move || {
+                let mut hw = false;
+                ddc_bg.update_aoc_state(mid, |aoc| {
+                    aoc.low_blue_mode = mode;
+                    hw = aoc.low_blue_hw;
+                    if hw {
+                        None
+                    } else {
+                        Some(aoc_vcp::build_lut_from_aoc_state(aoc))
+                    }
+                });
+                if hw {
+                    ddc_bg.send_discrete_vcp(mid, aocvcp::LOW_BLUE, mode.max(0) as u32);
                 }
-            }
+            });
             if let Some(u) = uw_lb.upgrade() {
                 let rc = u.get_monitors();
                 for i in 0..rc.row_count() {
@@ -2813,12 +2985,28 @@ fn main() {
         let uw_rst = ui.as_weak();
         ui.on_reset_gamevisual_mode(move |monitor_id| {
             let sync_all = uw_rst.upgrade().map(|u| u.get_sync_monitors()).unwrap_or(false);
-            let mid = monitor_id as usize;
+            let mid = monitor_id.max(0) as usize;
             ddc_rst.send_discrete_vcp(mid, avcp::COLOR_RESET, 1);
             ddc_rst.set_vcp_value(mid, avcp::BRIGHTNESS, 80, sync_all);
             ddc_rst.set_vcp_value(mid, avcp::CONTRAST, 75, sync_all);
             ddc_rst.set_vcp_value(mid, avcp::VIVID_PIXEL, 50, sync_all);
             ddc_rst.set_vcp_value(mid, avcp::SATURATION, 50, sync_all);
+            if let Some(u) = uw_rst.upgrade() {
+                let rc = u.get_monitors();
+                for i in 0..rc.row_count() {
+                    if let Some(mut row) = rc.row_data(i) {
+                        if sync_all || row.id == monitor_id {
+                            if row.brightness_sup { row.brightness = 80; }
+                            if row.contrast_sup { row.contrast = 75; }
+                            if row.sharpness_sup { row.sharpness = 50; }
+                            if row.is_asus { row.vivid_pixel = 50; }
+                            if row.saturation_sup { row.saturation = 50; }
+                            rc.set_row_data(i, row);
+                        }
+                    }
+                }
+                u.invoke_sync_current_values();
+            }
         });
     }
 
@@ -2827,10 +3015,10 @@ fn main() {
         let cmp_bk = Arc::clone(&compare_backup);
         let uw_cmp = ui.as_weak();
         ui.on_toggle_compare(move |monitor_id| {
-            let mid = monitor_id as usize;
+            let mid = monitor_id.max(0) as usize;
             let sync_all = uw_cmp.upgrade().map(|u| u.get_sync_monitors()).unwrap_or(false);
-            let mut bk_guard = cmp_bk.lock().unwrap();
-            if let Some(prev) = bk_guard.take() {
+            let mut bk_guard = cmp_bk.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(prev) = bk_guard.remove(&mid) {
                 ddc_cmp.set_vcp_value(mid, avcp::BRIGHTNESS, prev.brightness, sync_all);
                 ddc_cmp.set_vcp_value(mid, avcp::CONTRAST, prev.contrast, sync_all);
                 ddc_cmp.set_vcp_value(mid, avcp::SATURATION, prev.saturation, sync_all);
@@ -2839,10 +3027,27 @@ fn main() {
                 ddc_cmp.set_vcp_value(mid, avcp::BLUE_GAIN, prev.blue_gain, sync_all);
                 ddc_cmp.set_vcp_value(mid, avcp::VIVID_PIXEL, prev.vivid_pixel, sync_all);
                 if let Some(u) = uw_cmp.upgrade() {
+                    let rc = u.get_monitors();
+                    for i in 0..rc.row_count() {
+                        if let Some(mut row) = rc.row_data(i) {
+                            if sync_all || row.id == monitor_id {
+                                row.brightness = prev.brightness as i32;
+                                row.contrast = prev.contrast as i32;
+                                row.saturation = prev.saturation as i32;
+                                row.red_gain = prev.red_gain as i32;
+                                row.green_gain = prev.green_gain as i32;
+                                row.blue_gain = prev.blue_gain as i32;
+                                row.vivid_pixel = prev.vivid_pixel as i32;
+                                row.sharpness = prev.vivid_pixel as i32;
+                                rc.set_row_data(i, row);
+                            }
+                        }
+                    }
+                    u.invoke_sync_current_values();
                     u.set_compare_active(false);
                 }
             } else if let Some(cur) = ddc_cmp.get_cached_monitors().into_iter().find(|m| m.id == mid) {
-                *bk_guard = Some(DisplayProfileSnapshot {
+                bk_guard.insert(mid, DisplayProfileSnapshot {
                     profile_name: "Compare Backup".into(),
                     model: cur.name.clone(),
                     gamevisual_mode: cur.asus.gamevisual_mode,
@@ -2872,6 +3077,21 @@ fn main() {
                 ddc_cmp.set_vcp_value(mid, avcp::GREEN_GAIN, 50, sync_all);
                 ddc_cmp.set_vcp_value(mid, avcp::BLUE_GAIN, 50, sync_all);
                 if let Some(u) = uw_cmp.upgrade() {
+                    let rc = u.get_monitors();
+                    for i in 0..rc.row_count() {
+                        if let Some(mut row) = rc.row_data(i) {
+                            if sync_all || row.id == monitor_id {
+                                row.brightness = 50;
+                                row.contrast = 50;
+                                row.saturation = 50;
+                                row.red_gain = 50;
+                                row.green_gain = 50;
+                                row.blue_gain = 50;
+                                rc.set_row_data(i, row);
+                            }
+                        }
+                    }
+                    u.invoke_sync_current_values();
                     u.set_compare_active(true);
                 }
             }
@@ -2893,7 +3113,12 @@ fn main() {
                 ) {
                     if let Ok(raw) = std::fs::read_to_string(&path) {
                         if let Ok(snap) = serde_json::from_str::<DisplayProfileSnapshot>(&raw) {
-                            let mid = monitor_id as usize;
+                            let mid = monitor_id.max(0) as usize;
+                            let target = ddc_c.get_cached_monitors().into_iter().find(|m| m.id == mid);
+                            let od_vcp = target.as_ref().map(|m| m.asus.variable_od_vcp).unwrap_or(avcp::VARIABLE_OD);
+                            let bl_vcp = target.as_ref().map(|m| m.asus.blue_light_vcp).unwrap_or(avcp::BLUE_LIGHT_FILTER);
+                            let sb_vcp = target.as_ref().map(|m| m.asus.shadow_boost_vcp).unwrap_or(avcp::SHADOW_BOOST);
+
                             apply_gamevisual_mode(&ddc_c, mid, snap.gamevisual_mode, false, &dwc_c, &uw_c);
                             ddc_c.set_vcp_value(mid, avcp::BRIGHTNESS, snap.brightness, false);
                             ddc_c.set_vcp_value(mid, avcp::CONTRAST, snap.contrast, false);
@@ -2902,12 +3127,20 @@ fn main() {
                             ddc_c.set_vcp_value(mid, avcp::RED_GAIN, snap.red_gain, false);
                             ddc_c.set_vcp_value(mid, avcp::GREEN_GAIN, snap.green_gain, false);
                             ddc_c.set_vcp_value(mid, avcp::BLUE_GAIN, snap.blue_gain, false);
-                            ddc_c.send_discrete_vcp(mid, avcp::VARIABLE_OD, snap.variable_od);
-                            ddc_c.send_discrete_vcp(mid, avcp::BLUE_LIGHT_FILTER, snap.blue_light_filter);
+                            ddc_c.send_discrete_vcp(mid, od_vcp, snap.variable_od);
+                            ddc_c.send_discrete_vcp(mid, bl_vcp, snap.blue_light_filter);
                             ddc_c.send_discrete_vcp(mid, avcp::ELMB, snap.elmb);
-                            ddc_c.send_discrete_vcp(mid, avcp::SHADOW_BOOST, snap.shadow_boost);
+                            ddc_c.send_discrete_vcp(mid, sb_vcp, snap.shadow_boost);
                             ddc_c.send_discrete_vcp(mid, avcp::ASPECT_CONTROL, snap.aspect_control);
                             ddc_c.send_discrete_vcp(mid, avcp::COLOR_SPACE, snap.color_space);
+
+                            let updated = ddc_c.get_cached_monitors();
+                            let uw_ui = uw_c.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(u) = uw_ui.upgrade() {
+                                    push_monitors_to_ui(&u, &updated, false);
+                                }
+                            });
                         }
                     }
                 }
@@ -3230,56 +3463,24 @@ fn main() {
         });
     }
 
-    // MultiScreen Callbacks
-    {
-        let uw_ms = ui.as_weak();
-        ui.on_refresh_open_windows(move || {
-            push_open_windows_to_ui(uw_ms.clone());
-        });
-    }
-
-    {
-        let ddc_ms = Arc::clone(&ddc_engine);
-        ui.on_snap_window_zone(move |monitor_idx, hwnd_str, layout_id, zone_idx| {
-            if let Ok(hwnd) = hwnd_str.parse::<isize>() {
-                let mons = ddc_ms.get_cached_monitors();
-                let mon_id = mons
-                    .get(monitor_idx.max(0) as usize)
-                    .map(|m| m.id)
-                    .unwrap_or(0);
-                let (work, _) = win_system::get_monitor_rects(mon_id)
-                    .unwrap_or(([0, 0, 1920, 1040], [0, 0, 1920, 1080]));
-                let zones = win_system::compute_multiscreen_zones(work, layout_id.as_str());
-                if !zones.is_empty() {
-                    let target = zones[(zone_idx.max(0) as usize) % zones.len()];
-                    thread::spawn(move || {
-                        win_system::snap_window_to_rect(hwnd, target);
-                    });
-                }
-            }
-        });
-    }
-
     // Global Hotkey Service & Callbacks
     let hotkey_service = {
         let ddc_hk = Arc::clone(&ddc_engine);
         let dwc_hk = Arc::clone(&dwc_state);
         let ov_hk = Arc::clone(&overlay_engine);
         let tp_hk = Arc::clone(&timer_paused);
+        let sel_hk = Arc::clone(&selected_monitor_atomic);
         let uw_hk = ui.as_weak();
-        let initial_dwc = dwc_hk.lock().unwrap().clone();
+        let initial_dwc = dwc_hk.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let svc = Arc::new(GlobalHotkeyService::spawn(move |action| {
             let mons = ddc_hk.get_cached_monitors();
-            let active_idx = uw_hk
-                .upgrade()
-                .map(|u| u.get_selected_monitor_index().max(0) as usize)
-                .unwrap_or(0);
+            let active_idx = sel_hk.load(Ordering::Relaxed);
             let mon = mons.get(active_idx).or_else(|| mons.first()).cloned();
             let Some(mut mon) = mon else { return; };
             let mid = mon.id;
             match action.as_str() {
                 "brightness_up" => {
-                    let next = (mon.brightness.current + 10).min(mon.brightness.max.max(100));
+                    let next = mon.brightness.current.saturating_add(10).min(mon.brightness.max.max(100));
                     apply_gamevisual_setting_key(&ddc_hk, mid, "brightness", next as i32, false, &uw_hk);
                 }
                 "brightness_down" => {
@@ -3287,13 +3488,15 @@ fn main() {
                     apply_gamevisual_setting_key(&ddc_hk, mid, "brightness", next as i32, false, &uw_hk);
                 }
                 "cycle_gamevisual" => {
-                    let next = ((mon.asus.gamevisual_mode + 1) % 8).max(1);
-                    apply_gamevisual_mode(&ddc_hk, mid, next, false, &dwc_hk, &uw_hk);
+                    if mon.asus.is_asus {
+                        let next = (mon.asus.gamevisual_mode.max(0) % 9) + 1;
+                        apply_gamevisual_mode(&ddc_hk, mid, next, false, &dwc_hk, &uw_hk);
+                    }
                 }
                 "toggle_crosshair" => {
                     let next = if mon.asus.crosshair_style == 0 { 1 } else { 0 };
                     mon.asus.crosshair_style = next;
-                    let dwc = dwc_hk.lock().unwrap().clone();
+                    let dwc = dwc_hk.lock().unwrap_or_else(|e| e.into_inner()).clone();
                     if dwc.gameplus_delivery_mode != "overlay" && mon.asus.is_asus && mon.ddc_supported {
                         let vcp_val = mon.asus.crosshair_ui_to_vcp(next);
                         ddc_hk.send_discrete_vcp(mid, avcp::GAMEPLUS_CROSSHAIR, vcp_val);
@@ -3330,6 +3533,20 @@ fn main() {
                     let pos = opts.iter().position(|&v| v == mon.input_source.current).unwrap_or(0);
                     let next = opts[(pos + 1) % opts.len()];
                     ddc_hk.send_discrete_vcp(mid, avcp::INPUT_SOURCE, next);
+                    let uw_c = uw_hk.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(u) = uw_c.upgrade() {
+                            let rc = u.get_monitors();
+                            for i in 0..rc.row_count() {
+                                if let Some(mut r) = rc.row_data(i) {
+                                    if r.id as usize == mid {
+                                        r.input_source = next as i32;
+                                        rc.set_row_data(i, r);
+                                    }
+                                }
+                            }
+                        }
+                    });
                 }
                 "night_care" => {
                     let next = if mon.asus.blue_light_filter == 0 { 3 } else { 0 };
@@ -3394,93 +3611,7 @@ fn main() {
         });
     }
 
-    // App Tweaker Callbacks
-    {
-        let dwc_at = Arc::clone(&dwc_state);
-        let uw_at = ui.as_weak();
-        ui.on_toggle_app_tweaker(move |enabled| {
-            let mut cfg = dwc_at.lock().unwrap();
-            cfg.app_tweaker_enabled = enabled;
-            cfg.save();
-            if let Some(u) = uw_at.upgrade() {
-                sync_rules_to_ui(&u, &cfg);
-            }
-        });
-    }
-
-    {
-        let dwc_at = Arc::clone(&dwc_state);
-        let uw_at = ui.as_weak();
-        ui.on_add_app_rule(move |exe, name, mode, bright, bluelight, od, shadow| {
-            let exe_s = exe.trim().to_lowercase();
-            if exe_s.is_empty() {
-                return;
-            }
-            let mut cfg = dwc_at.lock().unwrap();
-            cfg.app_rules.retain(|r| !r.exe_name.eq_ignore_ascii_case(&exe_s));
-            cfg.app_rules.push(AppTweakerRule {
-                exe_name: exe_s.clone(),
-                display_name: if name.trim().is_empty() { exe_s } else { name.to_string() },
-                gamevisual_mode: mode,
-                brightness: bright,
-                blue_light: bluelight,
-                variable_od: od,
-                shadow_boost: shadow,
-                enabled: true,
-            });
-            cfg.save();
-            if let Some(u) = uw_at.upgrade() {
-                sync_rules_to_ui(&u, &cfg);
-            }
-        });
-    }
-
-    {
-        let dwc_at = Arc::clone(&dwc_state);
-        let uw_at = ui.as_weak();
-        ui.on_remove_app_rule(move |idx| {
-            let mut cfg = dwc_at.lock().unwrap();
-            let i = idx.max(0) as usize;
-            if i < cfg.app_rules.len() {
-                cfg.app_rules.remove(i);
-                cfg.save();
-                if let Some(u) = uw_at.upgrade() {
-                    sync_rules_to_ui(&u, &cfg);
-                }
-            }
-        });
-    }
-
-    {
-        let dwc_at = Arc::clone(&dwc_state);
-        let uw_at = ui.as_weak();
-        ui.on_toggle_app_rule(move |idx, enabled| {
-            let mut cfg = dwc_at.lock().unwrap();
-            let i = idx.max(0) as usize;
-            if let Some(r) = cfg.app_rules.get_mut(i) {
-                r.enabled = enabled;
-                cfg.save();
-                if let Some(u) = uw_at.upgrade() {
-                    sync_rules_to_ui(&u, &cfg);
-                }
-            }
-        });
-    }
-
-    // AI Visual & Assistente IA Callbacks
-    {
-        let dwc_ai = Arc::clone(&dwc_state);
-        let uw_ai = ui.as_weak();
-        ui.on_toggle_ai_visual(move |enabled| {
-            let mut cfg = dwc_ai.lock().unwrap();
-            cfg.ai_visual_enabled = enabled;
-            cfg.save();
-            if let Some(u) = uw_ai.upgrade() {
-                u.set_ai_visual_active(enabled);
-            }
-        });
-    }
-
+    // Night Care Schedule Callbacks
     {
         let dwc_ai = Arc::clone(&dwc_state);
         let uw_ai = ui.as_weak();
@@ -3509,108 +3640,7 @@ fn main() {
         });
     }
 
-    {
-        let ddc_ai = Arc::clone(&ddc_engine);
-        let dwc_ai = Arc::clone(&dwc_state);
-        let ov_ai = Arc::clone(&overlay_engine);
-        let tp_ai = Arc::clone(&timer_paused);
-        let uw_ai = ui.as_weak();
-        ui.on_run_ai_command(move |cmd_text| {
-            let actions = automation::parse_ai_command(cmd_text.as_str());
-            let Some(u) = uw_ai.upgrade() else { return; };
-            let Some(cm) = active_ui_monitor(&u) else { return; };
-            let mid = cm.id as usize;
-            let sync_all = u.get_sync_monitors();
-            if actions.is_empty() {
-                u.set_last_ai_feedback(SharedString::from(
-                    "Comando non riconosciuto. Prova es: 'FPS', 'luminosità 80', 'HDR on', 'barra automatica'.",
-                ));
-                return;
-            }
-            let mut feedback = Vec::new();
-            for act in actions {
-                match act {
-                    AiAction::SetBrightness(v) => {
-                        apply_gamevisual_setting_key(&ddc_ai, mid, "brightness", v as i32, sync_all, &uw_ai);
-                        feedback.push(format!("Luminosità -> {}%", v));
-                    }
-                    AiAction::SetContrast(v) => {
-                        apply_gamevisual_setting_key(&ddc_ai, mid, "contrast", v as i32, sync_all, &uw_ai);
-                        feedback.push(format!("Contrasto -> {}%", v));
-                    }
-                    AiAction::SetBlueLight(v) => {
-                        apply_gamevisual_setting_key(&ddc_ai, mid, "blue_light", v as i32, sync_all, &uw_ai);
-                        feedback.push(format!("Filtro luce blu -> Lv {}", v));
-                    }
-                    AiAction::SetGameVisual(m) => {
-                        apply_gamevisual_mode(&ddc_ai, mid, m, sync_all, &dwc_ai, &uw_ai);
-                        feedback.push(format!("GameVisual -> {}", GameVisualMode::from_index(m).label_it()));
-                    }
-                    AiAction::SetCrosshair(s) => {
-                        u.invoke_gp_set_crosshair(mid as i32, s as i32);
-                        let _ = (&ov_ai, &tp_ai);
-                        feedback.push(if s == 0 { "Mirino -> Off".into() } else { format!("Mirino -> Stile {}", s) });
-                    }
-                    AiAction::SetHdr(en) => {
-                        u.invoke_set_hdr_enabled(mid as i32, en);
-                        feedback.push(if en { "HDR -> Attivo".into() } else { "HDR -> Disattivato".into() });
-                    }
-                    AiAction::SetTaskbarAutohide(en) => {
-                        u.invoke_set_taskbar_autohide(en);
-                        feedback.push(if en { "Taskbar auto-hide -> ON".into() } else { "Taskbar auto-hide -> OFF".into() });
-                    }
-                    AiAction::SetDarkTheme(dark) => {
-                        u.invoke_set_windows_theme(!dark, !dark);
-                        feedback.push(if dark { "Tema Windows -> Scuro".into() } else { "Tema Windows -> Chiaro".into() });
-                    }
-                    AiAction::SetPowerSaving(ps) => {
-                        u.invoke_set_power_saving_mode(ps);
-                        feedback.push(if ps { "Alimentazione -> Risparmio".into() } else { "Alimentazione -> Standard".into() });
-                    }
-                    AiAction::SetInputSource(v) => {
-                        u.invoke_set_vcp(mid as i32, 96, v as i32);
-                        feedback.push(format!("Input VCP -> {}", v));
-                    }
-                    AiAction::SetVolume(v) => {
-                        u.invoke_set_vcp(mid as i32, 98, v as i32);
-                        feedback.push(format!("Volume -> {}", v));
-                    }
-                    AiAction::ResetMonitor => {
-                        u.invoke_reset_gamevisual_mode(mid as i32);
-                        feedback.push("Reset GameVisual avviato".into());
-                    }
-                }
-            }
-            u.set_last_ai_feedback(SharedString::from(feedback.join(" · ")));
-        });
-    }
-
-    // Impostazioni Applicazione Windows (Taskbar Auto-Hide, Windows/App Theme, Power Mode, Update Policy)
-    {
-        let uw_tb = ui.as_weak();
-        ui.on_set_taskbar_autohide(move |enabled| {
-            if let Some(u) = uw_tb.upgrade() {
-                u.set_taskbar_autohide(enabled);
-            }
-            thread::spawn(move || {
-                let _ = win_system::set_taskbar_autohide(enabled);
-            });
-        });
-    }
-
-    {
-        let uw_th = ui.as_weak();
-        ui.on_set_windows_theme(move |sys_light, apps_light| {
-            if let Some(u) = uw_th.upgrade() {
-                u.set_win_system_light(sys_light);
-                u.set_win_apps_light(apps_light);
-            }
-            thread::spawn(move || {
-                let _ = win_system::set_windows_theme(sys_light, apps_light);
-            });
-        });
-    }
-
+    // Power Mode & Update Policy
     {
         let dwc_ps = Arc::clone(&dwc_state);
         let uw_ps = ui.as_weak();
@@ -3718,10 +3748,9 @@ fn main() {
         let aoc_auto = Arc::clone(&aoc_state);
         let sd_auto = Arc::clone(&shutting_down);
         let wv_auto = Arc::clone(&window_visible);
+        let sel_auto = Arc::clone(&selected_monitor_atomic);
         let uw_auto = ui.as_weak();
         thread::spawn(move || {
-            let mut last_rule_key = String::new();
-            let mut last_ai_mode: i32 = -1;
             let mut last_night_active = false;
             let mut last_ext_bright: i32 = -1;
             let mut tick_count: u64 = 0;
@@ -3732,29 +3761,26 @@ fn main() {
                 }
                 tick_count = tick_count.wrapping_add(1);
 
-                // 1. Sync bidirezionale OS / Windows (Night Light, Taskbar, Theme, DisplayConfig, WMI)
+                // 1. Sync bidirezionale OS / Windows (Night Light, DisplayConfig, WMI)
                 let nl = win_display::get_windows_night_light();
-                let tb = win_system::get_taskbar_autohide();
-                let th = win_system::get_windows_theme();
                 let os_updated = ddc_auto.sync_os_display_state();
                 {
                     let uw_s = uw_auto.clone();
+                    let sel_s = Arc::clone(&sel_auto);
+                    let wv_s = Arc::clone(&wv_auto);
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(u) = uw_s.upgrade() {
+                            sel_s.store(u.get_selected_monitor_index().max(0) as usize, Ordering::Relaxed);
+                            if let Some(hwnd) = get_slint_hwnd(&u) {
+                                use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
+                                let vis = unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 };
+                                wv_s.store(vis, Ordering::Relaxed);
+                            }
                             if u.get_night_light_enabled() != nl.enabled {
                                 u.set_night_light_enabled(nl.enabled);
                             }
                             if u.get_night_light_strength() != nl.strength_pct {
                                 u.set_night_light_strength(nl.strength_pct);
-                            }
-                            if u.get_taskbar_autohide() != tb {
-                                u.set_taskbar_autohide(tb);
-                            }
-                            if u.get_win_system_light() != th.system_light {
-                                u.set_win_system_light(th.system_light);
-                            }
-                            if u.get_win_apps_light() != th.apps_light {
-                                u.set_win_apps_light(th.apps_light);
                             }
                             if let Some(list) = os_updated {
                                 push_monitors_to_ui(&u, &list, false);
@@ -3763,7 +3789,7 @@ fn main() {
                     });
                 }
 
-                let cfg = dwc_auto.lock().unwrap().clone();
+                let cfg = dwc_auto.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 if cfg.power_saving_mode {
                     continue;
                 }
@@ -3775,25 +3801,27 @@ fn main() {
 
                 // 2. Sync bidirezionale DDC/CI su monitor esterno selezionato (SOLO se finestra visibile, ogni ~3s)
                 if wv_auto.load(Ordering::Relaxed) && tick_count % 2 == 0 {
-                    let sel_id = mons.first().map(|m| m.id).unwrap_or(0);
-                    // Se possibile legge l'id del monitor attivo, altrimenti il primo esterno DDC
+                    let active_idx = sel_auto.load(Ordering::Relaxed);
                     let target_ext = mons
-                        .iter()
-                        .find(|m| !m.is_internal_wmi && m.ddc_supported)
+                        .get(active_idx)
+                        .filter(|m| !m.is_internal_wmi && m.ddc_supported)
+                        .or_else(|| mons.iter().find(|m| !m.is_internal_wmi && m.ddc_supported))
                         .map(|m| m.id)
-                        .unwrap_or(sel_id);
-                    if let Some(updated) = ddc_auto.sync_external_monitor_live(target_ext) {
-                        let uw_c = uw_auto.clone();
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(u) = uw_c.upgrade() {
-                                push_monitors_to_ui(&u, &updated, false);
-                            }
-                        });
+                        .unwrap_or(0);
+                    if target_ext > 0 {
+                        if let Some(updated) = ddc_auto.sync_external_monitor_live(target_ext) {
+                            let uw_c = uw_auto.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(u) = uw_c.upgrade() {
+                                    push_monitors_to_ui(&u, &updated, false);
+                                }
+                            });
+                        }
                     }
                 }
 
                 // 3. Profilo di Luminosità Esteso AOC (applicato SOLO ai monitor AOC!)
-                let aoc_cfg = aoc_auto.lock().unwrap().clone();
+                let aoc_cfg = aoc_auto.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 if aoc_cfg.extended_brightness_enabled {
                     let h = automation::current_local_hour() as u32;
                     let target_b = if h >= aoc_cfg.night_hour || h < 7 {
@@ -3818,7 +3846,7 @@ fn main() {
                     last_ext_bright = -1;
                 }
 
-                // 4. App Tweaker / AI Visual / Night Care (target preferenziale: primo monitor esterno ASUS/DDC, altrimenti primario)
+                // 4. Night Care Schedule (solo su monitor ASUS/compatibili; MAI VCP proprietari ASUS su altri brand)
                 let Some(mon) = mons
                     .iter()
                     .find(|m| m.asus.is_asus)
@@ -3828,59 +3856,9 @@ fn main() {
                     continue;
                 };
                 let mid = mon.id;
+                let is_asus = mon.asus.is_asus;
 
-                let fg = win_system::get_foreground_app();
-                let mut matched_rule = false;
-
-                if cfg.app_tweaker_enabled {
-                    if let Some((ref exe, ref title)) = fg {
-                        if let Some(rule) = cfg.app_rules.iter().find(|r| r.enabled && r.exe_name.eq_ignore_ascii_case(exe)) {
-                            matched_rule = true;
-                            if last_rule_key != *exe {
-                                last_rule_key = exe.clone();
-                                if rule.gamevisual_mode >= 0 {
-                                    apply_gamevisual_mode(&ddc_auto, mid, rule.gamevisual_mode, false, &dwc_auto, &uw_auto);
-                                }
-                                if rule.brightness >= 0 {
-                                    apply_gamevisual_setting_key(&ddc_auto, mid, "brightness", rule.brightness, false, &uw_auto);
-                                }
-                                if rule.blue_light >= 0 {
-                                    apply_gamevisual_setting_key(&ddc_auto, mid, "blue_light", rule.blue_light, false, &uw_auto);
-                                }
-                                if rule.variable_od >= 0 {
-                                    apply_gamevisual_setting_key(&ddc_auto, mid, "variable_od", rule.variable_od, false, &uw_auto);
-                                }
-                                if rule.shadow_boost >= 0 {
-                                    apply_gamevisual_setting_key(&ddc_auto, mid, "shadow_boost", rule.shadow_boost, false, &uw_auto);
-                                }
-                            }
-                        } else if !last_rule_key.is_empty() {
-                            last_rule_key.clear();
-                            let _ = title;
-                        }
-                    }
-                }
-
-                if !matched_rule && (cfg.ai_visual_enabled || mon.asus.gamevisual_mode == 0) {
-                    let (exe_s, title_s) = fg.as_ref().map(|(e, t)| (e.as_str(), t.as_str())).unwrap_or(("", ""));
-                    let (luma, dark_pct, sat) = automation::sample_screen_metrics();
-                    let metrics = automation::classify_ai_scene(exe_s, title_s, luma, dark_pct, sat);
-                    let uw_c = uw_auto.clone();
-                    let scene = metrics.detected_scene.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(u) = uw_c.upgrade() {
-                            u.set_ai_detected_scene(SharedString::from(scene.as_str()));
-                            u.set_ai_avg_luma(metrics.avg_luma as i32);
-                            u.set_ai_dark_pct(metrics.dark_pixel_pct as i32);
-                        }
-                    });
-                    if metrics.recommended_mode != last_ai_mode {
-                        last_ai_mode = metrics.recommended_mode;
-                        apply_gamevisual_mode(&ddc_auto, mid, metrics.recommended_mode, false, &dwc_auto, &uw_auto);
-                    }
-                }
-
-                if cfg.ai_night_schedule {
+                if cfg.ai_night_schedule && is_asus {
                     let hour = automation::current_local_hour();
                     let night_now = automation::is_night_care_hour(
                         hour,
@@ -3922,21 +3900,29 @@ fn main() {
     {
         let ddc_init = Arc::clone(&ddc_engine);
         let uw_init = ui.as_weak();
-        let auto_upd = settings_state.lock().unwrap().auto_check_updates
-            || dwc_state.lock().unwrap().update_policy == "auto";
-        let order = settings_state.lock().unwrap().monitor_order.clone();
+        let auto_upd = settings_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .auto_check_updates;
+        let order = settings_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .monitor_order
+            .clone();
         let dl_init = Arc::clone(&latest_download_url);
+        let chk_init = Arc::clone(&update_checking);
 
         thread::spawn(move || {
             run_two_phase_scan(&ddc_init, &order, &uw_init);
 
-            if auto_upd {
+            if auto_upd && !chk_init.swap(true, Ordering::SeqCst) {
                 let res = updater::check_for_updates();
-                *dl_init.lock().unwrap() = Some((
+                *dl_init.lock().unwrap_or_else(|e| e.into_inner()) = Some((
                     res.download_url.clone(),
                     res.html_url.clone(),
                     res.download_size,
                 ));
+                chk_init.store(false, Ordering::SeqCst);
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(u) = uw_init.upgrade() {
                         u.set_update_available(res.update_available);

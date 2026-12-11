@@ -285,15 +285,50 @@ pub fn set_display_mode(gdi_device: &str, width: u32, height: u32, hz: u32) -> R
     }
 }
 
+pub(crate) fn query_active_display_paths() -> Option<Vec<DISPLAYCONFIG_PATH_INFO>> {
+    const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+    unsafe {
+        for _ in 0..4 {
+            let mut num_paths: u32 = 0;
+            let mut num_modes: u32 = 0;
+            if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut num_paths, &mut num_modes) != 0 {
+                return None;
+            }
+            if num_paths == 0 {
+                return Some(Vec::new());
+            }
+            let mut paths: Vec<DISPLAYCONFIG_PATH_INFO> = vec![std::mem::zeroed(); num_paths as usize];
+            let mut modes: Vec<DISPLAYCONFIG_MODE_INFO> = vec![std::mem::zeroed(); num_modes as usize];
+            let rc = QueryDisplayConfig(
+                QDC_ONLY_ACTIVE_PATHS,
+                &mut num_paths,
+                paths.as_mut_ptr(),
+                &mut num_modes,
+                modes.as_mut_ptr(),
+                std::ptr::null_mut(),
+            );
+            if rc == 0 {
+                paths.truncate(num_paths as usize);
+                return Some(paths);
+            }
+            if rc != ERROR_INSUFFICIENT_BUFFER {
+                return None;
+            }
+        }
+    }
+    None
+}
+
 pub fn set_orientation(gdi_device: &str, degrees: u32) -> Result<(), String> {
     if gdi_device.is_empty() {
         return Err("Dispositivo GDI non valido".to_string());
     }
     let target_orient: u32 = match degrees {
+        0 => 0,
         90 => 1,
         180 => 2,
         270 => 3,
-        _ => 0,
+        _ => return Err(format!("Orientamento non valido: {}°", degrees)),
     };
 
     let dev_w = utf16_z(gdi_device);
@@ -356,27 +391,10 @@ pub fn query_dpi_scale(gdi_device: &str) -> (u32, Vec<u32>) {
     if gdi_device.is_empty() {
         return (100, vec![100, 125, 150, 175]);
     }
+    let Some(paths) = query_active_display_paths() else {
+        return (100, vec![100, 125, 150, 175]);
+    };
     unsafe {
-        let mut num_paths: u32 = 0;
-        let mut num_modes: u32 = 0;
-        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut num_paths, &mut num_modes) != 0 {
-            return (100, vec![100, 125, 150, 175]);
-        }
-        let mut paths: Vec<DISPLAYCONFIG_PATH_INFO> = vec![std::mem::zeroed(); num_paths as usize];
-        let mut modes: Vec<DISPLAYCONFIG_MODE_INFO> = vec![std::mem::zeroed(); num_modes as usize];
-        if QueryDisplayConfig(
-            QDC_ONLY_ACTIVE_PATHS,
-            &mut num_paths,
-            paths.as_mut_ptr(),
-            &mut num_modes,
-            modes.as_mut_ptr(),
-            std::ptr::null_mut(),
-        ) != 0
-        {
-            return (100, vec![100, 125, 150, 175]);
-        }
-        paths.truncate(num_paths as usize);
-
         for path in paths {
             let mut src: DISPLAYCONFIG_SOURCE_DEVICE_NAME = std::mem::zeroed();
             src.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
@@ -398,7 +416,7 @@ pub fn query_dpi_scale(gdi_device: &str) -> (u32, Vec<u32>) {
             if DisplayConfigGetDeviceInfo(&mut pkt.header) == 0 {
                 let min_r = pkt.min_scale_rel;
                 let max_r = pkt.max_scale_rel.max(min_r);
-                let zero_idx = (-min_r).clamp(0, (DPI_SCALE_TABLE.len() as i32) - 1);
+                let zero_idx = min_r.saturating_neg().clamp(0, (DPI_SCALE_TABLE.len() as i32) - 1);
                 let cur_idx = (zero_idx + pkt.cur_scale_rel).clamp(0, (DPI_SCALE_TABLE.len() as i32) - 1) as usize;
                 let cur_pct = DPI_SCALE_TABLE[cur_idx];
 
@@ -406,7 +424,7 @@ pub fn query_dpi_scale(gdi_device: &str) -> (u32, Vec<u32>) {
                 for rel in min_r..=max_r {
                     let idx = (zero_idx + rel).clamp(0, (DPI_SCALE_TABLE.len() as i32) - 1) as usize;
                     let pct = DPI_SCALE_TABLE[idx];
-                    if pct <= 250 && !avail.contains(&pct) {
+                    if pct <= 500 && !avail.contains(&pct) {
                         avail.push(pct);
                     }
                 }
@@ -424,27 +442,11 @@ pub fn set_dpi_scale(gdi_device: &str, target_pct: u32) -> Result<(), String> {
     if gdi_device.is_empty() {
         return Err("Dispositivo GDI non valido".to_string());
     }
+    let Some(target_pos) = DPI_SCALE_TABLE.iter().position(|&p| p == target_pct) else {
+        return Err(format!("Scala DPI non supportata: {}%", target_pct));
+    };
+    let paths = query_active_display_paths().ok_or_else(|| "QueryDisplayConfig fallita".to_string())?;
     unsafe {
-        let mut num_paths: u32 = 0;
-        let mut num_modes: u32 = 0;
-        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut num_paths, &mut num_modes) != 0 {
-            return Err("GetDisplayConfigBufferSizes fallita".to_string());
-        }
-        let mut paths: Vec<DISPLAYCONFIG_PATH_INFO> = vec![std::mem::zeroed(); num_paths as usize];
-        let mut modes: Vec<DISPLAYCONFIG_MODE_INFO> = vec![std::mem::zeroed(); num_modes as usize];
-        if QueryDisplayConfig(
-            QDC_ONLY_ACTIVE_PATHS,
-            &mut num_paths,
-            paths.as_mut_ptr(),
-            &mut num_modes,
-            modes.as_mut_ptr(),
-            std::ptr::null_mut(),
-        ) != 0
-        {
-            return Err("QueryDisplayConfig fallita".to_string());
-        }
-        paths.truncate(num_paths as usize);
-
         for path in paths {
             let mut src: DISPLAYCONFIG_SOURCE_DEVICE_NAME = std::mem::zeroed();
             src.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
@@ -467,11 +469,8 @@ pub fn set_dpi_scale(gdi_device: &str, target_pct: u32) -> Result<(), String> {
                 return Err("Lettura scala DPI fallita".to_string());
             }
 
-            let zero_idx = (-get_pkt.min_scale_rel).clamp(0, (DPI_SCALE_TABLE.len() as i32) - 1);
-            let target_idx = DPI_SCALE_TABLE
-                .iter()
-                .position(|&p| p == target_pct)
-                .unwrap_or(zero_idx as usize) as i32;
+            let zero_idx = get_pkt.min_scale_rel.saturating_neg().clamp(0, (DPI_SCALE_TABLE.len() as i32) - 1);
+            let target_idx = target_pos as i32;
             let rel = (target_idx - zero_idx).clamp(get_pkt.min_scale_rel, get_pkt.max_scale_rel);
 
             let mut set_pkt: DisplayConfigSourceDpiScaleSet = std::mem::zeroed();
@@ -666,11 +665,12 @@ pub fn get_windows_night_light() -> NightLightState {
 }
 
 pub fn set_windows_night_light(enabled: bool, strength_pct: i32) -> Result<(), String> {
-    if let Some(cur_state) = read_reg_binary(NL_STATE_SUBKEY, "Data") {
-        if let Some(next) = build_night_light_state_bytes(&cur_state, enabled) {
-            write_reg_binary(NL_STATE_SUBKEY, "Data", &next)?;
-        }
-    }
+    let cur_state = read_reg_binary(NL_STATE_SUBKEY, "Data")
+        .ok_or_else(|| "Registro Night Light State non disponibile".to_string())?;
+    let next_state = build_night_light_state_bytes(&cur_state, enabled)
+        .ok_or_else(|| "Formato Night Light State non valido".to_string())?;
+    write_reg_binary(NL_STATE_SUBKEY, "Data", &next_state)?;
+
     if let Some(cur_set) = read_reg_binary(NL_SETTINGS_SUBKEY, "Data") {
         if let Some(next) = build_night_light_strength_bytes(&cur_set, strength_pct) {
             write_reg_binary(NL_SETTINGS_SUBKEY, "Data", &next)?;
@@ -681,28 +681,10 @@ pub fn set_windows_night_light(enabled: bool, strength_pct: i32) -> Result<(), S
 
 pub fn query_hdr_map() -> HashMap<String, (bool, bool)> {
     let mut map = HashMap::new();
+    let Some(paths) = query_active_display_paths() else {
+        return map;
+    };
     unsafe {
-        let mut num_paths: u32 = 0;
-        let mut num_modes: u32 = 0;
-        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut num_paths, &mut num_modes) != 0 {
-            return map;
-        }
-
-        let mut paths: Vec<DISPLAYCONFIG_PATH_INFO> = vec![std::mem::zeroed(); num_paths as usize];
-        let mut modes: Vec<DISPLAYCONFIG_MODE_INFO> = vec![std::mem::zeroed(); num_modes as usize];
-        if QueryDisplayConfig(
-            QDC_ONLY_ACTIVE_PATHS,
-            &mut num_paths,
-            paths.as_mut_ptr(),
-            &mut num_modes,
-            modes.as_mut_ptr(),
-            std::ptr::null_mut(),
-        ) != 0
-        {
-            return map;
-        }
-        paths.truncate(num_paths as usize);
-
         for path in paths {
             let mut src: DISPLAYCONFIG_SOURCE_DEVICE_NAME = std::mem::zeroed();
             src.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
@@ -737,28 +719,8 @@ pub fn set_hdr_enabled(gdi_device: &str, enabled: bool) -> Result<(), String> {
     if gdi_device.is_empty() {
         return Err("Dispositivo GDI non valido".to_string());
     }
+    let paths = query_active_display_paths().ok_or_else(|| "QueryDisplayConfig fallita".to_string())?;
     unsafe {
-        let mut num_paths: u32 = 0;
-        let mut num_modes: u32 = 0;
-        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut num_paths, &mut num_modes) != 0 {
-            return Err("GetDisplayConfigBufferSizes fallita".to_string());
-        }
-
-        let mut paths: Vec<DISPLAYCONFIG_PATH_INFO> = vec![std::mem::zeroed(); num_paths as usize];
-        let mut modes: Vec<DISPLAYCONFIG_MODE_INFO> = vec![std::mem::zeroed(); num_modes as usize];
-        if QueryDisplayConfig(
-            QDC_ONLY_ACTIVE_PATHS,
-            &mut num_paths,
-            paths.as_mut_ptr(),
-            &mut num_modes,
-            modes.as_mut_ptr(),
-            std::ptr::null_mut(),
-        ) != 0
-        {
-            return Err("QueryDisplayConfig fallita".to_string());
-        }
-        paths.truncate(num_paths as usize);
-
         for path in paths {
             let mut src: DISPLAYCONFIG_SOURCE_DEVICE_NAME = std::mem::zeroed();
             src.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
@@ -946,5 +908,12 @@ mod tests {
         assert!(pct > 25 && pct < 50);
         let updated = build_night_light_strength_bytes(&real_settings, 80).unwrap();
         assert!((parse_night_light_strength_bytes(&updated) - 80).abs() <= 1);
+    }
+
+    #[test]
+    fn invalid_night_light_and_orientation_inputs_return_err() {
+        assert!(build_night_light_state_bytes(&[0u8; 5], true).is_none());
+        assert!(build_night_light_strength_bytes(&[0u8; 8], 50).is_none());
+        assert!(set_orientation(r"\\.\DISPLAY999", 45).is_err());
     }
 }

@@ -161,7 +161,7 @@ impl Default for AocMonitorState {
 
 impl AocMonitorState {
     pub fn eco_ui_to_vcp(&self, ui_idx: i32) -> u32 {
-        match ui_idx {
+        let default_val = match ui_idx {
             0 => 0x00,
             1 => 0x0B,
             2 => 0x0C,
@@ -171,7 +171,17 @@ impl AocMonitorState {
             6 => 0x10,
             7 => 0x11,
             _ => 0x00,
+        };
+        if self.eco_vcp_values.is_empty() {
+            return default_val;
         }
+        if self.eco_vcp_values.contains(&default_val) {
+            return default_val;
+        }
+        self.eco_vcp_values
+            .get(ui_idx.max(0) as usize)
+            .copied()
+            .unwrap_or(default_val)
     }
 
     pub fn eco_vcp_to_ui(vcp_val: u32) -> i32 {
@@ -262,25 +272,28 @@ pub fn resolve_aoc_state(
     let b_up = brand.to_uppercase();
     let m_up = model_name.to_uppercase();
     let caps_low = caps_raw.to_lowercase();
+    let brand_known_other =
+        !b_up.is_empty() && !b_up.contains("AOC") && b_up != "DISPLAY" && b_up != "GENERIC";
 
     state.is_aoc = b_up.contains("AOC")
         || m_up.contains("AOC")
-        || m_up.contains("24G")
-        || m_up.contains("27G")
-        || m_up.contains("Q27G")
-        || m_up.contains("AG2")
-        || m_up.contains("AG3")
-        || caps_low.contains("model(c24g")
-        || caps_low.contains("model(24g")
-        || caps_low.contains("model(27g")
-        || caps_low.contains("model(ag");
+        || (!brand_known_other
+            && (m_up.contains("24G")
+                || m_up.contains("27G")
+                || m_up.contains("Q27G")
+                || m_up.contains("AG2")
+                || m_up.contains("AG3")
+                || caps_low.contains("model(c24g")
+                || caps_low.contains("model(24g")
+                || caps_low.contains("model(27g")
+                || caps_low.contains("model(ag")));
 
     state.serial_number = serial_number.trim().to_string();
 
     if let Some(idx) = caps_low.find("model(") {
-        let rest = &caps_raw[idx + 6..];
+        let rest = &caps_low[idx + 6..];
         if let Some(end) = rest.find(')') {
-            state.model_desc = rest[..end].trim().to_string();
+            state.model_desc = rest[..end].trim().to_uppercase();
         }
     }
     if state.model_desc.is_empty() {
@@ -356,6 +369,14 @@ pub fn resolve_aoc_state(
         }
     }
 
+    // Dial Point (0xF8)
+    if let Some((_, cur, max, _)) = find(vcp::DIAL_POINT) {
+        if *max >= 1 {
+            state.dial_point_hw = true;
+            state.dial_point_enabled = *cur > 0;
+        }
+    }
+
     // Audio Mute (0x8D)
     if let Some((_, cur, _, _)) = find(vcp::AUDIO_MUTE) {
         state.audio_mute_hw = true;
@@ -405,8 +426,8 @@ pub fn resolve_aoc_state(
     }
 
     // Light FX & USB Charge detection (AGON series only)
-    state.light_fx_supported = m_up.contains("AG") || m_up.contains("AGON");
-    state.usb_charge_supported = caps_low.contains("usb");
+    state.light_fx_supported = state.is_aoc && (m_up.contains("AG") || m_up.contains("AGON"));
+    state.usb_charge_supported = state.is_aoc && caps_low.contains("usb");
 
     state
 }
@@ -654,14 +675,17 @@ impl AocConfig {
         }
     }
 
-    pub fn active_profile(&self) -> &AocProfile {
+    pub fn active_profile(&self) -> Option<&AocProfile> {
         self.profiles
             .iter()
             .find(|p| p.id == self.active_profile_id)
-            .unwrap_or(&self.profiles[0])
+            .or_else(|| self.profiles.first())
     }
 
     pub fn active_profile_mut(&mut self) -> &mut AocProfile {
+        if self.profiles.is_empty() {
+            self.profiles.push(AocProfile::default());
+        }
         let idx = self
             .profiles
             .iter()
@@ -714,5 +738,31 @@ mod tests {
         assert_eq!(lut.warmth, 52);
         assert_eq!(lut.gamma_pct, 109);
         assert_eq!(lut.shadow_control, 75);
+    }
+
+    #[test]
+    fn lg_and_msi_are_not_detected_as_aoc_and_profiles_handle_empty_and_non_ascii_caps() {
+        let lg = resolve_aoc_state("LG", "LG UltraGear 27GP850", "", "", &[], false);
+        assert!(!lg.is_aoc);
+        assert!(!lg.light_fx_supported);
+
+        let msi = resolve_aoc_state("MSI", "MSI MAG274QRF", "", "", &[], false);
+        assert!(!msi.is_aoc);
+
+        let non_ascii = resolve_aoc_state(
+            "AOC",
+            "AOC Q27G2",
+            "123",
+            "(model(Q27G2—é)vcp(10 12))",
+            &[],
+            false,
+        );
+        assert!(non_ascii.is_aoc);
+
+        let mut cfg = AocConfig::default();
+        cfg.profiles.clear();
+        assert!(cfg.active_profile().is_none());
+        let p = cfg.active_profile_mut();
+        assert_eq!(p.name, "PROFILE1");
     }
 }
