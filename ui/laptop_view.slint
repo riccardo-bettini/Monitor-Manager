@@ -133,9 +133,10 @@ component NativeSlider inherits Rectangle {
                 }
                 scroll-event(ev) => {
                     if (root.enabled) {
+                        let wstep = safe-max >= 20 ? 2 : 1;
                         let d = ev.delta-y != 0px
-                            ? (ev.delta-y > 0px ? 2 : -2)
-                            : (ev.delta-x > 0px ? 2 : (ev.delta-x < 0px ? -2 : 0));
+                            ? (ev.delta-y > 0px ? wstep : -wstep)
+                            : (ev.delta-x > 0px ? wstep : (ev.delta-x < 0px ? -wstep : 0));
                         if (d != 0) {
                             let nv = Math.max(0, Math.min(safe-max, clamped + d));
                             if (nv != clamped) {

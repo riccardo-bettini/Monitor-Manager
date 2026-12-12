@@ -23,6 +23,7 @@ import { NativeDisplayView } from "laptop_view.slint";
 import { WindowsSettingsView } from "windows_view.slint";
 import { ParamActionBar } from "param_action_bar.slint";
 import { UnifiedDashboardView } from "dashboard_view.slint";
+import { MonitorAdvancedView } from "advanced_view.slint";
 
 export {
     UiVcpOption,
@@ -450,9 +451,10 @@ component NeonSlider inherits Rectangle {
             scroll-event(ev) => {
                 if (root.enabled) {
                     fs.focus();
+                    let wstep = (root.maximum - root.minimum) >= 20 ? 2 : 1;
                     let d = ev.delta-y != 0px
-                        ? (ev.delta-y > 0px ? 2 : -2)
-                        : (ev.delta-x > 0px ? 2 : (ev.delta-x < 0px ? -2 : 0));
+                        ? (ev.delta-y > 0px ? wstep : -wstep)
+                        : (ev.delta-x > 0px ? wstep : (ev.delta-x < 0px ? -wstep : 0));
                     if (d != 0) {
                         root.step-by(d);
                     }
@@ -1140,9 +1142,6 @@ export component AppWindow inherits Window {
     // "all" | "gaming" | "image" | "color" | "audio_input" | "system" | "raw"
     in-out property <string> dashboard-vcp-tab: "all";
     // Collapsible "Impostazioni avanzate" section at bottom of dashboard
-    in-out property <bool> dashboard-advanced-open: false;
-    // "general" | "appearance" | "hardware" | "updates"
-    in-out property <string> settings-tab: "general";
     // Flag anteprima / modifiche non salvate per il monitor selezionato
     in-out property <UiPendingFlags> pending-flags;
     // Stile mirino preferito (1..=6) per attivazione rapida / hotkey Ctrl+Alt+X
@@ -1197,10 +1196,10 @@ export component AppWindow inherits Window {
     in-out property <bool> window-maximized: false;
 
     // Stato Auto-Updater GitHub
-    in-out property <string> app-version: "1.27";
+    in-out property <string> app-version: "1.29";
     in-out property <string> update-status-text: "Monitor Manager v\{root.app-version} (Universal Monitor Suite, ASUS TUF/ROG, AOC G-Menu & Native Laptop)";
     in-out property <bool> update-available: false;
-    in-out property <string> latest-version: "1.27";
+    in-out property <string> latest-version: "1.29";
     property <color> accent-fg: (root.accent-palette == "cyan" || root.accent-palette == "emerald" || root.accent-palette == "amber") ? #11141a : #ffffff;
     in-out property <bool> update-checking: false;
     in-out property <bool> update-downloading: false;
@@ -1410,6 +1409,13 @@ export component AppWindow inherits Window {
             } else {
                 root.active-view = "dashboard";
             }
+        } else if (root.active-view == "advanced"
+            && !(root.current-monitor.sharpness-sup || root.current-monitor.saturation-sup
+                || root.current-monitor.rgb-sup || root.current-monitor.color-temp-sup
+                || root.current-monitor.discovered-vcps.length > 0
+                || root.current-monitor.is-asus || root.current-monitor.is-aoc
+                || root.current-monitor.sw-lut-enabled)) {
+            root.active-view = "dashboard";
         } else if ((root.active-view == "gamevisual" || root.active-view == "gameplus") && !root.current-monitor.is-asus) {
             if (root.current-monitor.is-aoc) {
                 root.active-view = "aoc_gamemode";
@@ -1631,7 +1637,12 @@ export component AppWindow inherits Window {
                                     && root.active-view != "reorder"
                                     && root.active-view != "hotkeys"
                             && root.active-view != "windows";
-                                property <int> sub-item-count: mon.is-aoc ? 2 : (mon.is-asus ? 2 : 1);
+                                property <bool> has-advanced: mon.sharpness-sup || mon.saturation-sup
+                                    || mon.rgb-sup || mon.color-temp-sup
+                                    || mon.discovered-vcps.length > 0
+                                    || mon.is-asus || mon.is-aoc || mon.sw-lut-enabled;
+                                property <int> sub-item-count: 1 + (mon.is-aoc ? 1 : (mon.is-asus ? 1 : 0)) + (has-advanced ? 1 : 0);
+                                property <length> sub-item-h: root.is-compact ? 32px : 36px;
 
                                 mon-card := Rectangle {
                                     height: 44px;
@@ -1645,9 +1656,6 @@ export component AppWindow inherits Window {
                                         clicked => {
                                             root.revert-all-pending();
                                             let same = root.selected-monitor-index == idx;
-                                            if (!same) {
-                                                root.dashboard-advanced-open = false;
-                                            }
                                             root.selected-monitor-index = idx;
                                             root.sync-current-values();
                                             if (same && root.active-view != "dashboard") {
@@ -1716,7 +1724,7 @@ export component AppWindow inherits Window {
                                 // --- SOTTO-ELENCO ACCORDION DINAMICO PER MONITOR (Dashboard, Profili, Suite Brand/OS) ---
                                 accordion-box := Rectangle {
                                     clip: true;
-                                    height: mon-entry.is-mon-active ? (mon-entry.sub-item-count * 32px + (mon-entry.sub-item-count - 1) * 4px + 4px) : 0px;
+                                    height: mon-entry.is-mon-active ? (mon-entry.sub-item-count * mon-entry.sub-item-h + (mon-entry.sub-item-count - 1) * 4px + 4px) : 0px;
                                     opacity: mon-entry.is-mon-active ? 1.0 : 0.0;
 
                                     animate height {
@@ -1853,6 +1861,48 @@ export component AppWindow inherits Window {
                                                 clicked => {
                                                     root.revert-all-pending();
                                                     root.active-view = "aoc_display";
+                                                }
+                                            }
+                                        }
+
+                                        // Sotto-voce: Impostazioni avanzate dedicate per monitor (solo se presenti)
+                                        if mon-entry.has-advanced : Rectangle {
+                                            height: root.is-compact ? 32px : 36px;
+                                            border-radius: 7px;
+                                            background: root.active-view == "advanced" ? root.accent-main.with-alpha(0.20) : (adv-sub-ta.has-hover ? #282d38 : #21252e);
+                                            border-width: 1px;
+                                            border-color: root.active-view == "advanced" ? root.accent-main : (adv-sub-ta.has-hover ? root.accent-main.with-alpha(0.3) : #2d323e);
+
+                                            animate background, border-color {
+                                                duration: SpringTheme.animations-enabled ? 160ms : 0ms;
+                                                easing: cubic-bezier(0.34, 1.4, 0.64, 1);
+                                            }
+
+                                            HorizontalLayout {
+                                                padding-left: 12px;
+                                                padding-right: 12px;
+                                                spacing: 10px;
+                                                alignment: start;
+
+                                                SettingsGlyph {
+                                                    y: (parent.height - self.height) / 2;
+                                                    icon-color: root.active-view == "advanced" ? root.accent-main : #9da5b4;
+                                                }
+                                                Text {
+                                                    text: root.is-en ? "Advanced Settings" : "Impostazioni avanzate";
+                                                    color: root.active-view == "advanced" ? #ffffff : #c3c9d5;
+                                                    font-size: 13px;
+                                                    font-weight: root.active-view == "advanced" ? 600 : 500;
+                                                    vertical-alignment: center;
+                                                    overflow: elide;
+                                                }
+                                            }
+
+                                            adv-sub-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    root.revert-all-pending();
+                                                    root.active-view = "advanced";
                                                 }
                                             }
                                         }
@@ -2290,7 +2340,7 @@ export component AppWindow inherits Window {
                     }
 
                     // --- CONTENUTO PRINCIPALE SCORREVOLE ---
-                    sv := ScrollView {
+                    if root.active-view != "settings" && root.active-view != "advanced" : sv := ScrollView {
                         vertical-stretch: 1;
 
                         VerticalLayout {
@@ -2466,14 +2516,8 @@ export component AppWindow inherits Window {
                                 power-saving-mode: root.power-saving-mode;
                                 asus-panel-od-sup: root.asus-panel-od-sup;
                                 asus-panel-od-en: root.asus-panel-od-en;
-                                advanced-open <=> root.dashboard-advanced-open;
                                 current-brightness: root.current-brightness;
                                 current-contrast: root.current-contrast;
-                                current-sharpness: root.current-sharpness;
-                                current-saturation: root.current-saturation;
-                                current-red-gain: root.current-red-gain;
-                                current-green-gain: root.current-green-gain;
-                                current-blue-gain: root.current-blue-gain;
                                 current-volume: root.current-volume;
                                 set-vcp(id, code, val) => { root.set-vcp(id, code, val); }
                                 set-vcp-preview(id, code, val) => { root.set-vcp-preview(id, code, val); }
@@ -2489,27 +2533,14 @@ export component AppWindow inherits Window {
                                 toggle-compare(id) => { root.toggle-compare(id); }
                                 import-display-profile(id) => { root.import-display-profile(id); }
                                 export-display-profile(id) => { root.export-display-profile(id); }
-                                set-gamevisual-setting(id, k, v) => { root.set-gamevisual-setting(id, k, v); }
                                 aoc-set-game-mode(id, m) => { root.aoc-set-game-mode(id, m); }
                                 aoc-set-eco-mode(id, m) => { root.aoc-set-eco-mode(id, m); }
                                 aoc-set-low-blue(id, m) => { root.aoc-set-low-blue(id, m); }
-                                aoc-set-setting(id, k, v) => { root.aoc-set-setting(id, k, v); }
-                                aoc-set-dcr(id, en) => { root.aoc-set-dcr(id, en); }
                                 aoc-set-audio-mute(id, en) => { root.aoc-set-audio-mute(id, en); }
                                 aoc-set-image-ratio(id, v) => { root.aoc-set-image-ratio(id, v); }
-                                set-sw-lut(id, en, g, w, c, r, gr, b) => { root.set-software-lut(id, en, g, w, c, r, gr, b); }
-                                reset-sw-lut(id) => { root.reset-software-lut(id); }
                                 reset-param(id, k) => { root.reset-param(id, k); }
                                 undo-param(id, k) => { root.undo-param(id, k); }
                                 save-param(id, k) => { root.save-param(id, k); }
-                                request-confirm-vcp(id, code, val, title, desc) => {
-                                    root.confirm-vcp-monitor-id = id;
-                                    root.confirm-vcp-code = code;
-                                    root.confirm-vcp-value = val;
-                                    root.confirm-vcp-title = title;
-                                    root.confirm-vcp-desc = desc;
-                                    root.confirm-vcp-open = true;
-                                }
                             }
 
                             // ========================================================
@@ -3135,91 +3166,168 @@ export component AppWindow inherits Window {
                                 toggle-item(id, en) => { root.toggle-hotkey-item(id, en); }
                                 update-shortcut(id, sc) => { root.update-hotkey-shortcut(id, sc); }
                             }
+                                }
+                            }
+                        }
+                    }
 
-                            // ========================================================
-                            // VISTA 4: IMPOSTAZIONI (Menu Verticale a Sinistra)
-                            // ========================================================
-                            if root.active-view == "settings" : HorizontalLayout {
-                                spacing: root.is-compact ? 14px : 18px;
-                                alignment: stretch;
+                    // ========================================================
+                    // VISTA DEDICATA: IMPOSTAZIONI AVANZATE PER MONITOR (Indice Sticky)
+                    // ========================================================
+                    if root.active-view == "advanced" : MonitorAdvancedView {
+                        vertical-stretch: 1;
+                        mon: root.current-monitor;
+                        is-en: root.is-en;
+                        is-compact: root.is-compact;
+                        accent: root.accent-main;
+                        glow-style: root.glow-style;
+                        current-sharpness: root.current-sharpness;
+                        current-saturation: root.current-saturation;
+                        current-red-gain: root.current-red-gain;
+                        current-green-gain: root.current-green-gain;
+                        current-blue-gain: root.current-blue-gain;
+                        pending-flags: root.pending-flags;
+                        set-vcp-preview(id, code, val) => { root.set-vcp-preview(id, code, val); }
+                        set-gamevisual-setting(id, k, v) => { root.set-gamevisual-setting(id, k, v); }
+                        aoc-set-setting(id, k, v) => { root.aoc-set-setting(id, k, v); }
+                        aoc-set-dcr(id, en) => { root.aoc-set-dcr(id, en); }
+                        set-sw-lut(id, en, g, w, c, r, gr, b) => { root.set-software-lut(id, en, g, w, c, r, gr, b); }
+                        reset-sw-lut(id) => { root.reset-software-lut(id); }
+                        reset-param(id, k) => { root.reset-param(id, k); }
+                        undo-param(id, k) => { root.undo-param(id, k); }
+                        save-param(id, k) => { root.save-param(id, k); }
+                        request-confirm-vcp(id, code, val, title, desc) => {
+                            root.confirm-vcp-monitor-id = id;
+                            root.confirm-vcp-code = code;
+                            root.confirm-vcp-value = val;
+                            root.confirm-vcp-title = title;
+                            root.confirm-vcp-desc = desc;
+                            root.confirm-vcp-open = true;
+                        }
+                    }
 
-                                // MENU VERTICALE SINISTRO (215px)
-                                Rectangle {
-                                    width: 215px;
-                                    border-radius: 12px;
-                                    background: #21252e;
-                                    border-width: 1px;
-                                    border-color: #2d323e;
+                    // ========================================================
+                    // VISTA 4: IMPOSTAZIONI (Elenco Unico + Indice Sinistro Sticky)
+                    // ========================================================
+                    if root.active-view == "settings" : settings-root := Rectangle {
+                        vertical-stretch: 1;
+                        background: transparent;
 
-                                    VerticalLayout {
-                                        padding: 14px;
-                                        spacing: 6px;
-                                        alignment: start;
+                        property <string> active-sec: "general";
 
-                                        Text {
-                                            text: root.is-en ? "SETTINGS" : "IMPOSTAZIONI";
-                                            color: #7c8498;
-                                            font-size: 11px;
-                                            font-weight: 800;
-                                            letter-spacing: 0.8px;
-                                            horizontal-alignment: left;
+                        function update-active-from-scroll() {
+                            let scroll-top = -settings-sv.content-y + 32px;
+                            let max-s = Math.max(0px, settings-sv.content-height - settings-sv.visible-height);
+                            let at-bottom = settings-sv.content-height > settings-sv.visible-height
+                                && (-settings-sv.content-y >= max-s - 10px);
+                            if (at-bottom || scroll-top >= sec-updates.y) {
+                                settings-root.active-sec = "updates";
+                            } else if (scroll-top >= sec-hardware.y) {
+                                settings-root.active-sec = "hardware";
+                            } else if (scroll-top >= sec-appearance.y) {
+                                settings-root.active-sec = "appearance";
+                            } else {
+                                settings-root.active-sec = "general";
+                            }
+                        }
+
+                        function scroll-to-sec(sec-id: string, target-y: length) {
+                            let max-s = Math.max(0px, settings-sv.content-height - settings-sv.visible-height);
+                            settings-sv.content-y = -Math.min(Math.max(0px, target-y), max-s);
+                            settings-root.active-sec = sec-id;
+                        }
+
+                        HorizontalLayout {
+                            padding: root.is-compact ? 16px : 24px;
+                            spacing: root.is-compact ? 14px : 18px;
+                            alignment: stretch;
+
+                            // INDICE VERTICALE SINISTRO FISSO (215px)
+                            Rectangle {
+                                width: 215px;
+                                border-radius: 12px;
+                                background: #21252e;
+                                border-width: 1px;
+                                border-color: #2d323e;
+
+                                VerticalLayout {
+                                    padding: 14px;
+                                    spacing: 6px;
+                                    alignment: start;
+
+                                    Text {
+                                        text: root.is-en ? "SETTINGS INDEX" : "INDICE IMPOSTAZIONI";
+                                        color: #7c8498;
+                                        font-size: 11px;
+                                        font-weight: 800;
+                                        letter-spacing: 0.8px;
+                                        horizontal-alignment: left;
+                                    }
+
+                                    Rectangle { height: 6px; }
+
+                                    for tab in [
+                                        { id: "general", it: "Generale", en: "General" },
+                                        { id: "appearance", it: "Aspetto", en: "Appearance" },
+                                        { id: "hardware", it: "Monitor & Hardware", en: "Monitor & Hardware" },
+                                        { id: "updates", it: "Aggiornamenti", en: "Updates" },
+                                    ] : Rectangle {
+                                        height: root.is-compact ? 36px : 40px;
+                                        border-radius: 8px;
+                                        background: settings-root.active-sec == tab.id ? root.accent-main.with-alpha(0.18) : (stab-ta.has-hover ? #282e3b : transparent);
+                                        border-width: settings-root.active-sec == tab.id ? 1px : 0px;
+                                        border-color: root.accent-main.with-alpha(0.55);
+
+                                        if settings-root.active-sec == tab.id : Rectangle {
+                                            x: 0px;
+                                            y: 9px;
+                                            width: 3px;
+                                            height: parent.height - 18px;
+                                            border-radius: 1.5px;
+                                            background: root.accent-main;
                                         }
 
-                                        Rectangle { height: 6px; }
-
-                                        for tab in [
-                                            { id: "general", it: "Generale", en: "General" },
-                                            { id: "appearance", it: "Aspetto", en: "Appearance" },
-                                            { id: "hardware", it: "Monitor & Hardware", en: "Monitor & Hardware" },
-                                            { id: "updates", it: "Aggiornamenti", en: "Updates" },
-                                        ] : Rectangle {
-                                            height: root.is-compact ? 36px : 40px;
-                                            border-radius: 8px;
-                                            background: root.settings-tab == tab.id ? root.accent-main.with-alpha(0.18) : (stab-ta.has-hover ? #282e3b : transparent);
-                                            border-width: root.settings-tab == tab.id ? 1px : 0px;
-                                            border-color: root.accent-main.with-alpha(0.55);
-
-                                            if root.settings-tab == tab.id : Rectangle {
-                                                x: 0px;
-                                                y: 9px;
-                                                width: 3px;
-                                                height: parent.height - 18px;
-                                                border-radius: 1.5px;
-                                                background: root.accent-main;
+                                        HorizontalLayout {
+                                            padding-left: 14px;
+                                            padding-right: 12px;
+                                            alignment: start;
+                                            Text {
+                                                text: root.is-en ? tab.en : tab.it;
+                                                color: settings-root.active-sec == tab.id ? #ffffff : #c3c9d5;
+                                                font-size: 14px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                                overflow: elide;
                                             }
+                                        }
 
-                                            HorizontalLayout {
-                                                padding-left: 14px;
-                                                padding-right: 12px;
-                                                alignment: start;
-                                                Text {
-                                                    text: root.is-en ? tab.en : tab.it;
-                                                    color: root.settings-tab == tab.id ? #ffffff : #c3c9d5;
-                                                    font-size: 14px;
-                                                    font-weight: root.settings-tab == tab.id ? 700 : 500;
-                                                    vertical-alignment: center;
-                                                    overflow: elide;
-                                                }
-                                            }
-
-                                            stab-ta := TouchArea {
-                                                mouse-cursor: pointer;
-                                                clicked => { root.settings-tab = tab.id; }
+                                        stab-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                if (tab.id == "general") { settings-root.scroll-to-sec("general", sec-general.y); }
+                                                else if (tab.id == "appearance") { settings-root.scroll-to-sec("appearance", sec-appearance.y); }
+                                                else if (tab.id == "hardware") { settings-root.scroll-to-sec("hardware", sec-hardware.y); }
+                                                else if (tab.id == "updates") { settings-root.scroll-to-sec("updates", sec-updates.y); }
                                             }
                                         }
                                     }
                                 }
+                            }
 
-                                // AREA CONTENUTO DESTRA
+                            // ELENCO UNICO SCORREVOLE A DESTRA
+                            settings-sv := ScrollView {
+                                horizontal-stretch: 1;
+                                scrolled => { settings-root.update-active-from-scroll(); }
+
                                 VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    spacing: root.is-compact ? 12px : 16px;
+                                    padding-right: 8px;
+                                    spacing: root.is-compact ? 14px : 18px;
                                     alignment: start;
 
                                 // ----------------------------------------------------
                                 // SCHEDA 1: GENERALE
                                 // ----------------------------------------------------
-                                if root.settings-tab == "general" : Rectangle {
+                                sec-general := Rectangle {
                                     border-radius: 12px;
                                     background: #21252e;
                                     border-width: 1px;
@@ -3353,7 +3461,7 @@ export component AppWindow inherits Window {
                                 // ----------------------------------------------------
                                 // SCHEDA 2: ASPETTO & TEMA
                                 // ----------------------------------------------------
-                                if root.settings-tab == "appearance" : Rectangle {
+                                sec-appearance := Rectangle {
                                     border-radius: 12px;
                                     background: #21252e;
                                     border-width: 1px;
@@ -3547,7 +3655,7 @@ export component AppWindow inherits Window {
                                 // ----------------------------------------------------
                                 // SCHEDA 3: MONITOR & HARDWARE (Night Light & HDR sono in Windows)
                                 // ----------------------------------------------------
-                                if root.settings-tab == "hardware" : VerticalLayout {
+                                sec-hardware := VerticalLayout {
                                     spacing: root.is-compact ? 12px : 16px;
 
                                     // CARD: GESTIONE MONITOR & HARDWARE
@@ -3713,7 +3821,7 @@ export component AppWindow inherits Window {
                                 // ----------------------------------------------------
                                 // SCHEDA 4: AGGIORNAMENTI & APPLICAZIONE
                                 // ----------------------------------------------------
-                                if root.settings-tab == "updates" : Rectangle {
+                                sec-updates := Rectangle {
                                     border-radius: 12px;
                                     background: #21252e;
                                     border-width: 1px;
@@ -3895,8 +4003,6 @@ export component AppWindow inherits Window {
                                             }
                                         }
                                     }
-                                }
-                                }
                                 }
                                 }
                             }
@@ -4145,7 +4251,7 @@ export component AppWindow inherits Window {
 // FINESTRA INSTALLER SETUP v1.19 (DARK MATTE TITANIUM & SPRING ANIMATIONS)
 // ============================================================================
 export component SetupWindow inherits Window {
-    in-out property <string> app-version: "1.27";
+    in-out property <string> app-version: "1.29";
     title: "Installazione Monitor Manager v\{root.app-version}";
     preferred-width: 520px;
     preferred-height: 450px;

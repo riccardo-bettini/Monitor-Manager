@@ -1,4 +1,3 @@
-import { ScrollView } from "std-widgets.slint";
 import { UiMonitor, UiDisplayMode } from "types.slint";
 
 component WinCard inherits Rectangle {
@@ -139,7 +138,8 @@ component WinSlider inherits Rectangle {
                 }
                 scroll-event(ev) => {
                     if (root.enabled) {
-                        let d = ev.delta-y != 0px ? (ev.delta-y > 0px ? 2 : -2) : 0;
+                        let step = safe-max >= 20 ? 2 : 1;
+                        let d = ev.delta-y != 0px ? (ev.delta-y > 0px ? step : -step) : (ev.delta-x > 0px ? step : (ev.delta-x < 0px ? -step : 0));
                         if (d != 0) {
                             let nv = Math.max(0, Math.min(safe-max, clamped + d));
                             if (nv != clamped) {
@@ -186,14 +186,9 @@ export component WindowsSettingsView inherits Rectangle {
 
     background: transparent;
 
-    ScrollView {
-        width: 100%;
-        height: 100%;
-
-        VerticalLayout {
-            padding: is-compact ? 16px : 24px;
-            spacing: is-compact ? 14px : 18px;
-            alignment: start;
+    VerticalLayout {
+        spacing: is-compact ? 14px : 18px;
+        alignment: start;
 
             // Header pagina
             HorizontalLayout {
@@ -561,5 +556,4 @@ export component WindowsSettingsView inherits Rectangle {
                 }
             }
         }
-    }
 }

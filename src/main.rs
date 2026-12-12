@@ -2557,8 +2557,9 @@ fn main() {
     ui.on_save_settings(move || {
         if let Some(u) = ui_weak_save.upgrade() {
             sel_atomic_save.store(u.get_selected_monitor_index().max(0) as usize, Ordering::Relaxed);
-            let snapshot = {
+            let (snapshot, autostart_changed) = {
                 let mut s = settings_save.lock().unwrap_or_else(|e| e.into_inner());
+                let prev_autostart = s.start_with_windows;
                 s.language = u.get_lang().to_string();
                 s.accent_palette = u.get_accent_palette().to_string();
                 s.glow_style = u.get_glow_style().to_string();
@@ -2570,10 +2571,14 @@ fn main() {
                 s.start_with_windows = u.get_start_with_windows();
                 s.auto_check_updates = u.get_auto_check_updates();
                 s.animations_enabled = u.get_animations_enabled();
-                s.clone()
+                let changed = prev_autostart != s.start_with_windows;
+                (s.clone(), changed)
             };
             thread::spawn(move || {
                 let _ = snapshot.save();
+                if autostart_changed {
+                    snapshot.apply_autostart();
+                }
             });
         }
     });

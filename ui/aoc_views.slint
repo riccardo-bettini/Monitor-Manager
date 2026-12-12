@@ -307,6 +307,22 @@ component AocSliderRow inherits Rectangle {
                         apply-x(self.mouse-x);
                     }
                 }
+                scroll-event(ev) => {
+                    if (root.enabled) {
+                        let wstep = safe-max >= 20 ? 2 : 1;
+                        let d = ev.delta-y != 0px
+                            ? (ev.delta-y > 0px ? wstep : -wstep)
+                            : (ev.delta-x > 0px ? wstep : (ev.delta-x < 0px ? -wstep : 0));
+                        if (d != 0) {
+                            let nv = Math.max(0, Math.min(safe-max, clamped + d));
+                            if (nv != clamped) {
+                                drag-val = nv;
+                                changed(nv);
+                            }
+                        }
+                    }
+                    accept
+                }
             }
         }
     }

@@ -125,9 +125,10 @@ impl AppSettings {
         default
     }
 
-    fn has_autostart_registry() -> bool {
+    fn read_autostart_registry_value() -> Option<String> {
         use windows_sys::Win32::System::Registry::{
             RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+            REG_SZ,
         };
         let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Run\0"
             .encode_utf16()
@@ -140,31 +141,65 @@ impl AppSettings {
             {
                 let mut kind: u32 = 0;
                 let mut size: u32 = 0;
-                let exists = RegQueryValueExW(
+                let query_res = RegQueryValueExW(
                     hkey,
                     value_name.as_ptr(),
                     std::ptr::null_mut(),
                     &mut kind,
                     std::ptr::null_mut(),
                     &mut size,
-                ) == 0;
+                );
+                let result = if query_res == 0 && kind == REG_SZ && size >= 2 {
+                    let mut buf = vec![0u16; (size as usize + 1) / 2];
+                    let mut out_size = size;
+                    if RegQueryValueExW(
+                        hkey,
+                        value_name.as_ptr(),
+                        std::ptr::null_mut(),
+                        &mut kind,
+                        buf.as_mut_ptr() as *mut u8,
+                        &mut out_size,
+                    ) == 0
+                    {
+                        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+                        Some(String::from_utf16_lossy(&buf[..len]))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
                 let _ = RegCloseKey(hkey);
-                return exists;
+                return result;
             }
         }
-        false
+        None
     }
 
+    fn has_autostart_registry() -> bool {
+        Self::read_autostart_registry_value().is_some()
+    }
+
+    fn format_autostart_command(exe_path: &std::path::Path) -> String {
+        format!("\"{}\" --minimized", exe_path.display())
+    }
+
+    /// Salva `settings.json` su disco senza toccare il Registro di Windows.
+    /// Per sincronizzare l'avvio automatico chiamare `apply_autostart()` solo quando
+    /// l'utente modifica esplicitamente `start_with_windows`.
     pub fn save(&self) -> Result<(), String> {
         let path = Self::settings_path();
+        self.save_to_path(&path)
+    }
+
+    fn save_to_path(&self, path: &std::path::Path) -> Result<(), String> {
         let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         let tmp_path = path.with_extension("json.tmp");
         fs::write(&tmp_path, &json).map_err(|e| e.to_string())?;
-        if fs::rename(&tmp_path, &path).is_err() {
-            fs::write(&path, &json).map_err(|e| e.to_string())?;
+        if fs::rename(&tmp_path, path).is_err() {
+            fs::write(path, &json).map_err(|e| e.to_string())?;
             let _ = fs::remove_file(&tmp_path);
         }
-        self.apply_autostart();
         Ok(())
     }
 
@@ -172,6 +207,25 @@ impl AppSettings {
         use windows_sys::Win32::System::Registry::{
             RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
             KEY_SET_VALUE, REG_SZ,
+        };
+
+        // Controllo preventivo in sola lettura: evita aperture KEY_SET_VALUE superflue
+        // (riduce falsi positivi euristici di System Watcher/antivirus).
+        let current = Self::read_autostart_registry_value();
+        let expected_cmd = if self.start_with_windows {
+            let Ok(exe_path) = env::current_exe() else {
+                return;
+            };
+            let cmd = Self::format_autostart_command(&exe_path);
+            if current.as_deref() == Some(cmd.as_str()) {
+                return;
+            }
+            Some(cmd)
+        } else {
+            if current.is_none() {
+                return;
+            }
+            None
         };
 
         let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Run\0"
@@ -189,24 +243,54 @@ impl AppSettings {
                 &mut hkey,
             );
             if status == 0 && !hkey.is_null() {
-                if self.start_with_windows {
-                    if let Ok(exe_path) = env::current_exe() {
-                        let cmd = format!("\"{}\" --minimized\0", exe_path.display());
-                        let wide: Vec<u16> = cmd.encode_utf16().collect();
-                        let _ = RegSetValueExW(
-                            hkey,
-                            value_name.as_ptr(),
-                            0,
-                            REG_SZ,
-                            wide.as_ptr() as *const u8,
-                            (wide.len() * 2) as u32,
-                        );
-                    }
+                if let Some(cmd) = expected_cmd {
+                    let wide: Vec<u16> = format!("{}\0", cmd).encode_utf16().collect();
+                    let _ = RegSetValueExW(
+                        hkey,
+                        value_name.as_ptr(),
+                        0,
+                        REG_SZ,
+                        wide.as_ptr() as *const u8,
+                        (wide.len() * 2) as u32,
+                    );
                 } else {
                     let _ = RegDeleteValueW(hkey, value_name.as_ptr());
                 }
                 let _ = RegCloseKey(hkey);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_to_path_roundtrip_preserves_accent_and_autostart() {
+        let mut s = AppSettings::default();
+        s.accent_palette = "cyan".to_string();
+        s.start_with_windows = false;
+
+        let dir = env::temp_dir().join(format!("mm_settings_test_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("settings.json");
+
+        s.save_to_path(&path).expect("save_to_path should succeed");
+        let raw = fs::read_to_string(&path).expect("saved json readable");
+        let parsed: AppSettings = serde_json::from_str(&raw).expect("valid json");
+        assert_eq!(parsed.accent_palette, "cyan");
+        assert!(!parsed.start_with_windows);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn format_autostart_command_quotes_exe_path() {
+        let p = PathBuf::from(r"C:\Program Files\Monitor Manager\monitor-manager.exe");
+        assert_eq!(
+            AppSettings::format_autostart_command(&p),
+            r#""C:\Program Files\Monitor Manager\monitor-manager.exe" --minimized"#
+        );
     }
 }
