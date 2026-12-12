@@ -1150,8 +1150,11 @@ component GamePlusConfigCard inherits MmCard {
     in property <bool> single-col: false;
     in property <string> glow-style: "subtle";
     in property <color> accent: #f05a46;
+    in property <int> preferred-crosshair-style: 1;
 
     callback set-crosshair(int);
+    callback toggle-crosshair(bool);
+    callback select-crosshair-style(int);
     callback set-timer(int);
     callback toggle-timer-pause;
     callback reset-timer;
@@ -1185,65 +1188,132 @@ component GamePlusConfigCard inherits MmCard {
             }
             Text {
                 text: sub-tab == 0
-                    ? (is-it ? "7 stili hardware / overlay" : "7 hardware / overlay styles")
+                    ? (is-it ? "Attiva o scegli lo stile preferito (Ctrl+Alt+X)" : "Toggle or pick preferred style (Ctrl+Alt+X)")
                     : (sub-tab == 1
                         ? (is-it ? "Countdown & cronometro" : "Countdown & stopwatch")
                         : (sub-tab == 2
                             ? "DWM + Hz"
                             : (is-it ? "Guide ai 4 lati" : "4-edge calibration")));
                 color: #8f98ab;
-                font-size: 11px;
+                font-size: 12.5px;
                 vertical-alignment: center;
             }
         }
 
         Rectangle { height: 1px; background: #2d323e; }
 
-        // SUB-TAB 0: MIRINO (2 colonne o 1 colonna se stretta)
+        // SUB-TAB 0: MIRINO (Toggle dedicato ON/OFF + 6 stili persistenti)
+        if sub-tab == 0 : Rectangle {
+            height: 62px;
+            border-radius: 10px;
+            background: mon.crosshair-style > 0 ? accent.with-alpha(0.14) : #1a1e26;
+            border-width: 1px;
+            border-color: mon.crosshair-style > 0 ? accent.with-alpha(0.55) : #2b3140;
+
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 12px;
+                alignment: space-between;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: is-it ? "Attiva Mirino" : "Enable Crosshair";
+                        color: #ffffff;
+                        font-size: 14.5px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: mon.crosshair-style > 0
+                            ? ((is-it ? "Attivo: " : "Active: ") + (is-it ? crosshair-names-it[mon.crosshair-style] : crosshair-names-en[mon.crosshair-style]))
+                            : ((is-it ? "Pronto (Ctrl+Alt+X): " : "Ready (Ctrl+Alt+X): ") + (is-it ? crosshair-names-it[preferred-crosshair-style] : crosshair-names-en[preferred-crosshair-style]));
+                        color: mon.crosshair-style > 0 ? accent.brighter(0.25) : #8f98ab;
+                        font-size: 12px;
+                    }
+                }
+
+                // Switch ON/OFF dedicato
+                Rectangle {
+                    width: 50px;
+                    height: 28px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 14px;
+                    background: mon.crosshair-style > 0 ? accent : #323846;
+                    animate background { duration: 150ms; }
+                    Rectangle {
+                        width: 22px;
+                        height: 22px;
+                        y: 3px;
+                        x: mon.crosshair-style > 0 ? 25px : 3px;
+                        border-radius: 11px;
+                        background: #ffffff;
+                        animate x { duration: 150ms; }
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-crosshair(mon.crosshair-style == 0); }
+                    }
+                }
+            }
+        }
+
         if sub-tab == 0 && !single-col : VerticalLayout {
             spacing: 8px;
-            for row in [0, 1, 2, 3] : HorizontalLayout {
+            for row in [0, 1, 2] : HorizontalLayout {
                 spacing: 8px;
                 for col in [0, 1] : Rectangle {
-                    property <int> idx: row * 2 + col;
+                    property <int> idx: 1 + row * 2 + col;
+                    property <bool> is-pref: preferred-crosshair-style == idx;
+                    property <bool> is-active: mon.crosshair-style == idx;
                     horizontal-stretch: 1;
-                    height: 52px;
-                    opacity: idx < 7 ? 1.0 : 0.0;
-                    border-radius: 9px;
-                    background: idx < 7 && mon.crosshair-style == idx ? accent.with-alpha(0.16) : (chta.has-hover && idx < 7 ? #252a36 : #1a1e26);
-                    border-width: idx < 7 && mon.crosshair-style == idx ? (glow-style == "intense" ? 2px : 1.5px) : 1px;
-                    border-color: idx < 7 && mon.crosshair-style == idx ? accent : (chta.has-hover && idx < 7 ? accent.with-alpha(0.35) : #2b3140);
+                    height: 56px;
+                    border-radius: 10px;
+                    background: is-active ? accent.with-alpha(0.20) : (is-pref ? accent.with-alpha(0.10) : (chta.has-hover ? #252a36 : #1a1e26));
+                    border-width: (is-active || is-pref) ? (glow-style == "intense" ? 2px : 1.5px) : 1px;
+                    border-color: is-active ? accent : (is-pref ? accent.with-alpha(0.65) : (chta.has-hover ? accent.with-alpha(0.35) : #2b3140));
 
-                    if idx < 7 : HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
                         spacing: 10px;
                         alignment: start;
 
                         Rectangle {
                             width: 16px; height: 16px; y: (parent.height - self.height) / 2;
                             border-radius: 8px; border-width: 1.5px;
-                            border-color: mon.crosshair-style == idx ? accent : #687082;
-                            if mon.crosshair-style == idx : Rectangle {
-                                width: 8px; height: 8px; x: 4px; y: 4px; border-radius: 4px; background: accent;
+                            border-color: (is-active || is-pref) ? accent : #687082;
+                            if is-active || is-pref : Rectangle {
+                                width: 8px; height: 8px; x: 4px; y: 4px; border-radius: 4px;
+                                background: is-active ? #39d353 : accent;
                             }
                         }
                         CrosshairIconPreview { style-idx: idx; y: (parent.height - self.height) / 2; }
-                        Text {
-                            text: is-it ? crosshair-names-it[idx] : crosshair-names-en[idx];
-                            color: mon.crosshair-style == idx ? #ffffff : #dce1eb;
-                            font-size: 12px;
-                            font-weight: mon.crosshair-style == idx ? 700 : 500;
-                            vertical-alignment: center;
+                        VerticalLayout {
                             horizontal-stretch: 1;
-                            overflow: elide;
+                            alignment: center;
+                            spacing: 1px;
+                            Text {
+                                text: is-it ? crosshair-names-it[idx] : crosshair-names-en[idx];
+                                color: (is-active || is-pref) ? #ffffff : #dce1eb;
+                                font-size: 13.5px;
+                                font-weight: (is-active || is-pref) ? 700 : 500;
+                                overflow: elide;
+                            }
+                            if is-pref : Text {
+                                text: is-active ? (is-it ? "Attivo ora" : "Active now") : (is-it ? "Stile selezionato" : "Selected style");
+                                color: is-active ? #39d353 : accent.brighter(0.2);
+                                font-size: 11px;
+                                font-weight: 600;
+                            }
                         }
                     }
 
                     chta := TouchArea {
-                        enabled: idx < 7;
-                        mouse-cursor: idx < 7 ? pointer : default;
-                        clicked => { if (idx < 7) { set-crosshair(idx); } }
+                        mouse-cursor: pointer;
+                        clicked => { root.select-crosshair-style(idx); }
                     }
                 }
             }
@@ -1251,34 +1321,37 @@ component GamePlusConfigCard inherits MmCard {
 
         if sub-tab == 0 && single-col : VerticalLayout {
             spacing: 8px;
-            for idx in [0, 1, 2, 3, 4, 5, 6] : Rectangle {
-                height: 48px;
-                border-radius: 9px;
-                background: mon.crosshair-style == idx ? accent.with-alpha(0.16) : (chta-s.has-hover ? #252a36 : #1a1e26);
-                border-width: mon.crosshair-style == idx ? (glow-style == "intense" ? 2px : 1.5px) : 1px;
-                border-color: mon.crosshair-style == idx ? accent : (chta-s.has-hover ? accent.with-alpha(0.35) : #2b3140);
+            for idx in [1, 2, 3, 4, 5, 6] : Rectangle {
+                property <bool> is-pref: preferred-crosshair-style == idx;
+                property <bool> is-active: mon.crosshair-style == idx;
+                height: 52px;
+                border-radius: 10px;
+                background: is-active ? accent.with-alpha(0.20) : (is-pref ? accent.with-alpha(0.10) : (chta-s.has-hover ? #252a36 : #1a1e26));
+                border-width: (is-active || is-pref) ? (glow-style == "intense" ? 2px : 1.5px) : 1px;
+                border-color: is-active ? accent : (is-pref ? accent.with-alpha(0.65) : (chta-s.has-hover ? accent.with-alpha(0.35) : #2b3140));
                 HorizontalLayout {
-                    padding-left: 10px; padding-right: 10px; spacing: 10px; alignment: start;
+                    padding-left: 12px; padding-right: 12px; spacing: 10px; alignment: start;
                     Rectangle {
                         width: 16px; height: 16px; y: (parent.height - self.height) / 2;
                         border-radius: 8px; border-width: 1.5px;
-                        border-color: mon.crosshair-style == idx ? accent : #687082;
-                        if mon.crosshair-style == idx : Rectangle {
-                            width: 8px; height: 8px; x: 4px; y: 4px; border-radius: 4px; background: accent;
+                        border-color: (is-active || is-pref) ? accent : #687082;
+                        if is-active || is-pref : Rectangle {
+                            width: 8px; height: 8px; x: 4px; y: 4px; border-radius: 4px;
+                            background: is-active ? #39d353 : accent;
                         }
                     }
                     CrosshairIconPreview { style-idx: idx; y: (parent.height - self.height) / 2; }
                     Text {
                         text: is-it ? crosshair-names-it[idx] : crosshair-names-en[idx];
-                        color: mon.crosshair-style == idx ? #ffffff : #dce1eb;
-                        font-size: 12px;
-                        font-weight: mon.crosshair-style == idx ? 700 : 500;
+                        color: (is-active || is-pref) ? #ffffff : #dce1eb;
+                        font-size: 13.5px;
+                        font-weight: (is-active || is-pref) ? 700 : 500;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                         overflow: elide;
                     }
                 }
-                chta-s := TouchArea { mouse-cursor: pointer; clicked => { set-crosshair(idx); } }
+                chta-s := TouchArea { mouse-cursor: pointer; clicked => { root.select-crosshair-style(idx); } }
             }
         }
 
@@ -1600,8 +1673,11 @@ export component GamePlusView inherits Rectangle {
     in property <string> glow-style: "subtle";
     in property <bool> is-compact: false;
     in property <color> accent: #f05a46;
+    in property <int> preferred-crosshair-style: 1;
 
     callback set-crosshair(int);
+    callback toggle-crosshair(bool);
+    callback select-crosshair-style(int);
     callback set-timer(int);
     callback toggle-timer-pause;
     callback reset-timer;
@@ -1770,7 +1846,10 @@ export component GamePlusView inherits Rectangle {
                 single-col: single-col-options;
                 glow-style: glow-style;
                 accent: accent;
+                preferred-crosshair-style: root.preferred-crosshair-style;
                 set-crosshair(s) => { root.set-crosshair(s); }
+                toggle-crosshair(en) => { root.toggle-crosshair(en); }
+                select-crosshair-style(s) => { root.select-crosshair-style(s); }
                 set-timer(p) => { root.set-timer(p); }
                 toggle-timer-pause => { root.toggle-timer-pause(); }
                 reset-timer => { root.reset-timer(); }
@@ -1800,7 +1879,10 @@ export component GamePlusView inherits Rectangle {
                 single-col: single-col-options;
                 glow-style: glow-style;
                 accent: accent;
+                preferred-crosshair-style: root.preferred-crosshair-style;
                 set-crosshair(s) => { root.set-crosshair(s); }
+                toggle-crosshair(en) => { root.toggle-crosshair(en); }
+                select-crosshair-style(s) => { root.select-crosshair-style(s); }
                 set-timer(p) => { root.set-timer(p); }
                 toggle-timer-pause => { root.toggle-timer-pause(); }
                 reset-timer => { root.reset-timer(); }

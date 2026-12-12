@@ -134,11 +134,18 @@ struct CoalescedQueue {
 
 type ResyncCallback = Arc<dyn Fn(Vec<MonitorInfo>) + Send + Sync>;
 
+struct WmiCoalescedQueue {
+    pending: HashMap<String, u32>,
+    shutdown: bool,
+}
+
 pub struct DdcEngine {
     monitors: Arc<Mutex<Vec<ManagedMonitor>>>,
     queue: Arc<(Mutex<CoalescedQueue>, Condvar)>,
+    wmi_queue: Arc<(Mutex<WmiCoalescedQueue>, Condvar)>,
     on_resync: Arc<Mutex<Option<ResyncCallback>>>,
     last_write_ms: Arc<AtomicU64>,
+    last_wmi_write_ms: Arc<AtomicU64>,
 }
 
 fn now_epoch_ms() -> u64 {
@@ -159,27 +166,46 @@ impl DdcEngine {
             }),
             Condvar::new(),
         ));
+        let wmi_queue = Arc::new((
+            Mutex::new(WmiCoalescedQueue {
+                pending: HashMap::new(),
+                shutdown: false,
+            }),
+            Condvar::new(),
+        ));
         let on_resync = Arc::new(Mutex::new(None));
         let last_write_ms = Arc::new(AtomicU64::new(0));
+        let last_wmi_write_ms = Arc::new(AtomicU64::new(0));
 
         let engine = Self {
             monitors: Arc::clone(&monitors),
             queue: Arc::clone(&queue),
+            wmi_queue: Arc::clone(&wmi_queue),
             on_resync: Arc::clone(&on_resync),
             last_write_ms: Arc::clone(&last_write_ms),
+            last_wmi_write_ms: Arc::clone(&last_wmi_write_ms),
         };
 
         engine.spawn_worker();
+        engine.spawn_wmi_worker();
         engine
     }
 }
 
 impl Drop for DdcEngine {
     fn drop(&mut self) {
-        let (lock, cvar) = &*self.queue;
-        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
-        q.shutdown = true;
-        cvar.notify_all();
+        {
+            let (lock, cvar) = &*self.queue;
+            let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+            q.shutdown = true;
+            cvar.notify_all();
+        }
+        {
+            let (lock, cvar) = &*self.wmi_queue;
+            let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+            q.shutdown = true;
+            cvar.notify_all();
+        }
     }
 }
 
@@ -190,14 +216,56 @@ impl DdcEngine {
         }
     }
 
+    fn spawn_wmi_worker(&self) {
+        let wmi_queue_ref = Arc::clone(&self.wmi_queue);
+        let last_wmi_write_ref = Arc::clone(&self.last_wmi_write_ms);
+
+        let _ = thread::Builder::new()
+            .name("wmi-brightness-worker".into())
+            .spawn(move || {
+                let mut wmi_session: Option<crate::wmi_brightness::WmiSession> = None;
+
+                loop {
+                    let batch: Vec<(String, u32)> = {
+                        let (lock, cvar) = &*wmi_queue_ref;
+                        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        while q.pending.is_empty() && !q.shutdown {
+                            q = cvar.wait(q).unwrap_or_else(|e| e.into_inner());
+                        }
+                        if q.shutdown {
+                            return;
+                        }
+                        q.pending.drain().collect()
+                    };
+
+                    for (wmi_instance, value) in batch {
+                        last_wmi_write_ref.store(now_epoch_ms(), Ordering::Relaxed);
+                        if wmi_session.is_none() {
+                            wmi_session = crate::wmi_brightness::WmiSession::connect();
+                        }
+                        let failed = if let Some(ref mut session) = wmi_session {
+                            !session.set_brightness(&wmi_instance, value)
+                        } else {
+                            false
+                        };
+                        if failed {
+                            wmi_session = crate::wmi_brightness::WmiSession::connect();
+                            if let Some(ref mut session) = wmi_session {
+                                let _ = session.set_brightness(&wmi_instance, value);
+                            }
+                        }
+                        last_wmi_write_ref.store(now_epoch_ms(), Ordering::Relaxed);
+                    }
+                }
+            });
+    }
+
     fn spawn_worker(&self) {
         let monitors_ref = Arc::clone(&self.monitors);
         let queue_ref = Arc::clone(&self.queue);
         let resync_ref = Arc::clone(&self.on_resync);
 
         thread::spawn(move || {
-            let mut wmi_session: Option<crate::wmi_brightness::WmiSession> = None;
-
             loop {
                 let (next_discrete, next_batch) = {
                     let (lock, cvar) = &*queue_ref;
@@ -226,31 +294,13 @@ impl DdcEngine {
                             (
                                 Arc::clone(&m.handle),
                                 m.info.is_internal_wmi,
-                                m.info.wmi_instance.clone(),
                                 m.info.name.clone(),
                             )
                         })
                     };
 
-                    if let Some((handle_arc, is_wmi, wmi_instance, mon_name)) = target {
-                        if is_wmi {
-                            if vcp_code == VCP_BRIGHTNESS {
-                                if wmi_session.is_none() {
-                                    wmi_session = crate::wmi_brightness::WmiSession::connect();
-                                }
-                                let failed = if let Some(ref session) = wmi_session {
-                                    !session.set_brightness(&wmi_instance, value)
-                                } else {
-                                    false
-                                };
-                                if failed {
-                                    wmi_session = crate::wmi_brightness::WmiSession::connect();
-                                    if let Some(ref session) = wmi_session {
-                                        let _ = session.set_brightness(&wmi_instance, value);
-                                    }
-                                }
-                            }
-                        } else {
+                    if let Some((handle_arc, is_wmi, mon_name)) = target {
+                        if !is_wmi {
                             let ok = {
                                 let h_guard = handle_arc.lock().unwrap_or_else(|e| e.into_inner());
                                 if !h_guard.0.is_null() {
@@ -366,7 +416,9 @@ impl DdcEngine {
     /// Imposta in modo istantaneo (con coalescing) un valore VCP su un monitor (o su tutti se sync è attivo)
     pub fn set_vcp_value(&self, monitor_id: usize, vcp_code: u8, value: u32, sync_all: bool) {
         self.last_write_ms.store(now_epoch_ms(), Ordering::Relaxed);
-        let target_ids: Vec<usize> = {
+        let mut ddc_ids: Vec<usize> = Vec::new();
+        let mut wmi_targets: Vec<String> = Vec::new();
+        {
             let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
             let source_brand = guard
                 .iter()
@@ -374,37 +426,54 @@ impl DdcEngine {
                 .map(|m| m.info.brand.clone())
                 .unwrap_or_default();
             let is_vendor_or_preset = vcp_code >= 0xDC;
-            let mut ids = Vec::new();
             for m in guard.iter_mut() {
-                if m.info.id == monitor_id {
-                    if m.info.is_internal_wmi && vcp_code != VCP_BRIGHTNESS {
-                        continue;
-                    }
-                    update_cached_vcp(&mut m.info, vcp_code, value);
-                    ids.push(m.info.id);
+                let matched = if m.info.id == monitor_id {
+                    true
                 } else if sync_all {
-                    if m.info.is_internal_wmi && vcp_code != VCP_BRIGHTNESS {
-                        continue;
-                    }
                     if is_vendor_or_preset
                         && !source_brand.is_empty()
                         && !m.info.brand.eq_ignore_ascii_case(&source_brand)
                     {
-                        continue;
+                        false
+                    } else {
+                        true
                     }
+                } else {
+                    false
+                };
+                if !matched {
+                    continue;
+                }
+                if m.info.is_internal_wmi {
+                    if vcp_code == VCP_BRIGHTNESS {
+                        update_cached_vcp(&mut m.info, vcp_code, value);
+                        wmi_targets.push(m.info.wmi_instance.clone());
+                    }
+                } else {
                     update_cached_vcp(&mut m.info, vcp_code, value);
-                    ids.push(m.info.id);
+                    ddc_ids.push(m.info.id);
                 }
             }
-            ids
-        };
-
-        let (lock, cvar) = &*self.queue;
-        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
-        for id in target_ids {
-            q.pending.insert((id, vcp_code), value);
         }
-        cvar.notify_one();
+
+        if !wmi_targets.is_empty() {
+            self.last_wmi_write_ms.store(now_epoch_ms(), Ordering::Relaxed);
+            let (lock, cvar) = &*self.wmi_queue;
+            let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+            for inst in wmi_targets {
+                q.pending.insert(inst, value.min(100));
+            }
+            cvar.notify_one();
+        }
+
+        if !ddc_ids.is_empty() {
+            let (lock, cvar) = &*self.queue;
+            let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+            for id in ddc_ids {
+                q.pending.insert((id, vcp_code), value);
+            }
+            cvar.notify_one();
+        }
     }
 
     /// Invia un comando discreto non coalescito (es. freccia D-Pad GamePlus, Reset) al monitor selezionato
@@ -806,24 +875,28 @@ impl DdcEngine {
     }
 
     /// Aggiorna istantaneamente la luminosità WMI in cache quando arriva un evento da Fn / Windows
-    pub fn update_wmi_brightness_cached(&self, instance_name: &str, level: u32) -> Option<Vec<MonitorInfo>> {
-        let mut changed = false;
-        let mut guard = self.monitors.lock().unwrap();
+    pub fn update_wmi_brightness_cached(&self, instance_name: &str, level: u32) -> Option<Vec<(usize, u32)>> {
+        if now_epoch_ms().saturating_sub(self.last_wmi_write_ms.load(Ordering::Relaxed)) < 750 {
+            return None;
+        }
+        let mut updates = Vec::new();
+        let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
         for m in guard.iter_mut() {
             if m.info.is_internal_wmi {
                 let matches = instance_name.is_empty()
                     || m.info.wmi_instance.eq_ignore_ascii_case(instance_name)
                     || crate::wmi_brightness::matches_device_path(&m.info.wmi_instance, instance_name);
-                if matches && m.info.brightness.current != level {
-                    m.info.brightness.current = level.min(m.info.brightness.max.max(100));
-                    changed = true;
+                let clamped = level.min(m.info.brightness.max.max(100));
+                if matches && m.info.brightness.current != clamped {
+                    m.info.brightness.current = clamped;
+                    updates.push((m.info.id, clamped));
                 }
             }
         }
-        if changed {
-            Some(guard.iter().map(|m| m.info.clone()).collect())
-        } else {
+        if updates.is_empty() {
             None
+        } else {
+            Some(updates)
         }
     }
 
@@ -896,8 +969,8 @@ impl DdcEngine {
 
             if m.info.is_internal_wmi {
                 let recently_written = now_epoch_ms()
-                    .saturating_sub(self.last_write_ms.load(Ordering::Relaxed))
-                    < 600;
+                    .saturating_sub(self.last_wmi_write_ms.load(Ordering::Relaxed))
+                    < 1500;
                 if !recently_written {
                     if let Some(panel) = wmi_panels.iter().find(|p| {
                         p.instance_name.eq_ignore_ascii_case(&m.info.wmi_instance)

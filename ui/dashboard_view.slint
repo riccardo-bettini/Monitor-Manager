@@ -1,0 +1,1194 @@
+import { UiMonitor, UiPendingFlags, UiVcpOption, UiDiscoveredVcp } from "types.slint";
+import { ParamActionBar } from "param_action_bar.slint";
+
+component DashCard inherits Rectangle {
+    background: #21252e;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: #2d323e;
+}
+
+component DashChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    in property <color> accent: #f05a46;
+    in property <string> glow-style: "subtle";
+    callback clicked;
+
+    height: 36px;
+    min-width: 60px;
+    border-radius: 8px;
+    opacity: enabled ? 1.0 : 0.48;
+    background: !enabled ? #1a1e26 : (active ? accent.with-alpha(0.22) : (ta.has-hover ? #2f3644 : #191d25));
+    border-width: active ? (glow-style == "intense" ? 2px : 1.5px) : 1px;
+    border-color: !enabled ? #272c38 : (active ? accent : (ta.has-hover ? accent.with-alpha(0.42) : #343a49));
+    animate background, border-color { duration: 120ms; }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        alignment: center;
+        Text {
+            text: root.text;
+            color: active ? #ffffff : #dce1eb;
+            font-size: 13px;
+            font-weight: active ? 700 : 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+component DashToggle inherits Rectangle {
+    in property <bool> checked: false;
+    in property <bool> enabled: true;
+    in property <color> accent: #f05a46;
+    callback toggled(bool);
+
+    width: 50px;
+    height: 28px;
+    border-radius: 14px;
+    background: checked ? accent : #323846;
+    opacity: enabled ? 1.0 : 0.45;
+    animate background { duration: 150ms; }
+
+    Rectangle {
+        width: 22px;
+        height: 22px;
+        y: 3px;
+        x: checked ? 25px : 3px;
+        border-radius: 11px;
+        background: #ffffff;
+        animate x { duration: 150ms; }
+    }
+
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.toggled(!root.checked); }
+    }
+}
+
+component DashSlider inherits Rectangle {
+    in property <int> value: 50;
+    in property <int> minimum: 0;
+    in property <int> maximum: 100;
+    in property <color> track-color: #f05a46;
+    in property <string> glow-style: "subtle";
+    in property <bool> enabled: true;
+    callback changed(int);
+
+    property <bool> is-dragging: false;
+    property <bool> wheel-stepping: false;
+    property <int> drag-val: 50;
+    property <bool> instant-track: is-dragging || wheel-stepping;
+    property <int> effective-val: instant-track ? drag-val : value;
+
+    height: 36px;
+    background: transparent;
+
+    Timer {
+        interval: 140ms;
+        running: root.wheel-stepping;
+        triggered => { root.wheel-stepping = false; }
+    }
+
+    property <float> ratio: Math.clamp(
+        maximum > minimum ? (effective-val - minimum) / (maximum - minimum) : 0.0,
+        0.0,
+        1.0
+    );
+
+    public function step-by(delta: int) {
+        let nv = Math.clamp(effective-val + delta, minimum, maximum);
+        if (nv != effective-val) {
+            wheel-stepping = true;
+            drag-val = nv;
+            changed(nv);
+        }
+    }
+
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: 8px;
+        width: 100%;
+        border-radius: 4px;
+        background: #3a404e;
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            height: 100%;
+            width: parent.width * root.ratio;
+            border-radius: 4px;
+            background: root.enabled ? root.track-color : #555b69;
+            animate width { duration: root.instant-track ? 0ms : 150ms; }
+        }
+    }
+
+    if root.enabled && root.glow-style != "none" : Rectangle {
+        width: (root.glow-style == "intense" ? 28px : 24px) + (ta.has-hover ? 4px : 0px);
+        height: self.width;
+        border-radius: self.width / 2;
+        x: (parent.width - 20px) * root.ratio + 10px - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        background: root.track-color.with-alpha(root.glow-style == "intense" ? 0.32 : 0.18);
+        animate x { duration: root.instant-track ? 0ms : 150ms; }
+    }
+
+    Rectangle {
+        width: ta.pressed ? 23px : (ta.has-hover ? 22px : 20px);
+        height: self.width;
+        border-radius: self.width / 2;
+        x: (parent.width - self.width) * root.ratio;
+        y: (parent.height - self.height) / 2;
+        background: root.enabled ? root.track-color : #6c7382;
+        border-width: 2.5px;
+        border-color: #21252e;
+        animate x { duration: root.instant-track ? 0ms : 150ms; }
+    }
+
+    ta := TouchArea {
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+        mouse-cursor: enabled ? pointer : default;
+
+        function apply-x(mx: length) {
+            if (root.width > 0px) {
+                let r = Math.clamp(mx / root.width, 0.0, 1.0);
+                let nv = Math.round(root.minimum + r * (root.maximum - root.minimum));
+                if (nv != root.effective-val) {
+                    root.drag-val = nv;
+                    root.changed(nv);
+                }
+            }
+        }
+
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                root.is-dragging = true;
+                root.drag-val = root.value;
+                apply-x(self.mouse-x);
+            } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                root.is-dragging = false;
+            }
+        }
+
+        moved => {
+            if (self.enabled && self.pressed) {
+                apply-x(self.mouse-x);
+            }
+        }
+
+        scroll-event(ev) => {
+            if (root.enabled) {
+                let d = ev.delta-y != 0px ? (ev.delta-y > 0px ? 2 : -2) : (ev.delta-x > 0px ? 2 : (ev.delta-x < 0px ? -2 : 0));
+                if (d != 0) {
+                    root.step-by(d);
+                }
+            }
+            accept
+        }
+    }
+}
+
+component DashArcGauge inherits Rectangle {
+    in property <int> percentage: 75;
+    in property <string> label: "Luminosità";
+    in property <color> accent: #f05a46;
+    in property <string> glow-style: "subtle";
+    in property <bool> enabled: true;
+    callback adjusted(int);
+
+    property <angle> start-ang: 140deg;
+    property <angle> sweep-ang: Math.max(0.5, Math.clamp(percentage, 0, 100) * 2.6) * 1deg;
+    property <angle> end-ang: start-ang + sweep-ang;
+
+    width: 138px;
+    height: 138px;
+    background: transparent;
+
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: enabled ? pointer : default;
+        scroll-event(ev) => {
+            if (root.enabled) {
+                let d = ev.delta-y != 0px ? (ev.delta-y > 0px ? 2 : -2) : 0;
+                if (d != 0) {
+                    root.adjusted(Math.clamp(root.percentage + d, 0, 100));
+                }
+            }
+            accept
+        }
+    }
+
+    if root.glow-style != "none" : Rectangle {
+        width: 122px; height: 122px; border-radius: 61px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: accent.with-alpha(glow-style == "intense" ? 0.14 : 0.06);
+    }
+
+    Rectangle {
+        width: 96px; height: 96px; border-radius: 48px;
+        background: #171b23; border-width: 1px; border-color: #262c38;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+
+    Path {
+        width: 100%; height: 100%; viewbox-width: 100; viewbox-height: 100;
+        fill: transparent; stroke: #2a303d; stroke-width: 8.5px; stroke-line-cap: round;
+        MoveTo { x: 50 + 40 * Math.cos(140deg); y: 50 + 40 * Math.sin(140deg); }
+        ArcTo { radius-x: 40; radius-y: 40; large-arc: true; sweep: true; x: 50 + 40 * Math.cos(400deg); y: 50 + 40 * Math.sin(400deg); }
+    }
+
+    if Math.clamp(percentage, 0, 100) > 0 : Path {
+        width: 100%; height: 100%; viewbox-width: 100; viewbox-height: 100;
+        fill: transparent; stroke: accent; stroke-width: 8.5px; stroke-line-cap: round;
+        MoveTo { x: 50 + 40 * Math.cos(start-ang); y: 50 + 40 * Math.sin(start-ang); }
+        ArcTo { radius-x: 40; radius-y: 40; large-arc: sweep-ang > 180deg; sweep: true; x: 50 + 40 * Math.cos(end-ang); y: 50 + 40 * Math.sin(end-ang); }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        Text { text: "\{Math.clamp(percentage, 0, 100)}%"; color: #ffffff; font-size: 28px; font-weight: 800; horizontal-alignment: center; }
+        Text { text: label; color: #9da5b4; font-size: 12px; font-weight: 600; horizontal-alignment: center; }
+    }
+}
+
+export component UnifiedDashboardView inherits VerticalLayout {
+    in property <UiMonitor> mon;
+    in property <UiPendingFlags> pending-flags;
+    in property <bool> is-en: false;
+    in property <bool> is-compact: false;
+    in property <color> accent: #f05a46;
+    in property <string> glow-style: "subtle";
+    in property <bool> hide-unsupported: false;
+    in property <bool> compare-active: false;
+    in property <bool> power-saving-mode: false;
+    in property <bool> asus-panel-od-sup: false;
+    in property <bool> asus-panel-od-en: false;
+    in-out property <bool> advanced-open: false;
+
+    in property <int> current-brightness: 75;
+    in property <int> current-contrast: 50;
+    in property <int> current-sharpness: 50;
+    in property <int> current-saturation: 50;
+    in property <int> current-red-gain: 50;
+    in property <int> current-green-gain: 50;
+    in property <int> current-blue-gain: 50;
+    in property <int> current-volume: 40;
+
+    // Azioni immediate (senza Salva/Indietro/Ripristina)
+    callback set-vcp(int, int, int);
+    callback set-vcp-preview(int, int, int);
+    callback set-hdr(int, bool);
+    callback set-refresh-rate(int, int);
+    callback set-orientation(int, int);
+    callback set-dpi-scale(int, int);
+    callback set-asus-panel-overdrive(bool);
+    callback rescan-monitors();
+    callback apply-preset(int, int, int);
+
+    // ASUS GameVisual
+    callback select-gamevisual-mode(int, int);
+    callback reset-gamevisual-mode(int);
+    callback toggle-compare(int);
+    callback import-display-profile(int);
+    callback export-display-profile(int);
+    callback set-gamevisual-setting(int, string, int);
+
+    // AOC
+    callback aoc-set-game-mode(int, int);
+    callback aoc-set-eco-mode(int, int);
+    callback aoc-set-low-blue(int, int);
+    callback aoc-set-setting(int, string, int);
+    callback aoc-set-dcr(int, bool);
+    callback aoc-set-audio-mute(int, bool);
+    callback aoc-set-image-ratio(int, int);
+
+    // SW LUT
+    callback set-sw-lut(int, bool, int, int, int, int, int, int);
+    callback reset-sw-lut(int);
+
+    // Azioni anteprima inline per parametri specifici
+    callback reset-param(int, string);
+    callback undo-param(int, string);
+    callback save-param(int, string);
+
+    // Modale conferma VCP critici
+    callback request-confirm-vcp(int, int, int, string, string);
+
+    spacing: is-compact ? 14px : 18px;
+    alignment: start;
+
+    // ========================================================================
+    // BLOCCO 1: HERO MONITOR + LUMINOSITÀ (immediata) + CONTRASTO (specifico)
+    // ========================================================================
+    DashCard {
+        VerticalLayout {
+            padding: is-compact ? 18px : 22px;
+            spacing: 16px;
+
+            HorizontalLayout {
+                spacing: 20px;
+                alignment: space-between;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 10px;
+
+                    Text {
+                        text: mon.name;
+                        color: #f4f6fa;
+                        font-size: is-compact ? 24px : 28px;
+                        font-weight: 800;
+                        overflow: elide;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+
+                        Rectangle {
+                            height: 28px;
+                            border-radius: 6px;
+                            background: #2a2f3b;
+                            border-width: 1px;
+                            border-color: #3a4152;
+                            HorizontalLayout {
+                                padding-left: 10px; padding-right: 12px; spacing: 8px; alignment: center;
+                                Rectangle {
+                                    width: 8px; height: 8px; border-radius: 4px; y: (parent.height - self.height) / 2;
+                                    background: mon.ddc-supported ? #39d353 : (mon.is-internal-wmi ? #38bdf8 : #f59e0b);
+                                }
+                                Text {
+                                    text: mon.ddc-supported
+                                        ? (is-en ? "DDC/CI Active" : "DDC/CI Attivo")
+                                        : (mon.is-internal-wmi ? (is-en ? "Internal WMI" : "WMI Integrato") : (is-en ? "Read-Only" : "Solo Lettura"));
+                                    color: #e4e8f2; font-size: 12.5px; font-weight: 600; vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 28px;
+                            border-radius: 6px;
+                            background: #262b36;
+                            border-width: 1px;
+                            border-color: #343a49;
+                            HorizontalLayout {
+                                padding-left: 10px; padding-right: 10px; alignment: center;
+                                Text { text: mon.resolution; color: #cbd3e2; font-size: 12.5px; font-weight: 600; vertical-alignment: center; }
+                            }
+                        }
+
+                        if mon.is-asus : Rectangle {
+                            height: 28px; border-radius: 6px; background: accent.with-alpha(0.18); border-width: 1px; border-color: accent.with-alpha(0.5);
+                            HorizontalLayout {
+                                padding-left: 10px; padding-right: 10px; alignment: center;
+                                Text { text: mon.is-oled ? "ASUS OLED" : "ASUS"; color: accent.brighter(0.25); font-size: 12px; font-weight: 800; vertical-alignment: center; }
+                            }
+                        }
+
+                        if mon.is-aoc : Rectangle {
+                            height: 28px; border-radius: 6px; background: accent.with-alpha(0.18); border-width: 1px; border-color: accent.with-alpha(0.5);
+                            HorizontalLayout {
+                                padding-left: 10px; padding-right: 10px; alignment: center;
+                                Text { text: "AOC"; color: accent.brighter(0.25); font-size: 12px; font-weight: 800; vertical-alignment: center; }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        DashChip {
+                            text: is-en ? "↻ Refresh" : "↻ Aggiorna";
+                            accent: root.accent;
+                            glow-style: root.glow-style;
+                            clicked => { root.rescan-monitors(); }
+                        }
+                    }
+                }
+
+                DashArcGauge {
+                    percentage: root.current-brightness;
+                    label: is-en ? "Brightness" : "Luminosità";
+                    accent: root.accent;
+                    glow-style: root.glow-style;
+                    enabled: mon.brightness-sup || mon.is-internal-wmi;
+                    adjusted(v) => { root.set-vcp(mon.id, 16, v); }
+                }
+            }
+
+            Rectangle { height: 1px; background: #2d323e; }
+
+            // Luminosità (IMMEDIATA — nessun Salva/Indietro/Ripristina)
+            VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: is-en ? "Brightness" : "Luminosità";
+                        color: #ffffff; font-size: 15px; font-weight: 700; vertical-alignment: center;
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        DashChip { text: "35%"; min-width: 50px; height: 30px; active: root.current-brightness == 35; accent: root.accent; clicked => { root.set-vcp(mon.id, 16, 35); } }
+                        DashChip { text: "65%"; min-width: 50px; height: 30px; active: root.current-brightness == 65; accent: root.accent; clicked => { root.set-vcp(mon.id, 16, 65); } }
+                        DashChip { text: "100%"; min-width: 56px; height: 30px; active: root.current-brightness == 100; accent: root.accent; clicked => { root.set-vcp(mon.id, 16, 100); } }
+                        Text {
+                            text: "\{root.current-brightness}%";
+                            color: root.accent.brighter(0.2);
+                            font-size: 15px; font-weight: 800; width: 46px; horizontal-alignment: right; vertical-alignment: center;
+                        }
+                    }
+                }
+                DashSlider {
+                    value: root.current-brightness;
+                    minimum: 0;
+                    maximum: Math.max(100, mon.brightness-max);
+                    track-color: root.accent;
+                    glow-style: root.glow-style;
+                    enabled: mon.brightness-sup || mon.is-internal-wmi;
+                    changed(v) => { root.set-vcp(mon.id, 16, v); }
+                }
+            }
+
+            // Contrasto (SPECIFICO — con anteprima + Ripristina/Indietro/Salva inline)
+            if mon.contrast-sup || !root.hide-unsupported : VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: is-en ? "Contrast" : "Contrasto";
+                        color: mon.contrast-sup ? #eef1f7 : #737b8c;
+                        font-size: 14.5px; font-weight: 600;
+                    }
+                    Text {
+                        text: mon.contrast-sup ? "\{root.current-contrast}" : "N/D";
+                        color: mon.contrast-sup ? #ffffff : #737b8c;
+                        font-size: 14.5px; font-weight: 700;
+                    }
+                }
+                DashSlider {
+                    value: root.current-contrast;
+                    minimum: 0;
+                    maximum: Math.max(1, mon.contrast-max);
+                    track-color: root.accent;
+                    glow-style: root.glow-style;
+                    enabled: mon.contrast-sup;
+                    changed(v) => { root.set-vcp-preview(mon.id, 18, v); }
+                }
+                ParamActionBar {
+                    dirty: pending-flags.contrast;
+                    lang-en: root.is-en;
+                    accent-color: root.accent;
+                    compact: root.is-compact;
+                    reset-clicked => { root.reset-param(mon.id, "contrast"); }
+                    undo-clicked => { root.undo-param(mon.id, "contrast"); }
+                    save-clicked => { root.save-param(mon.id, "contrast"); }
+                }
+            }
+        }
+    }
+
+    // ========================================================================
+    // BLOCCO 2: PERSONALIZZATO PER BRAND
+    // ========================================================================
+
+    // 2A. ASUS — GameVisual unificato direttamente nella Dashboard
+    if mon.is-asus : DashCard {
+        VerticalLayout {
+            padding: is-compact ? 18px : 22px;
+            spacing: 14px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: 10px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text { text: "GameVisual"; color: #ffffff; font-size: 17px; font-weight: 700; }
+                    Text {
+                        text: is-en ? "Quick monitor display modes (applied instantly)" : "Modalità rapide del monitor ASUS (applicazione immediata)";
+                        color: #9aa3b5; font-size: 12.5px;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    DashChip { text: is-en ? "Compare" : "Confronta"; active: root.compare-active; accent: root.accent; clicked => { root.toggle-compare(mon.id); } }
+                    DashChip { text: is-en ? "Reset" : "Ripristina"; accent: root.accent; clicked => { root.reset-gamevisual-mode(mon.id); } }
+                    DashChip { text: is-en ? "Import" : "Importa"; accent: root.accent; clicked => { root.import-display-profile(mon.id); } }
+                    DashChip { text: is-en ? "Export" : "Esporta"; accent: root.accent; clicked => { root.export-display-profile(mon.id); } }
+                }
+            }
+
+            for row in [0, 1, 2] : HorizontalLayout {
+                spacing: 10px;
+                for col in [0, 1, 2] : DashChip {
+                    property <int> idx: row * 3 + col;
+                    property <[string]> it-names: ["Scenario", "Corsa", "Cinema", "RTS/RPG", "FPS", "sRGB", "MOBA", "Visione Notturna", "Utente"];
+                    property <[string]> en-names: ["Scenery", "Racing", "Cinema", "RTS/RPG", "FPS", "sRGB", "MOBA", "Night Vision", "User"];
+                    horizontal-stretch: 1;
+                    height: 44px;
+                    text: root.is-en ? en-names[idx] : it-names[idx];
+                    active: mon.gamevisual-mode == idx;
+                    enabled: mon.gamevisual-sup && !root.power-saving-mode;
+                    accent: root.accent;
+                    glow-style: root.glow-style;
+                    clicked => { root.select-gamevisual-mode(mon.id, idx); }
+                }
+            }
+        }
+    }
+
+    // 2B. AOC — Game Mode, Eco Mode e Low Blue direttamente nella Dashboard
+    if mon.is-aoc : DashCard {
+        VerticalLayout {
+            padding: is-compact ? 18px : 22px;
+            spacing: 14px;
+
+            Text {
+                text: is-en ? "AOC Quick Modes" : "Modalità Rapide AOC";
+                color: #ffffff; font-size: 17px; font-weight: 700;
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+                Text { text: is-en ? "Game Mode (instant)" : "Modalità Gioco (immediata)"; color: #c5cbd6; font-size: 13.5px; font-weight: 600; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for gm[idx] in (is-en ? ["Off", "FPS", "RTS", "Racing", "Gamer 1", "Gamer 2"] : ["Off", "FPS", "RTS", "Corsa", "Gamer 1", "Gamer 2"]) : DashChip {
+                        horizontal-stretch: 1;
+                        text: gm;
+                        active: mon.aoc-game-mode == idx;
+                        accent: root.accent;
+                        glow-style: root.glow-style;
+                        clicked => { root.aoc-set-game-mode(mon.id, idx); }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+                Text { text: is-en ? "Eco Mode (instant)" : "Modalità Eco (immediata)"; color: #c5cbd6; font-size: 13.5px; font-weight: 600; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for eco[idx] in (is-en ? ["Standard", "Text", "Internet", "Game", "Movie", "Sports"] : ["Standard", "Testo", "Internet", "Gioco", "Film", "Sport"]) : DashChip {
+                        horizontal-stretch: 1;
+                        text: eco;
+                        active: mon.aoc-eco-mode == idx;
+                        accent: root.accent;
+                        glow-style: root.glow-style;
+                        clicked => { root.aoc-set-eco-mode(mon.id, idx); }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+                Text { text: is-en ? "Low Blue Mode" : "Luce Blu Bassa"; color: #c5cbd6; font-size: 13.5px; font-weight: 600; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for lb[idx] in (is-en ? ["Off", "Multimedia", "Internet", "Office", "Reading"] : ["Off", "Multimedia", "Internet", "Ufficio", "Lettura"]) : DashChip {
+                        horizontal-stretch: 1;
+                        text: lb;
+                        active: mon.aoc-low-blue == idx;
+                        accent: root.accent;
+                        glow-style: root.glow-style;
+                        clicked => { root.aoc-set-low-blue(mon.id, idx); }
+                    }
+                }
+                ParamActionBar {
+                    dirty: pending-flags.aoc-low-blue;
+                    lang-en: root.is-en;
+                    accent-color: root.accent;
+                    compact: root.is-compact;
+                    reset-clicked => { root.reset-param(mon.id, "aoc_low_blue"); }
+                    undo-clicked => { root.undo-param(mon.id, "aoc_low_blue"); }
+                    save-clicked => { root.save-param(mon.id, "aoc_low_blue"); }
+                }
+            }
+        }
+    }
+
+    // 2C. Laptop WMI — Display Nativo (SENZA Luce Notturna, ora in Windows)
+    if mon.is-internal-wmi && !mon.is-asus && !mon.is-aoc : DashCard {
+        VerticalLayout {
+            padding: is-compact ? 18px : 22px;
+            spacing: 14px;
+
+            Text {
+                text: is-en ? "Native Display Controls" : "Controlli Display Nativo";
+                color: #ffffff; font-size: 17px; font-weight: 700;
+            }
+
+            if mon.available-hz.length > 0 : HorizontalLayout {
+                spacing: 8px; alignment: start;
+                Text { text: "Hz:"; color: #c5cbd6; font-size: 13.5px; font-weight: 600; width: 92px; vertical-alignment: center; }
+                for hz in mon.available-hz : DashChip {
+                    text: hz + " Hz";
+                    active: mon.current-hz == hz;
+                    accent: root.accent;
+                    clicked => { root.set-refresh-rate(mon.id, hz); }
+                }
+            }
+
+            if mon.available-dpi-scales.length > 0 : HorizontalLayout {
+                spacing: 8px; alignment: start;
+                Text { text: is-en ? "DPI Scale:" : "Scala DPI:"; color: #c5cbd6; font-size: 13.5px; font-weight: 600; width: 92px; vertical-alignment: center; }
+                for pct in mon.available-dpi-scales : DashChip {
+                    text: pct + "%";
+                    active: mon.dpi-scale-pct == pct;
+                    accent: root.accent;
+                    clicked => { root.set-dpi-scale(mon.id, pct); }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px; alignment: start;
+                Text { text: is-en ? "Orientation:" : "Orientamento:"; color: #c5cbd6; font-size: 13.5px; font-weight: 600; width: 92px; vertical-alignment: center; }
+                for deg in [0, 90, 180, 270] : DashChip {
+                    text: deg + "°";
+                    active: mon.orientation-deg == deg;
+                    accent: root.accent;
+                    clicked => { root.set-orientation(mon.id, deg); }
+                }
+            }
+
+            if mon.hdr-supported : HorizontalLayout {
+                alignment: space-between;
+                Text { text: "Windows HDR"; color: #eef1f7; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                DashToggle { checked: mon.hdr-enabled; accent: root.accent; toggled(v) => { root.set-hdr(mon.id, v); } }
+            }
+
+            if root.asus-panel-od-sup : HorizontalLayout {
+                alignment: space-between;
+                Text { text: "ASUS Panel Overdrive"; color: #eef1f7; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                DashToggle { checked: root.asus-panel-od-en; accent: root.accent; toggled(v) => { root.set-asus-panel-overdrive(v); } }
+            }
+        }
+    }
+
+    // 2D. Monitor Esterno Generico — Preset rapidi + Hz + HDR
+    if !mon.is-asus && !mon.is-aoc && !mon.is-internal-wmi : DashCard {
+        VerticalLayout {
+            padding: is-compact ? 18px : 22px;
+            spacing: 14px;
+
+            Text {
+                text: is-en ? "Quick Presets & Display" : "Preset Rapidi & Display";
+                color: #ffffff; font-size: 17px; font-weight: 700;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                DashChip { horizontal-stretch: 1; text: "Gaming"; accent: root.accent; clicked => { root.apply-preset(mon.id, 90, 75); } }
+                DashChip { horizontal-stretch: 1; text: "Cinema"; accent: root.accent; clicked => { root.apply-preset(mon.id, 65, 80); } }
+                DashChip { horizontal-stretch: 1; text: is-en ? "Reading" : "Lettura"; accent: root.accent; clicked => { root.apply-preset(mon.id, 40, 50); } }
+                DashChip { horizontal-stretch: 1; text: is-en ? "Work" : "Ufficio"; accent: root.accent; clicked => { root.apply-preset(mon.id, 60, 55); } }
+            }
+
+            if mon.available-hz.length > 0 : HorizontalLayout {
+                spacing: 8px; alignment: start;
+                Text { text: "Refresh:"; color: #c5cbd6; font-size: 13.5px; font-weight: 600; width: 74px; vertical-alignment: center; }
+                for hz in mon.available-hz : DashChip {
+                    text: hz + " Hz";
+                    active: mon.current-hz == hz;
+                    accent: root.accent;
+                    clicked => { root.set-refresh-rate(mon.id, hz); }
+                }
+            }
+
+            if mon.hdr-supported : HorizontalLayout {
+                alignment: space-between;
+                Text { text: "Windows HDR"; color: #eef1f7; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                DashToggle { checked: mon.hdr-enabled; accent: root.accent; toggled(v) => { root.set-hdr(mon.id, v); } }
+            }
+        }
+    }
+
+    // ========================================================================
+    // BLOCCO 3: AUDIO & SORGENTE INPUT (immediati, solo se supportati)
+    // ========================================================================
+    if mon.volume-sup || mon.input-sup : DashCard {
+        VerticalLayout {
+            padding: is-compact ? 18px : 22px;
+            spacing: 14px;
+
+            Text {
+                text: is-en ? "Audio & Input Source" : "Audio & Sorgente Input";
+                color: #ffffff; font-size: 17px; font-weight: 700;
+            }
+
+            if mon.volume-sup : VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: is-en ? "Speaker Volume" : "Volume Altoparlanti"; color: #e4e8f2; font-size: 14px; font-weight: 600; }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text { text: "\{root.current-volume}%"; color: #ffffff; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+                        if mon.is-aoc : DashChip {
+                            text: mon.aoc-audio-mute ? (is-en ? "Unmute" : "Riattiva") : (is-en ? "Mute" : "Muto");
+                            height: 30px;
+                            active: mon.aoc-audio-mute;
+                            accent: root.accent;
+                            clicked => { root.aoc-set-audio-mute(mon.id, !mon.aoc-audio-mute); }
+                        }
+                    }
+                }
+                DashSlider {
+                    value: root.current-volume;
+                    minimum: 0;
+                    maximum: 100;
+                    track-color: root.accent;
+                    glow-style: root.glow-style;
+                    changed(v) => { root.set-vcp(mon.id, 98, v); }
+                }
+            }
+
+            if mon.input-sup : VerticalLayout {
+                spacing: 8px;
+                Text { text: is-en ? "Input Source" : "Sorgente Input"; color: #e4e8f2; font-size: 14px; font-weight: 600; }
+                HorizontalLayout {
+                    spacing: 8px; alignment: start;
+                    for opt in mon.input-options : DashChip {
+                        text: opt.label;
+                        active: mon.input-source == opt.value;
+                        accent: root.accent;
+                        glow-style: root.glow-style;
+                        clicked => { root.set-vcp(mon.id, 96, opt.value); }
+                    }
+                }
+            }
+        }
+    }
+
+    // ========================================================================
+    // BARRA ESPANDIBILE: "IMPOSTAZIONI AVANZATE" (chiusa di default)
+    // ========================================================================
+    Rectangle {
+        height: 46px;
+        border-radius: 10px;
+        background: adv-ta.has-hover ? #282e3b : #1e222b;
+        border-width: 1px;
+        border-color: root.advanced-open ? root.accent.with-alpha(0.55) : (adv-ta.has-hover ? #3d4558 : #2d323e);
+        animate background, border-color { duration: 140ms; }
+
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 10px;
+            alignment: space-between;
+
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                Text {
+                    text: root.advanced-open ? "▾" : "▸";
+                    color: root.accent;
+                    font-size: 16px;
+                    font-weight: 800;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: is-en ? "Advanced Settings" : "Impostazioni avanzate";
+                    color: #ffffff;
+                    font-size: 15px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                if pending-flags.any-advanced-dirty : Rectangle {
+                    height: 20px;
+                    min-width: 78px;
+                    border-radius: 5px;
+                    y: (parent.height - self.height) / 2;
+                    background: root.accent.with-alpha(0.22);
+                    border-width: 1px;
+                    border-color: root.accent.with-alpha(0.6);
+                    Text {
+                        text: is-en ? "Unsaved" : "Non salvate";
+                        color: root.accent.brighter(0.25);
+                        font-size: 10.5px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            Text {
+                text: root.advanced-open ? (is-en ? "Hide" : "Nascondi") : (is-en ? "Show all" : "Espandi");
+                color: #9aa3b5;
+                font-size: 13px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+
+        adv-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.advanced-open = !root.advanced-open; }
+        }
+    }
+
+    // ========================================================================
+    // CONTENUTO "IMPOSTAZIONI AVANZATE"
+    // ========================================================================
+    if root.advanced-open : VerticalLayout {
+        spacing: is-compact ? 14px : 18px;
+
+        // A. Immagine & Gaming Avanzato
+        DashCard {
+            VerticalLayout {
+                padding: is-compact ? 16px : 20px;
+                spacing: 14px;
+
+                Text {
+                    text: is-en ? "Picture & Gaming Advanced" : "Immagine & Gaming Avanzato";
+                    color: #ffffff; font-size: 16px; font-weight: 700;
+                }
+
+                // Nitidezza / Sharpness
+                if mon.sharpness-sup : VerticalLayout {
+                    spacing: 5px;
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: is-en ? "Sharpness" : "Nitidezza"; color: #e4e8f2; font-size: 14px; font-weight: 600; }
+                        Text { text: "\{root.current-sharpness}"; color: #ffffff; font-size: 14px; font-weight: 700; }
+                    }
+                    DashSlider { value: root.current-sharpness; minimum: 0; maximum: Math.max(1, mon.sharpness-max); track-color: root.accent; glow-style: root.glow-style; changed(v) => { root.set-vcp-preview(mon.id, 135, v); } }
+                    ParamActionBar { dirty: pending-flags.sharpness; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "sharpness"); } undo-clicked => { root.undo-param(mon.id, "sharpness"); } save-clicked => { root.save-param(mon.id, "sharpness"); } }
+                }
+
+                // Saturazione
+                if mon.saturation-sup : VerticalLayout {
+                    spacing: 5px;
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: is-en ? "Saturation" : "Saturazione"; color: #e4e8f2; font-size: 14px; font-weight: 600; }
+                        Text { text: "\{root.current-saturation}"; color: #ffffff; font-size: 14px; font-weight: 700; }
+                    }
+                    DashSlider { value: root.current-saturation; minimum: 0; maximum: Math.max(1, mon.saturation-max); track-color: root.accent; glow-style: root.glow-style; changed(v) => { root.set-vcp-preview(mon.id, 138, v); } }
+                    ParamActionBar { dirty: pending-flags.saturation; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "saturation"); } undo-clicked => { root.undo-param(mon.id, "saturation"); } save-clicked => { root.save-param(mon.id, "saturation"); } }
+                }
+
+                // ASUS VividPixel
+                if mon.is-asus && mon.vivid-pixel-sup : VerticalLayout {
+                    spacing: 5px;
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "VividPixel"; color: #e4e8f2; font-size: 14px; font-weight: 600; }
+                        Text { text: "\{mon.vivid-pixel}"; color: #ffffff; font-size: 14px; font-weight: 700; }
+                    }
+                    DashSlider { value: mon.vivid-pixel; minimum: 0; maximum: Math.max(1, mon.vivid-pixel-max); track-color: root.accent; glow-style: root.glow-style; changed(v) => { root.set-gamevisual-setting(mon.id, "vivid_pixel", v); } }
+                    ParamActionBar { dirty: pending-flags.vivid-pixel; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "vivid_pixel"); } undo-clicked => { root.undo-param(mon.id, "vivid_pixel"); } save-clicked => { root.save-param(mon.id, "vivid_pixel"); } }
+                }
+
+                // ASUS Variable OD
+                if mon.is-asus && mon.variable-od-sup : VerticalLayout {
+                    spacing: 5px;
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: is-en ? "Variable Overdrive" : "Overdrive Variabile"; color: #e4e8f2; font-size: 14px; font-weight: 600; }
+                        Text { text: "\{mon.variable-od}"; color: #ffffff; font-size: 14px; font-weight: 700; }
+                    }
+                    DashSlider { value: mon.variable-od; minimum: 0; maximum: Math.max(1, mon.variable-od-max); track-color: root.accent; glow-style: root.glow-style; changed(v) => { root.set-gamevisual-setting(mon.id, "variable_od", v); } }
+                    ParamActionBar { dirty: pending-flags.variable-od; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "variable_od"); } undo-clicked => { root.undo-param(mon.id, "variable_od"); } save-clicked => { root.save-param(mon.id, "variable_od"); } }
+                }
+
+                // ASUS Blue Light Filter (monitor)
+                if mon.is-asus && mon.blue-light-sup : VerticalLayout {
+                    spacing: 5px;
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: is-en ? "Monitor Blue Light Filter" : "Filtro Luce Blu Monitor"; color: #e4e8f2; font-size: 14px; font-weight: 600; }
+                        Text { text: "\{mon.blue-light}"; color: #ffffff; font-size: 14px; font-weight: 700; }
+                    }
+                    DashSlider { value: mon.blue-light; minimum: 0; maximum: Math.max(1, mon.blue-light-max); track-color: root.accent; glow-style: root.glow-style; changed(v) => { root.set-gamevisual-setting(mon.id, "blue_light", v); } }
+                    ParamActionBar { dirty: pending-flags.blue-light; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "blue_light"); } undo-clicked => { root.undo-param(mon.id, "blue_light"); } save-clicked => { root.save-param(mon.id, "blue_light"); } }
+                }
+
+                // ASUS Shadow Boost
+                if mon.is-asus && mon.shadow-boost-sup : VerticalLayout {
+                    spacing: 5px;
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "Shadow Boost"; color: #e4e8f2; font-size: 14px; font-weight: 600; }
+                        Text { text: "\{mon.shadow-boost}"; color: #ffffff; font-size: 14px; font-weight: 700; }
+                    }
+                    DashSlider { value: mon.shadow-boost; minimum: 0; maximum: Math.max(1, mon.shadow-boost-max); track-color: root.accent; glow-style: root.glow-style; changed(v) => { root.set-gamevisual-setting(mon.id, "shadow_boost", v); } }
+                    ParamActionBar { dirty: pending-flags.shadow-boost; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "shadow_boost"); } undo-clicked => { root.undo-param(mon.id, "shadow_boost"); } save-clicked => { root.save-param(mon.id, "shadow_boost"); } }
+                }
+
+                // ASUS ELMB
+                if mon.is-asus && mon.elmb-sup : VerticalLayout {
+                    spacing: 5px;
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "ELMB"; color: #e4e8f2; font-size: 14px; font-weight: 600; }
+                        Text { text: "\{mon.elmb}"; color: #ffffff; font-size: 14px; font-weight: 700; }
+                    }
+                    DashSlider { value: mon.elmb; minimum: 0; maximum: Math.max(1, mon.elmb-max); track-color: root.accent; glow-style: root.glow-style; changed(v) => { root.set-gamevisual-setting(mon.id, "elmb", v); } }
+                    ParamActionBar { dirty: pending-flags.elmb; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "elmb"); } undo-clicked => { root.undo-param(mon.id, "elmb"); } save-clicked => { root.save-param(mon.id, "elmb"); } }
+                }
+
+                // ASUS OLED Uniform Brightness
+                if mon.is-asus && mon.uniform-brightness-sup : VerticalLayout {
+                    spacing: 5px;
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: is-en ? "Uniform Brightness (OLED)" : "Luminosità Uniforme (OLED)"; color: #e4e8f2; font-size: 14px; font-weight: 600; }
+                        DashToggle { checked: mon.uniform-brightness; accent: root.accent; toggled(v) => { root.set-gamevisual-setting(mon.id, "uniform_brightness", v ? 1 : 0); } }
+                    }
+                    ParamActionBar { dirty: pending-flags.uniform-brightness; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "uniform_brightness"); } undo-clicked => { root.undo-param(mon.id, "uniform_brightness"); } save-clicked => { root.save-param(mon.id, "uniform_brightness"); } }
+                }
+
+                // AOC Shadow Control & Game Color & Overdrive
+                if mon.is-aoc && mon.aoc-shadow-hw : VerticalLayout {
+                    spacing: 5px;
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "Shadow Control"; color: #e4e8f2; font-size: 14px; font-weight: 600; }
+                        Text { text: "\{mon.aoc-shadow-control}"; color: #ffffff; font-size: 14px; font-weight: 700; }
+                    }
+                    DashSlider { value: mon.aoc-shadow-control; minimum: 0; maximum: 100; track-color: root.accent; glow-style: root.glow-style; changed(v) => { root.aoc-set-setting(mon.id, "shadow_control", v); } }
+                    ParamActionBar { dirty: pending-flags.aoc-shadow-control; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "aoc_shadow_control"); } undo-clicked => { root.undo-param(mon.id, "aoc_shadow_control"); } save-clicked => { root.save-param(mon.id, "aoc_shadow_control"); } }
+                }
+
+                if mon.is-aoc && mon.aoc-game-color-hw : VerticalLayout {
+                    spacing: 5px;
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "Game Color"; color: #e4e8f2; font-size: 14px; font-weight: 600; }
+                        Text { text: "\{mon.aoc-game-color}"; color: #ffffff; font-size: 14px; font-weight: 700; }
+                    }
+                    DashSlider { value: mon.aoc-game-color; minimum: 0; maximum: 20; track-color: root.accent; glow-style: root.glow-style; changed(v) => { root.aoc-set-setting(mon.id, "game_color", v); } }
+                    ParamActionBar { dirty: pending-flags.aoc-game-color; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "aoc_game_color"); } undo-clicked => { root.undo-param(mon.id, "aoc_game_color"); } save-clicked => { root.save-param(mon.id, "aoc_game_color"); } }
+                }
+
+                if mon.is-aoc && mon.aoc-overdrive-hw : VerticalLayout {
+                    spacing: 5px;
+                    Text { text: "Overdrive"; color: #e4e8f2; font-size: 14px; font-weight: 600; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        for od[idx] in (is-en ? ["Off", "Weak", "Medium", "Strong"] : ["Off", "Debole", "Medio", "Forte"]) : DashChip {
+                            horizontal-stretch: 1; text: od; active: mon.aoc-overdrive == idx; accent: root.accent;
+                            clicked => { root.aoc-set-setting(mon.id, "overdrive", idx); }
+                        }
+                    }
+                    ParamActionBar { dirty: pending-flags.aoc-overdrive; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "aoc_overdrive"); } undo-clicked => { root.undo-param(mon.id, "aoc_overdrive"); } save-clicked => { root.save-param(mon.id, "aoc_overdrive"); } }
+                }
+
+                if mon.is-aoc && mon.aoc-dcr-hw : VerticalLayout {
+                    spacing: 5px;
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "DCR (Dynamic Contrast)"; color: #e4e8f2; font-size: 14px; font-weight: 600; }
+                        DashToggle { checked: mon.aoc-dcr; accent: root.accent; toggled(v) => { root.aoc-set-dcr(mon.id, v); } }
+                    }
+                    ParamActionBar { dirty: pending-flags.aoc-dcr; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "aoc_dcr"); } undo-clicked => { root.undo-param(mon.id, "aoc_dcr"); } save-clicked => { root.save-param(mon.id, "aoc_dcr"); } }
+                }
+            }
+        }
+
+        // B. Colore & Guadagno RGB
+        if mon.rgb-sup || mon.color-temp-sup || (mon.is-asus && mon.color-space-sup) : DashCard {
+            VerticalLayout {
+                padding: is-compact ? 16px : 20px;
+                spacing: 14px;
+
+                Text {
+                    text: is-en ? "Color & RGB Gain" : "Colore & Guadagno RGB";
+                    color: #ffffff; font-size: 16px; font-weight: 700;
+                }
+
+                if mon.rgb-sup : VerticalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        spacing: 4px;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text { text: is-en ? "Red Gain" : "Rosso (R)"; color: #ff8a80; font-size: 14px; font-weight: 600; }
+                            Text { text: "\{root.current-red-gain}"; color: #ffffff; font-size: 14px; font-weight: 700; }
+                        }
+                        DashSlider { value: root.current-red-gain; minimum: 0; maximum: 100; track-color: #ff5252; glow-style: root.glow-style; changed(v) => { root.set-vcp-preview(mon.id, 22, v); } }
+                        ParamActionBar { dirty: pending-flags.red-gain; lang-en: root.is-en; accent-color: #ff5252; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "red_gain"); } undo-clicked => { root.undo-param(mon.id, "red_gain"); } save-clicked => { root.save-param(mon.id, "red_gain"); } }
+                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text { text: is-en ? "Green Gain" : "Verde (G)"; color: #81c784; font-size: 14px; font-weight: 600; }
+                            Text { text: "\{root.current-green-gain}"; color: #ffffff; font-size: 14px; font-weight: 700; }
+                        }
+                        DashSlider { value: root.current-green-gain; minimum: 0; maximum: 100; track-color: #4caf50; glow-style: root.glow-style; changed(v) => { root.set-vcp-preview(mon.id, 24, v); } }
+                        ParamActionBar { dirty: pending-flags.green-gain; lang-en: root.is-en; accent-color: #4caf50; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "green_gain"); } undo-clicked => { root.undo-param(mon.id, "green_gain"); } save-clicked => { root.save-param(mon.id, "green_gain"); } }
+                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text { text: is-en ? "Blue Gain" : "Blu (B)"; color: #64b5f6; font-size: 14px; font-weight: 600; }
+                            Text { text: "\{root.current-blue-gain}"; color: #ffffff; font-size: 14px; font-weight: 700; }
+                        }
+                        DashSlider { value: root.current-blue-gain; minimum: 0; maximum: 100; track-color: #2196f3; glow-style: root.glow-style; changed(v) => { root.set-vcp-preview(mon.id, 26, v); } }
+                        ParamActionBar { dirty: pending-flags.blue-gain; lang-en: root.is-en; accent-color: #2196f3; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "blue_gain"); } undo-clicked => { root.undo-param(mon.id, "blue_gain"); } save-clicked => { root.save-param(mon.id, "blue_gain"); } }
+                    }
+                }
+            }
+        }
+
+        // C. Calibrazione SW LUT
+        DashCard {
+            VerticalLayout {
+                padding: is-compact ? 16px : 20px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: is-en ? "Software LUT Calibration" : "Calibrazione Colore SW LUT";
+                        color: #ffffff; font-size: 16px; font-weight: 700; vertical-alignment: center;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        DashChip {
+                            text: is-en ? "Reset LUT" : "Azzera LUT";
+                            height: 30px; accent: root.accent;
+                            clicked => { root.reset-sw-lut(mon.id); }
+                        }
+                        DashToggle {
+                            checked: mon.sw-lut-enabled;
+                            accent: root.accent;
+                            toggled(en) => { root.set-sw-lut(mon.id, en, mon.sw-gamma, mon.sw-warmth, mon.sw-contrast, mon.sw-red, mon.sw-green, mon.sw-blue); }
+                        }
+                    }
+                }
+
+                if mon.sw-lut-enabled : VerticalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        spacing: 4px;
+                        HorizontalLayout { alignment: space-between; Text { text: "Gamma"; color: #e4e8f2; font-size: 13.5px; font-weight: 600; } Text { text: "\{mon.sw-gamma}%"; color: #fff; font-size: 13.5px; font-weight: 700; } }
+                        DashSlider { value: mon.sw-gamma; minimum: 50; maximum: 220; track-color: root.accent; glow-style: root.glow-style; changed(v) => { root.set-sw-lut(mon.id, true, v, mon.sw-warmth, mon.sw-contrast, mon.sw-red, mon.sw-green, mon.sw-blue); } }
+                        ParamActionBar { dirty: pending-flags.sw-gamma; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "sw_gamma"); } undo-clicked => { root.undo-param(mon.id, "sw_gamma"); } save-clicked => { root.save-param(mon.id, "sw_gamma"); } }
+                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        HorizontalLayout { alignment: space-between; Text { text: is-en ? "Warmth" : "Calore"; color: #e4e8f2; font-size: 13.5px; font-weight: 600; } Text { text: "\{mon.sw-warmth}"; color: #fff; font-size: 13.5px; font-weight: 700; } }
+                        DashSlider { value: mon.sw-warmth; minimum: -50; maximum: 50; track-color: root.accent; glow-style: root.glow-style; changed(v) => { root.set-sw-lut(mon.id, true, mon.sw-gamma, v, mon.sw-contrast, mon.sw-red, mon.sw-green, mon.sw-blue); } }
+                        ParamActionBar { dirty: pending-flags.sw-warmth; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "sw_warmth"); } undo-clicked => { root.undo-param(mon.id, "sw_warmth"); } save-clicked => { root.save-param(mon.id, "sw_warmth"); } }
+                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        HorizontalLayout { alignment: space-between; Text { text: is-en ? "SW Contrast" : "Contrasto SW"; color: #e4e8f2; font-size: 13.5px; font-weight: 600; } Text { text: "\{mon.sw-contrast}%"; color: #fff; font-size: 13.5px; font-weight: 700; } }
+                        DashSlider { value: mon.sw-contrast; minimum: 50; maximum: 150; track-color: root.accent; glow-style: root.glow-style; changed(v) => { root.set-sw-lut(mon.id, true, mon.sw-gamma, mon.sw-warmth, v, mon.sw-red, mon.sw-green, mon.sw-blue); } }
+                        ParamActionBar { dirty: pending-flags.sw-contrast; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "sw_contrast"); } undo-clicked => { root.undo-param(mon.id, "sw_contrast"); } save-clicked => { root.save-param(mon.id, "sw_contrast"); } }
+                    }
+                }
+            }
+        }
+
+        // D. Hardware VCP Rilevati (Raw VCP)
+        if mon.discovered-vcps.length > 0 : DashCard {
+            VerticalLayout {
+                padding: is-compact ? 16px : 20px;
+                spacing: 12px;
+
+                Text {
+                    text: is-en ? "Detected Hardware VCPs (Raw)" : "Hardware VCP Rilevati (Raw)";
+                    color: #ffffff; font-size: 16px; font-weight: 700;
+                }
+
+                for vcp in mon.discovered-vcps : Rectangle {
+                    border-radius: 8px;
+                    background: #181b23;
+                    border-width: 1px;
+                    border-color: vcp.dirty ? root.accent.with-alpha(0.6) : #2a303d;
+
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Rectangle {
+                                    height: 22px; min-width: 44px; border-radius: 4px; background: #262c38;
+                                    Text { text: vcp.hex-code; color: root.accent.brighter(0.2); font-size: 11px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                                Text {
+                                    text: root.is-en ? vcp.name-en : vcp.name-it;
+                                    color: #eef1f7; font-size: 13.5px; font-weight: 600; vertical-alignment: center;
+                                }
+                            }
+                            Text {
+                                text: vcp.is-read-only ? (is-en ? "Read-Only (\{vcp.current})" : "Solo Lettura (\{vcp.current})") : "\{vcp.current} / \{vcp.max}";
+                                color: #9aa3b5; font-size: 12.5px; vertical-alignment: center;
+                            }
+                        }
+
+                        if !vcp.is-read-only && vcp.is-continuous : DashSlider {
+                            value: vcp.current;
+                            minimum: 0;
+                            maximum: Math.max(1, vcp.max);
+                            track-color: root.accent;
+                            glow-style: root.glow-style;
+                            changed(val) => {
+                                if (vcp.is-critical) {
+                                    root.request-confirm-vcp(mon.id, vcp.code, val, root.is-en ? vcp.name-en : vcp.name-it, "VCP " + vcp.hex-code + " → " + val);
+                                } else {
+                                    root.set-vcp-preview(mon.id, vcp.code, val);
+                                }
+                            }
+                        }
+
+                        if !vcp.is-read-only && !vcp.is-continuous && vcp.options.length > 0 : HorizontalLayout {
+                            spacing: 6px; alignment: start;
+                            for opt in vcp.options : DashChip {
+                                height: 30px; min-width: 50px;
+                                text: opt.label;
+                                active: vcp.current == opt.value;
+                                accent: root.accent;
+                                clicked => {
+                                    if (vcp.is-critical) {
+                                        root.request-confirm-vcp(mon.id, vcp.code, opt.value, root.is-en ? vcp.name-en : vcp.name-it, opt.label + " (" + vcp.hex-code + ")");
+                                    } else {
+                                        root.set-vcp-preview(mon.id, vcp.code, opt.value);
+                                    }
+                                }
+                            }
+                        }
+
+                        if !vcp.is-read-only && !vcp.is-critical : ParamActionBar {
+                            dirty: vcp.dirty;
+                            lang-en: root.is-en;
+                            accent-color: root.accent;
+                            compact: root.is-compact;
+                            reset-clicked => { root.reset-param(mon.id, "vcp:" + vcp.code); }
+                            undo-clicked => { root.undo-param(mon.id, "vcp:" + vcp.code); }
+                            save-clicked => { root.save-param(mon.id, "vcp:" + vcp.code); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

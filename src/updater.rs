@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-pub const APP_VERSION: &str = "1.25";
+pub const APP_VERSION: &str = "1.27";
 pub const GITHUB_REPO: &str = "riccardo-bettini/Monitor-Manager";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -633,6 +633,24 @@ mod tests {
         assert_eq!(GameVisualMode::Racing.label_en(), "Racing");
         assert_eq!(GameVisualMode::RtsRpg.label_en(), "RTS/RPG");
     }
+
+    #[test]
+    fn dwc_config_preferred_crosshair_defaults_and_preserves() {
+        let legacy: DwcConfig = serde_json::from_str("{}").expect("legacy json");
+        assert_eq!(legacy.preferred_crosshair_style, 1);
+        assert_eq!(legacy.clamped_preferred_crosshair(), 1);
+
+        let custom: DwcConfig = serde_json::from_str(r#"{"preferred_crosshair_style": 4}"#).expect("custom json");
+        assert_eq!(custom.preferred_crosshair_style, 4);
+        assert_eq!(custom.clamped_preferred_crosshair(), 4);
+
+        let out_of_range: DwcConfig = serde_json::from_str(r#"{"preferred_crosshair_style": 0}"#).expect("oor json");
+        assert_eq!(out_of_range.clamped_preferred_crosshair(), 1);
+    }
+}
+
+fn default_preferred_crosshair() -> u32 {
+    1
 }
 
 /// Configurazione persistente DisplayWidget Center salvata in %APPDATA%\MonitorManager\dwc_config.json
@@ -649,6 +667,8 @@ pub struct DwcConfig {
     pub hotkeys_enabled: bool,
     pub hotkeys: Vec<crate::automation::HotkeyBinding>,
     pub update_policy: String,
+    #[serde(default = "default_preferred_crosshair")]
+    pub preferred_crosshair_style: u32,
 }
 
 impl Default for DwcConfig {
@@ -664,6 +684,7 @@ impl Default for DwcConfig {
             hotkeys_enabled: true,
             hotkeys: crate::automation::default_hotkeys(),
             update_policy: "manual".to_string(),
+            preferred_crosshair_style: default_preferred_crosshair(),
         }
     }
 }
@@ -683,10 +704,20 @@ impl DwcConfig {
                 if cfg.hotkeys.is_empty() {
                     cfg.hotkeys = crate::automation::default_hotkeys();
                 }
+                cfg.preferred_crosshair_style = cfg.preferred_crosshair_style.clamp(1, 6);
                 return cfg;
             }
         }
         Self::default()
+    }
+
+    pub fn clamped_preferred_crosshair(&self) -> u32 {
+        self.preferred_crosshair_style.clamp(1, 6)
+    }
+
+    pub fn set_preferred_crosshair_style(&mut self, style: u32) {
+        self.preferred_crosshair_style = style.clamp(1, 6);
+        self.save();
     }
 
     pub fn save(&self) {

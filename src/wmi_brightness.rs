@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use windows::core::{w, BSTR, VARIANT};
 use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
 use windows::Win32::System::Com::{
@@ -59,10 +60,14 @@ pub struct WmiMonitorIdentity {
 
 /// Sessione WMI riutilizzabile sullo stesso thread worker per aggiornamenti instant (<1ms).
 /// IMPORTANTE: l'ordine dei campi determina l'ordine di Drop in Rust!
-/// `services` (IWbemServices) DEVE essere dichiarato PRIMA di `_com` (ComGuard),
-/// così `IWbemServices::Release()` viene chiamato prima di `CoUninitialize()`.
+/// `services` e `in_params` DEVONO essere dichiarati PRIMA di `_com` (ComGuard),
+/// così tutti gli oggetti COM vengono rilasciati prima di `CoUninitialize()`.
 pub struct WmiSession {
     services: IWbemServices,
+    in_params: Option<IWbemClassObject>,
+    method_name: BSTR,
+    relpath_cache: HashMap<String, BSTR>,
+    all_relpaths: Vec<BSTR>,
     _com: ComGuard,
 }
 
@@ -98,12 +103,18 @@ impl WmiSession {
         };
         Some(Self {
             services,
+            in_params: None,
+            method_name: BSTR::from("WmiSetBrightness"),
+            relpath_cache: HashMap::new(),
+            all_relpaths: Vec::new(),
             _com: com,
         })
     }
 
-    pub fn set_brightness(&self, target_instance: &str, level: u32) -> bool {
-        let clamped = level.min(100) as u8;
+    fn ensure_in_params(&mut self) -> bool {
+        if self.in_params.is_some() {
+            return true;
+        }
         unsafe {
             let mut class_obj: Option<IWbemClassObject> = None;
             if self
@@ -122,7 +133,6 @@ impl WmiSession {
             let Some(class_obj) = class_obj else {
                 return false;
             };
-
             let mut in_sig: Option<IWbemClassObject> = None;
             if class_obj
                 .GetMethod(w!("WmiSetBrightness"), 0, &mut in_sig, std::ptr::null_mut())
@@ -133,7 +143,6 @@ impl WmiSession {
             let Some(in_sig) = in_sig else {
                 return false;
             };
-
             let Ok(in_params) = in_sig.SpawnInstance(0) else {
                 return false;
             };
@@ -145,16 +154,15 @@ impl WmiSession {
             {
                 return false;
             }
-            if in_params
-                .Put(w!("Brightness"), 0, &VARIANT::from(clamped), 0)
-                .is_err()
-                && in_params
-                    .Put(w!("Brightness"), 0, &VARIANT::from(clamped as i32), 0)
-                    .is_err()
-            {
-                return false;
-            }
+            self.in_params = Some(in_params);
+            true
+        }
+    }
 
+    fn refresh_relpath_cache(&mut self) -> bool {
+        self.relpath_cache.clear();
+        self.all_relpaths.clear();
+        unsafe {
             let Ok(enumerator) = self.services.ExecQuery(
                 &BSTR::from("WQL"),
                 &BSTR::from("SELECT InstanceName, __RELPATH FROM WmiMonitorBrightnessMethods"),
@@ -163,8 +171,6 @@ impl WmiSession {
             ) else {
                 return false;
             };
-
-            let mut applied = false;
             loop {
                 let mut objs: [Option<IWbemClassObject>; 1] = [None];
                 let mut returned = 0u32;
@@ -181,37 +187,104 @@ impl WmiSession {
                         if let (Ok(inst_bstr), Ok(rel_bstr)) =
                             (BSTR::try_from(&v_inst), BSTR::try_from(&v_rel))
                         {
-                            let inst = inst_bstr.to_string();
-                            if target_instance.is_empty()
-                                || inst.eq_ignore_ascii_case(target_instance)
-                                || matches_device_path(&inst, target_instance)
-                            {
-                                if self
-                                    .services
-                                    .ExecMethod(
-                                        &rel_bstr,
-                                        &BSTR::from("WmiSetBrightness"),
-                                        Default::default(),
-                                        None,
-                                        &in_params,
-                                        None,
-                                        None,
-                                    )
-                                    .is_ok()
-                                {
-                                    applied = true;
-                                }
-                                if !target_instance.is_empty() {
-                                    break;
-                                }
-                            }
+                            self.all_relpaths.push(rel_bstr.clone());
+                            self.relpath_cache.insert(inst_bstr.to_string(), rel_bstr);
                         }
                     }
                 }
             }
-
-            applied
         }
+        !self.all_relpaths.is_empty()
+    }
+
+    fn resolve_target_relpaths(&mut self, target_instance: &str) -> Vec<BSTR> {
+        if target_instance.is_empty() {
+            if self.all_relpaths.is_empty() {
+                let _ = self.refresh_relpath_cache();
+            }
+            return self.all_relpaths.clone();
+        }
+        if let Some(b) = self.relpath_cache.get(target_instance) {
+            return vec![b.clone()];
+        }
+        if let Some((_, b)) = self.relpath_cache.iter().find(|(inst, _)| {
+            inst.eq_ignore_ascii_case(target_instance)
+                || matches_device_path(inst, target_instance)
+        }) {
+            return vec![b.clone()];
+        }
+        if self.refresh_relpath_cache() {
+            if let Some(b) = self.relpath_cache.get(target_instance) {
+                return vec![b.clone()];
+            }
+            if let Some((_, b)) = self.relpath_cache.iter().find(|(inst, _)| {
+                inst.eq_ignore_ascii_case(target_instance)
+                    || matches_device_path(inst, target_instance)
+            }) {
+                return vec![b.clone()];
+            }
+        }
+        Vec::new()
+    }
+
+    fn exec_brightness_once(&mut self, target_instance: &str, clamped: u8) -> bool {
+        if !self.ensure_in_params() {
+            return false;
+        }
+        let Some(ref in_params) = self.in_params else {
+            return false;
+        };
+        unsafe {
+            if in_params
+                .Put(w!("Brightness"), 0, &VARIANT::from(clamped), 0)
+                .is_err()
+                && in_params
+                    .Put(w!("Brightness"), 0, &VARIANT::from(clamped as i32), 0)
+                    .is_err()
+            {
+                return false;
+            }
+        }
+        let targets = self.resolve_target_relpaths(target_instance);
+        if targets.is_empty() {
+            return false;
+        }
+        let Some(ref in_params) = self.in_params else {
+            return false;
+        };
+        let mut applied = false;
+        unsafe {
+            for rel_bstr in &targets {
+                if self
+                    .services
+                    .ExecMethod(
+                        rel_bstr,
+                        &self.method_name,
+                        Default::default(),
+                        None,
+                        in_params,
+                        None,
+                        None,
+                    )
+                    .is_ok()
+                {
+                    applied = true;
+                }
+            }
+        }
+        applied
+    }
+
+    pub fn set_brightness(&mut self, target_instance: &str, level: u32) -> bool {
+        let clamped = level.min(100) as u8;
+        if self.exec_brightness_once(target_instance, clamped) {
+            return true;
+        }
+        // Cache potrebbe essere obsoleta (cambio topologia display): rigenera e ritenta una volta
+        self.in_params = None;
+        self.relpath_cache.clear();
+        self.all_relpaths.clear();
+        self.exec_brightness_once(target_instance, clamped)
     }
 }
 
@@ -536,10 +609,15 @@ mod tests {
     fn wmi_set_brightness_noop_succeeds_when_panel_present() {
         let panels = query_wmi_panels();
         if let Some(panel) = panels.first() {
-            let session = WmiSession::connect().expect("WmiSession::connect must succeed");
+            let mut session = WmiSession::connect().expect("WmiSession::connect must succeed");
             assert!(
                 session.set_brightness(&panel.instance_name, panel.current),
-                "WmiSetBrightness failed for {}",
+                "WmiSetBrightness (initial) failed for {}",
+                panel.instance_name
+            );
+            assert!(
+                session.set_brightness(&panel.instance_name, panel.current),
+                "WmiSetBrightness (cached) failed for {}",
                 panel.instance_name
             );
         }
