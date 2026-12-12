@@ -107,6 +107,56 @@ fn get_window_hwnd_fallback() -> Option<windows_sys::Win32::Foundation::HWND> {
 
 static ACRYLIC_DESIRED: AtomicBool = AtomicBool::new(false);
 static IS_SIZING_OR_MOVING: AtomicBool = AtomicBool::new(false);
+static IS_MOVING_ONLY: AtomicBool = AtomicBool::new(false);
+static PENDING_MOVE_START: AtomicBool = AtomicBool::new(false);
+static NEEDS_REPAINT_AFTER_MOVE: AtomicBool = AtomicBool::new(false);
+static RAW_INPUT_DISABLED: AtomicBool = AtomicBool::new(false);
+
+fn disable_unused_raw_input() {
+    if RAW_INPUT_DISABLED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    #[repr(C)]
+    struct RawInputDevice {
+        usage_page: u16,
+        usage: u16,
+        flags: u32,
+        hwnd_target: windows_sys::Win32::Foundation::HWND,
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn RegisterRawInputDevices(
+            devices: *const RawInputDevice,
+            num_devices: u32,
+            cb_size: u32,
+        ) -> i32;
+    }
+    const RIDEV_REMOVE: u32 = 0x0000_0001;
+    const HID_USAGE_PAGE_GENERIC: u16 = 0x01;
+    const HID_USAGE_GENERIC_MOUSE: u16 = 0x02;
+    const HID_USAGE_GENERIC_KEYBOARD: u16 = 0x06;
+    let devices = [
+        RawInputDevice {
+            usage_page: HID_USAGE_PAGE_GENERIC,
+            usage: HID_USAGE_GENERIC_MOUSE,
+            flags: RIDEV_REMOVE,
+            hwnd_target: std::ptr::null_mut(),
+        },
+        RawInputDevice {
+            usage_page: HID_USAGE_PAGE_GENERIC,
+            usage: HID_USAGE_GENERIC_KEYBOARD,
+            flags: RIDEV_REMOVE,
+            hwnd_target: std::ptr::null_mut(),
+        },
+    ];
+    unsafe {
+        let _ = RegisterRawInputDevices(
+            devices.as_ptr(),
+            devices.len() as u32,
+            std::mem::size_of::<RawInputDevice>() as u32,
+        );
+    }
+}
 
 fn is_windows_11_or_greater() -> bool {
     static CACHED_WIN11: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -154,19 +204,38 @@ fn is_windows_11_or_greater() -> bool {
 }
 
 /// Attiva/disattiva rapidamente solo il backdrop DWM Acrylic (senza `SWP_FRAMECHANGED`)
-/// per sospendere il blur costoso durante `WM_ENTERSIZEMOVE` e ripristinarlo su `WM_EXITSIZEMOVE`.
+/// per sospendere il blur costoso e la composizione sheet-of-glass durante `WM_ENTERSIZEMOVE`
+/// e ripristinarli su `WM_EXITSIZEMOVE`.
 unsafe fn set_window_backdrop_fast(hwnd: windows_sys::Win32::Foundation::HWND, enabled: bool) {
-    use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+    use windows_sys::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmSetWindowAttribute};
+    use windows_sys::Win32::UI::Controls::MARGINS;
 
     if is_windows_11_or_greater() {
         // DWMSBT_TRANSIENTWINDOW = 3 (Acrylic sfocato), DWMSBT_NONE = 1 (nessun blur DWM)
         let backdrop_type: u32 = if enabled { 3 } else { 1 };
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            38, // DWMWA_SYSTEMBACKDROP_TYPE
-            &backdrop_type as *const _ as *const _,
-            std::mem::size_of::<u32>() as u32,
-        );
+        let margins = MARGINS {
+            cxLeftWidth: if enabled { -1 } else { 0 },
+            cxRightWidth: if enabled { -1 } else { 0 },
+            cyTopHeight: if enabled { -1 } else { 0 },
+            cyBottomHeight: if enabled { -1 } else { 0 },
+        };
+        if enabled {
+            let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                38, // DWMWA_SYSTEMBACKDROP_TYPE
+                &backdrop_type as *const _ as *const _,
+                std::mem::size_of::<u32>() as u32,
+            );
+        } else {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                38, // DWMWA_SYSTEMBACKDROP_TYPE
+                &backdrop_type as *const _ as *const _,
+                std::mem::size_of::<u32>() as u32,
+            );
+            let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        }
         return;
     }
 
@@ -225,10 +294,9 @@ unsafe fn set_window_backdrop_fast(hwnd: windows_sys::Win32::Foundation::HWND, e
 /// Su Windows 10 ricorre a SetWindowCompositionAttribute.
 fn set_window_acrylic(hwnd_opt: Option<windows_sys::Win32::Foundation::HWND>, enabled: bool) {
     use windows_sys::Win32::Graphics::Dwm::{
-        DwmEnableBlurBehindWindow, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
-        DWMWA_WINDOW_CORNER_PREFERENCE, DWM_BB_ENABLE, DWM_BLURBEHIND,
+        DwmEnableBlurBehindWindow, DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE,
+        DWM_BB_ENABLE, DWM_BLURBEHIND,
     };
-    use windows_sys::Win32::UI::Controls::MARGINS;
 
     ACRYLIC_DESIRED.store(enabled, Ordering::Release);
 
@@ -264,18 +332,10 @@ fn set_window_acrylic(hwnd_opt: Option<windows_sys::Win32::Foundation::HWND>, en
             std::mem::size_of::<i32>() as u32,
         );
 
-        if is_windows_11_or_greater() {
-            // Estende il frame DWM a tutta la client area per la sfocatura nativa Acrylic
-            let margins = MARGINS {
-                cxLeftWidth: if enabled { -1 } else { 0 },
-                cxRightWidth: if enabled { -1 } else { 0 },
-                cyTopHeight: if enabled { -1 } else { 0 },
-                cyBottomHeight: if enabled { -1 } else { 0 },
-            };
-            let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        let effective = enabled && !IS_SIZING_OR_MOVING.load(Ordering::Acquire);
+        set_window_backdrop_fast(hwnd, effective);
 
-            let effective = enabled && !IS_SIZING_OR_MOVING.load(Ordering::Acquire);
-            set_window_backdrop_fast(hwnd, effective);
+        if is_windows_11_or_greater() {
             use windows_sys::Win32::UI::WindowsAndMessaging::{
                 SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
             };
@@ -290,10 +350,6 @@ fn set_window_acrylic(hwnd_opt: Option<windows_sys::Win32::Foundation::HWND>, en
             );
             return;
         }
-
-        // 4. Fallback Windows 10 tramite SetWindowCompositionAttribute (user32.dll)
-        let effective = enabled && !IS_SIZING_OR_MOVING.load(Ordering::Acquire);
-        set_window_backdrop_fast(hwnd, effective);
     }
 }
 
@@ -348,15 +404,29 @@ fn hit_test_resize_border(
     None
 }
 
+fn is_pure_move_windowpos_flags(flags: u32) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOSIZE, SWP_SHOWWINDOW,
+    };
+    (flags & SWP_NOSIZE) != 0 && (flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW | SWP_FRAMECHANGED)) == 0
+}
+
+fn is_corrupt_winit_nclbutton_lparam(lparam: isize) -> bool {
+    ((lparam as usize as u64) >> 32) != 0
+}
+
 fn install_borderless_resize_subclass(hwnd: windows_sys::Win32::Foundation::HWND) {
     use std::sync::atomic::{AtomicIsize, Ordering};
     use windows_sys::Win32::Foundation::{LPARAM, LRESULT, POINT, RECT, WPARAM};
-    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, ValidateRect};
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, DefWindowProcW, GetWindowLongPtrW, GetWindowRect, IsZoomed,
-        SetWindowLongPtrW, GWLP_WNDPROC, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_MOVE, WM_NCHITTEST,
-        WNDPROC,
+        CallWindowProcW, DefWindowProcW, GetCursorPos, GetWindowLongPtrW, GetWindowRect,
+        GetWindowThreadProcessId, IsZoomed, SetWindowLongPtrW, GWLP_WNDPROC, HTCAPTION, SC_MOVE,
+        SC_SIZE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, WINDOWPOS, WM_DPICHANGED,
+        WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_MOVE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_PAINT,
+        WM_SIZE, WM_SIZING, WM_SYSCOMMAND, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING, WNDPROC,
     };
 
     static PREV_WNDPROC: AtomicIsize = AtomicIsize::new(0);
@@ -383,13 +453,68 @@ fn install_borderless_resize_subclass(hwnd: windows_sys::Win32::Foundation::HWND
             None
         };
 
-        if msg == WM_ENTERSIZEMOVE {
+        if msg == WM_NCLBUTTONDOWN {
+            if wparam == HTCAPTION as WPARAM {
+                PENDING_MOVE_START.store(true, Ordering::Release);
+            } else {
+                PENDING_MOVE_START.store(false, Ordering::Release);
+            }
+            let fixed_lparam = if is_corrupt_winit_nclbutton_lparam(lparam) {
+                let mut pt = POINT { x: 0, y: 0 };
+                if GetCursorPos(&mut pt) != 0 {
+                    (((pt.x as i16 as u16) as u32) | (((pt.y as i16 as u16) as u32) << 16))
+                        as LPARAM
+                } else {
+                    lparam
+                }
+            } else {
+                lparam
+            };
+            return if let Some(f) = prev_proc {
+                CallWindowProcW(Some(f), hwnd, msg, wparam, fixed_lparam)
+            } else {
+                DefWindowProcW(hwnd, msg, wparam, fixed_lparam)
+            };
+        }
+
+        if msg == WM_SYSCOMMAND {
+            let cmd = (wparam & 0xFFF0) as u32;
+            if cmd == SC_MOVE {
+                PENDING_MOVE_START.store(true, Ordering::Release);
+            } else if cmd == SC_SIZE {
+                PENDING_MOVE_START.store(false, Ordering::Release);
+            }
+        } else if msg == WM_ENTERSIZEMOVE {
             IS_SIZING_OR_MOVING.store(true, Ordering::Release);
+            IS_MOVING_ONLY.store(
+                PENDING_MOVE_START.swap(false, Ordering::AcqRel),
+                Ordering::Release,
+            );
+            NEEDS_REPAINT_AFTER_MOVE.store(false, Ordering::Release);
             if ACRYLIC_DESIRED.load(Ordering::Acquire) {
                 set_window_backdrop_fast(hwnd, false);
             }
+        } else if msg == WM_SIZING || msg == WM_SIZE || msg == WM_DPICHANGED {
+            IS_MOVING_ONLY.store(false, Ordering::Release);
+        } else if (msg == WM_WINDOWPOSCHANGING || msg == WM_WINDOWPOSCHANGED)
+            && IS_SIZING_OR_MOVING.load(Ordering::Acquire)
+        {
+            if lparam != 0 {
+                let wp = &*(lparam as *const WINDOWPOS);
+                if is_pure_move_windowpos_flags(wp.flags) {
+                    return DefWindowProcW(hwnd, msg, wparam, lparam);
+                }
+            }
+        } else if msg == WM_MOVE && IS_SIZING_OR_MOVING.load(Ordering::Acquire) {
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
+        } else if msg == WM_PAINT && IS_MOVING_ONLY.load(Ordering::Acquire) {
+            let _ = ValidateRect(hwnd, std::ptr::null());
+            NEEDS_REPAINT_AFTER_MOVE.store(true, Ordering::Release);
+            return 0;
         } else if msg == WM_EXITSIZEMOVE {
             IS_SIZING_OR_MOVING.store(false, Ordering::Release);
+            IS_MOVING_ONLY.store(false, Ordering::Release);
+            PENDING_MOVE_START.store(false, Ordering::Release);
             if ACRYLIC_DESIRED.load(Ordering::Acquire) {
                 set_window_backdrop_fast(hwnd, true);
             }
@@ -400,18 +525,35 @@ fn install_borderless_resize_subclass(hwnd: windows_sys::Win32::Foundation::HWND
             };
             // Sincronizza winit/Slint una sola volta con la posizione finale reale al termine del drag
             if let Some(f) = prev_proc {
-                let mut pt = POINT { x: 0, y: 0 };
-                if ClientToScreen(hwnd, &mut pt) != 0 {
-                    let packed =
-                        ((pt.x as i16 as u16) as u32) | (((pt.y as i16 as u16) as u32) << 16);
-                    let _ = CallWindowProcW(Some(f), hwnd, WM_MOVE, 0, packed as LPARAM);
+                let mut rect = RECT {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                };
+                if GetWindowRect(hwnd, &mut rect) != 0 {
+                    let wp = WINDOWPOS {
+                        hwnd,
+                        hwndInsertAfter: std::ptr::null_mut(),
+                        x: rect.left,
+                        y: rect.top,
+                        cx: rect.right - rect.left,
+                        cy: rect.bottom - rect.top,
+                        flags: SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    };
+                    let _ = CallWindowProcW(
+                        Some(f),
+                        hwnd,
+                        WM_WINDOWPOSCHANGED,
+                        0,
+                        &wp as *const WINDOWPOS as LPARAM,
+                    );
                 }
             }
+            if NEEDS_REPAINT_AFTER_MOVE.swap(false, Ordering::AcqRel) {
+                let _ = InvalidateRect(hwnd, std::ptr::null(), 0);
+            }
             return ret;
-        } else if msg == WM_MOVE && IS_SIZING_OR_MOVING.load(Ordering::Acquire) {
-            // Evita di inondare winit/Slint con centinaia di WindowEvent::Moved/sec (mouse 1000Hz)
-            // mentre Windows gestisce nativamente lo spostamento nel modal loop.
-            return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
 
         if msg == WM_NCHITTEST && IsZoomed(hwnd) == 0 {
@@ -460,24 +602,57 @@ fn install_borderless_resize_subclass(hwnd: windows_sys::Win32::Foundation::HWND
     }
 
     let hwnd_val = hwnd as isize;
-    if hwnd_val == 0 || SUBCLASSED_HWND.load(Ordering::Acquire) == hwnd_val {
+    if hwnd_val == 0 {
         return;
     }
 
     unsafe {
+        if GetWindowThreadProcessId(hwnd, std::ptr::null_mut()) != GetCurrentThreadId() {
+            return;
+        }
         let wnd_proc_ptr = resize_wnd_proc as *const () as isize;
         let current_proc = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
         if current_proc != 0 && current_proc != wnd_proc_ptr {
             PREV_WNDPROC.store(current_proc, Ordering::Release);
             let _ = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, wnd_proc_ptr);
             SUBCLASSED_HWND.store(hwnd_val, Ordering::Release);
+        } else if current_proc == wnd_proc_ptr
+            && SUBCLASSED_HWND.load(Ordering::Acquire) != hwnd_val
+        {
+            SUBCLASSED_HWND.store(hwnd_val, Ordering::Release);
         }
     }
+}
+
+fn apply_native_window_setup(ui: &AppWindow, acrylic: bool) -> bool {
+    if let Some(hwnd) = get_slint_hwnd(ui) {
+        disable_unused_raw_input();
+        install_borderless_resize_subclass(hwnd);
+        set_window_acrylic(Some(hwnd), acrylic);
+        true
+    } else {
+        false
+    }
+}
+
+fn schedule_native_window_setup(
+    ui_weak: slint::Weak<AppWindow>,
+    acrylic: bool,
+    attempts_left: u8,
+) {
+    slint::Timer::single_shot(std::time::Duration::from_millis(20), move || {
+        if let Some(u) = ui_weak.upgrade() {
+            if !apply_native_window_setup(&u, acrylic) && attempts_left > 1 {
+                schedule_native_window_setup(ui_weak, acrylic, attempts_left - 1);
+            }
+        }
+    });
 }
 
 fn show_and_focus_window(ui: &AppWindow, acrylic: bool) {
     let _ = ui.show();
     if let Some(hwnd) = get_slint_hwnd(ui) {
+        disable_unused_raw_input();
         install_borderless_resize_subclass(hwnd);
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
@@ -491,6 +666,11 @@ fn show_and_focus_window(ui: &AppWindow, acrylic: bool) {
             let _ = SetForegroundWindow(hwnd);
         }
         set_window_acrylic(Some(hwnd), acrylic);
+    } else {
+        let uw = ui.as_weak();
+        let _ = slint::invoke_from_event_loop(move || {
+            schedule_native_window_setup(uw, acrylic, 50);
+        });
     }
 }
 
@@ -1995,7 +2175,10 @@ fn main() {
     let ui_weak_acrylic = ui.as_weak();
     ui.on_toggle_acrylic(move |enabled| {
         if let Some(u) = ui_weak_acrylic.upgrade() {
-            set_window_acrylic(get_slint_hwnd(&u), enabled);
+            if let Some(hwnd) = get_slint_hwnd(&u) {
+                install_borderless_resize_subclass(hwnd);
+                set_window_acrylic(Some(hwnd), enabled);
+            }
         }
         let s_arc = Arc::clone(&settings_acrylic);
         thread::spawn(move || {
@@ -3995,14 +4178,6 @@ fn main() {
     if !start_minimized {
         let acrylic = settings_state.lock().unwrap().acrylic_transparency;
         show_and_focus_window(&ui, acrylic);
-        let hwnd_int = get_slint_hwnd(&ui).map(|h| h as isize);
-        thread::spawn(move || {
-            thread::sleep(std::time::Duration::from_millis(80));
-            set_window_acrylic(
-                hwnd_int.map(|h| h as windows_sys::Win32::Foundation::HWND),
-                acrylic,
-            );
-        });
     } else {
         trim_process_working_set();
     }
@@ -4031,10 +4206,40 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::hit_test_resize_border;
+    use super::{
+        hit_test_resize_border, is_corrupt_winit_nclbutton_lparam, is_pure_move_windowpos_flags,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
+        SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
     };
+
+    #[test]
+    fn pure_move_windowpos_flags_distinguish_move_from_resize_and_frame_changes() {
+        assert!(is_pure_move_windowpos_flags(
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+        ));
+        assert!(!is_pure_move_windowpos_flags(SWP_NOZORDER | SWP_NOACTIVATE));
+        assert!(!is_pure_move_windowpos_flags(
+            SWP_NOSIZE | SWP_FRAMECHANGED | SWP_NOZORDER
+        ));
+        assert!(!is_pure_move_windowpos_flags(SWP_NOSIZE | SWP_SHOWWINDOW));
+        assert!(!is_pure_move_windowpos_flags(SWP_NOSIZE | SWP_HIDEWINDOW));
+    }
+
+    #[test]
+    fn corrupt_winit_nclbutton_lparam_detects_64bit_pointer_but_keeps_valid_coords() {
+        let ptr_like = 0x0000_008A_1234_F8C0_usize as isize;
+        assert!(is_corrupt_winit_nclbutton_lparam(ptr_like));
+
+        let normal_coords =
+            (((200i16 as u16) as u32) << 16 | ((350i16 as u16) as u32)) as isize;
+        assert!(!is_corrupt_winit_nclbutton_lparam(normal_coords));
+
+        let negative_coords =
+            (((-50i16 as u16) as u32) << 16 | ((-1200i16 as u16) as u32)) as isize;
+        assert!(!is_corrupt_winit_nclbutton_lparam(negative_coords));
+    }
 
     #[test]
     fn border_hit_test_covers_edges_corners_and_negative_monitors() {
