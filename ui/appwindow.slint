@@ -24,6 +24,7 @@ import { WindowsSettingsView } from "windows_view.slint";
 import { ParamActionBar } from "param_action_bar.slint";
 import { UnifiedDashboardView } from "dashboard_view.slint";
 import { MonitorAdvancedView } from "advanced_view.slint";
+import { TrayPopupWindow } from "tray_popup.slint";
 
 export {
     UiVcpOption,
@@ -33,6 +34,7 @@ export {
     UiDisplayMode,
     UiAocProfileItem,
     UiPendingFlags,
+    TrayPopupWindow,
 }
 
 // ============================================================================
@@ -1003,11 +1005,10 @@ component WindowsGlyph inherits Rectangle {
 export component AppWindow inherits Window {
     title: "Monitor Manager";
     no-frame: true;
-    resize-border-width: 6px;
-    preferred-width: 1160px;
-    preferred-height: 740px;
+    preferred-width: 1220px;
+    preferred-height: 760px;
     min-width: 960px;
-    min-height: 620px;
+    min-height: 580px;
     background: #171a21;
 
     // --- Proprietà di Stato Principali ---
@@ -1193,13 +1194,21 @@ export component AppWindow inherits Window {
     in-out property <bool> close-to-tray: true;
     in-out property <bool> start-with-windows: false;
     in-out property <bool> auto-check-updates: true;
-    in-out property <bool> window-maximized: false;
+
+    // Personalizzazione Mini-Menu System Tray
+    in-out property <string> tray-left-click-action: "popup";
+    in-out property <bool> tray-show-brightness: true;
+    in-out property <bool> tray-show-night-light: true;
+    in-out property <bool> tray-show-quick-presets: true;
+    in-out property <bool> tray-show-crosshair: true;
+    in-out property <bool> tray-show-hdr: false;
+    in-out property <bool> tray-show-volume: false;
 
     // Stato Auto-Updater GitHub
-    in-out property <string> app-version: "1.29";
+    in-out property <string> app-version: "1.30";
     in-out property <string> update-status-text: "Monitor Manager v\{root.app-version} (Universal Monitor Suite, ASUS TUF/ROG, AOC G-Menu & Native Laptop)";
     in-out property <bool> update-available: false;
-    in-out property <string> latest-version: "1.29";
+    in-out property <string> latest-version: "1.30";
     property <color> accent-fg: (root.accent-palette == "cyan" || root.accent-palette == "emerald" || root.accent-palette == "amber") ? #11141a : #ffffff;
     in-out property <bool> update-checking: false;
     in-out property <bool> update-downloading: false;
@@ -1267,7 +1276,6 @@ export component AppWindow inherits Window {
     callback restart-for-update();
     callback quit-app();
     callback minimize-window();
-    callback toggle-maximize-window();
     callback close-window();
     callback move-monitor(int /* from_idx */, int /* to_idx */);
 
@@ -1328,6 +1336,7 @@ export component AppWindow inherits Window {
     callback set-windows-night-light(bool, int);
     callback set-dpi-scale(int, int);
     callback set-asus-panel-overdrive(bool);
+    callback preview-tray-popup();
 
     // --- Palette Colori Reattive ---
     property <bool> is-en: root.lang == "en";
@@ -1443,10 +1452,10 @@ export component AppWindow inherits Window {
     main-container := Rectangle {
         width: 100%;
         height: 100%;
-        border-radius: root.window-maximized ? 0px : 8px;
+        border-radius: 8px;
         clip: true;
         background: #171a21;
-        border-width: root.window-maximized ? 0px : 1px;
+        border-width: 1px;
         border-color: #2c313d;
 
         HorizontalLayout {
@@ -2241,9 +2250,9 @@ export component AppWindow inherits Window {
                                 }
                             }
 
-                            // Blocco Tasti Finestra integrato a filo nell'angolo in alto a destra (stile Mockup)
+                            // Blocco Tasti Finestra integrato a filo nell'angolo in alto a destra (solo Riduci e Chiudi)
                             Rectangle {
-                                width: 120px;
+                                width: 82px;
                                 height: 34px;
                                 y: 0px;
                                 border-bottom-left-radius: 10px;
@@ -2252,7 +2261,7 @@ export component AppWindow inherits Window {
                                 HorizontalLayout {
                                     spacing: 0px;
 
-                                    // Riduci a icona (trattino bianco)
+                                    // Riduci a icona (trattino)
                                     min-btn := Rectangle {
                                         horizontal-stretch: 1;
                                         background: min-ta.has-hover ? #00000028 : transparent;
@@ -2275,33 +2284,6 @@ export component AppWindow inherits Window {
                                         min-ta := TouchArea {
                                             mouse-cursor: pointer;
                                             clicked => { root.minimize-window(); }
-                                        }
-                                    }
-
-                                    // Ingrandisci / Ripristina (quadratino)
-                                    max-btn := Rectangle {
-                                        horizontal-stretch: 1;
-                                        background: max-ta.has-hover ? #00000028 : transparent;
-
-                                        animate background {
-                                            duration: SpringTheme.animations-enabled ? 160ms : 0ms;
-                                            easing: cubic-bezier(0.34, 1.4, 0.64, 1);
-                                        }
-
-                                        Rectangle {
-                                            width: 9px;
-                                            height: 9px;
-                                            border-width: 1.6px;
-                                            border-color: root.accent-fg;
-                                            border-radius: 1.5px;
-                                            background: transparent;
-                                            x: (parent.width - self.width) / 2;
-                                            y: (parent.height - self.height) / 2;
-                                        }
-
-                                        max-ta := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => { root.toggle-maximize-window(); }
                                         }
                                     }
 
@@ -3226,6 +3208,8 @@ export component AppWindow inherits Window {
                                 settings-root.active-sec = "hardware";
                             } else if (scroll-top >= sec-appearance.y) {
                                 settings-root.active-sec = "appearance";
+                            } else if (scroll-top >= sec-tray.y) {
+                                settings-root.active-sec = "tray";
                             } else {
                                 settings-root.active-sec = "general";
                             }
@@ -3268,6 +3252,7 @@ export component AppWindow inherits Window {
 
                                     for tab in [
                                         { id: "general", it: "Generale", en: "General" },
+                                        { id: "tray", it: "Mini-Menu Tray", en: "Tray Mini-Menu" },
                                         { id: "appearance", it: "Aspetto", en: "Appearance" },
                                         { id: "hardware", it: "Monitor & Hardware", en: "Monitor & Hardware" },
                                         { id: "updates", it: "Aggiornamenti", en: "Updates" },
@@ -3305,6 +3290,7 @@ export component AppWindow inherits Window {
                                             mouse-cursor: pointer;
                                             clicked => {
                                                 if (tab.id == "general") { settings-root.scroll-to-sec("general", sec-general.y); }
+                                                else if (tab.id == "tray") { settings-root.scroll-to-sec("tray", sec-tray.y); }
                                                 else if (tab.id == "appearance") { settings-root.scroll-to-sec("appearance", sec-appearance.y); }
                                                 else if (tab.id == "hardware") { settings-root.scroll-to-sec("hardware", sec-hardware.y); }
                                                 else if (tab.id == "updates") { settings-root.scroll-to-sec("updates", sec-updates.y); }
@@ -3453,6 +3439,292 @@ export component AppWindow inherits Window {
                                                 checked: root.close-to-tray;
                                                 accent: root.accent-main;
                                                 toggled(v) => { root.close-to-tray = v; root.save-settings(); }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // ----------------------------------------------------
+                                // SCHEDA 1B: MINI-MENU SYSTEM TRAY
+                                // ----------------------------------------------------
+                                sec-tray := Rectangle {
+                                    border-radius: 12px;
+                                    background: #21252e;
+                                    border-width: 1px;
+                                    border-color: #2d323e;
+
+                                    VerticalLayout {
+                                        padding: 20px;
+                                        spacing: 14px;
+
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            alignment: space-between;
+
+                                            HorizontalLayout {
+                                                spacing: 10px;
+                                                alignment: start;
+                                                CategoryBadge {
+                                                    accent: root.accent-main;
+                                                    kind: "system";
+                                                }
+                                                Text {
+                                                    text: root.is-en ? "System Tray Mini-Menu" : "Mini-Menu System Tray";
+                                                    color: #ffffff;
+                                                    font-size: 15px;
+                                                    font-weight: 700;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                height: 30px;
+                                                border-radius: 7px;
+                                                background: prev-tray-ta.has-hover ? root.accent-main : root.accent-main.with-alpha(0.18);
+                                                border-width: 1px;
+                                                border-color: root.accent-main.with-alpha(0.65);
+
+                                                HorizontalLayout {
+                                                    padding-left: 12px;
+                                                    padding-right: 12px;
+                                                    Text {
+                                                        text: root.is-en ? "Preview Mini-Menu" : "Anteprima Mini-Menu";
+                                                        color: #ffffff;
+                                                        font-size: 12px;
+                                                        font-weight: 700;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+
+                                                prev-tray-ta := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.preview-tray-popup(); }
+                                                }
+                                            }
+                                        }
+
+                                        // Azione click sinistro sull'icona della Tray
+                                        HorizontalLayout {
+                                            spacing: 16px;
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 2px;
+                                                Text {
+                                                    text: root.is-en ? "Left-Click Tray Icon Action" : "Azione Click Sinistro sull'Icona Tray";
+                                                    color: #eef1f7;
+                                                    font-size: 13px;
+                                                    font-weight: 600;
+                                                }
+                                                Text {
+                                                    text: root.is-en
+                                                        ? "Open the compact quick-controls flyout or jump straight to the full app window."
+                                                        : "Apre il mini-menu rapido sopra la barra delle applicazioni oppure la finestra completa.";
+                                                    color: #8f98ab;
+                                                    font-size: 11.5px;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+                                            HorizontalLayout {
+                                                spacing: 8px;
+                                                alignment: end;
+                                                TitaniumChip {
+                                                    text: root.is-en ? "Quick Mini-Menu" : "Mini-Menu Rapido";
+                                                    active: root.tray-left-click-action == "popup";
+                                                    accent: root.accent-main;
+                                                    glow-style: root.glow-style;
+                                                    clicked => { root.tray-left-click-action = "popup"; root.save-settings(); }
+                                                }
+                                                TitaniumChip {
+                                                    text: root.is-en ? "Open Full App" : "Apri Finestra";
+                                                    active: root.tray-left-click-action == "open";
+                                                    accent: root.accent-main;
+                                                    glow-style: root.glow-style;
+                                                    clicked => { root.tray-left-click-action = "open"; root.save-settings(); }
+                                                }
+                                            }
+                                        }
+
+                                        Rectangle { height: 1px; background: #2d323e; }
+
+                                        Text {
+                                            text: root.is-en ? "VISIBLE CONTROLS IN MINI-MENU" : "CONTROLLI VISIBILI NEL MINI-MENU";
+                                            color: #8f98ab;
+                                            font-size: 11px;
+                                            font-weight: 800;
+                                            letter-spacing: 0.7px;
+                                        }
+
+                                        // 1. Luminosità monitor
+                                        HorizontalLayout {
+                                            spacing: 16px;
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 2px;
+                                                Text {
+                                                    text: root.is-en ? "Monitor Brightness Sliders" : "Slider Luminosità Monitor";
+                                                    color: #eef1f7;
+                                                    font-size: 13px;
+                                                    font-weight: 600;
+                                                }
+                                                Text {
+                                                    text: root.is-en
+                                                        ? "Adjust brightness for each display (WMI & DDC/CI) with mouse wheel support and Sync All."
+                                                        : "Regola la luminosità di ogni schermo (WMI e DDC/CI) con supporto rotella mouse e Sincronizza.";
+                                                    color: #8f98ab;
+                                                    font-size: 11.5px;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+                                            TitaniumToggle {
+                                                y: (parent.height - self.height) / 2;
+                                                checked: root.tray-show-brightness;
+                                                accent: root.accent-main;
+                                                toggled(v) => { root.tray-show-brightness = v; root.save-settings(); }
+                                            }
+                                        }
+
+                                        // 2. Luce Notturna Windows
+                                        HorizontalLayout {
+                                            spacing: 16px;
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 2px;
+                                                Text {
+                                                    text: root.is-en ? "Windows Night Light" : "Luce Notturna Windows";
+                                                    color: #eef1f7;
+                                                    font-size: 13px;
+                                                    font-weight: 600;
+                                                }
+                                                Text {
+                                                    text: root.is-en
+                                                        ? "Quick toggle and warmth strength slider for native Windows Night Light."
+                                                        : "Toggle rapido e slider intensità per la Luce Notturna nativa di Windows.";
+                                                    color: #8f98ab;
+                                                    font-size: 11.5px;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+                                            TitaniumToggle {
+                                                y: (parent.height - self.height) / 2;
+                                                checked: root.tray-show-night-light;
+                                                accent: root.accent-main;
+                                                toggled(v) => { root.tray-show-night-light = v; root.save-settings(); }
+                                            }
+                                        }
+
+                                        // 3. Preset Rapidi & GameVisual
+                                        HorizontalLayout {
+                                            spacing: 16px;
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 2px;
+                                                Text {
+                                                    text: root.is-en ? "Quick Presets & ASUS GameVisual" : "Preset Rapidi & ASUS GameVisual";
+                                                    color: #eef1f7;
+                                                    font-size: 13px;
+                                                    font-weight: 600;
+                                                }
+                                                Text {
+                                                    text: root.is-en
+                                                        ? "One-click Day / Evening / Night presets plus ASUS GameVisual modes when available."
+                                                        : "Preset rapidi Giorno / Sera / Notte in un click e modalità ASUS GameVisual se supportate.";
+                                                    color: #8f98ab;
+                                                    font-size: 11.5px;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+                                            TitaniumToggle {
+                                                y: (parent.height - self.height) / 2;
+                                                checked: root.tray-show-quick-presets;
+                                                accent: root.accent-main;
+                                                toggled(v) => { root.tray-show-quick-presets = v; root.save-settings(); }
+                                            }
+                                        }
+
+                                        // 4. Mirino GamePlus
+                                        HorizontalLayout {
+                                            spacing: 16px;
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 2px;
+                                                Text {
+                                                    text: root.is-en ? "GamePlus Crosshair Toggle" : "Toggle Rapido Mirino GamePlus";
+                                                    color: #eef1f7;
+                                                    font-size: 13px;
+                                                    font-weight: 600;
+                                                }
+                                                Text {
+                                                    text: root.is-en
+                                                        ? "Instantly enable or disable your preferred crosshair style."
+                                                        : "Attiva o disattiva istantaneamente il mirino con il tuo stile preferito.";
+                                                    color: #8f98ab;
+                                                    font-size: 11.5px;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+                                            TitaniumToggle {
+                                                y: (parent.height - self.height) / 2;
+                                                checked: root.tray-show-crosshair;
+                                                accent: root.accent-main;
+                                                toggled(v) => { root.tray-show-crosshair = v; root.save-settings(); }
+                                            }
+                                        }
+
+                                        // 5. HDR Rapido
+                                        HorizontalLayout {
+                                            spacing: 16px;
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 2px;
+                                                Text {
+                                                    text: root.is-en ? "Windows HDR Toggles" : "Toggle Rapido HDR Windows";
+                                                    color: #eef1f7;
+                                                    font-size: 13px;
+                                                    font-weight: 600;
+                                                }
+                                                Text {
+                                                    text: root.is-en
+                                                        ? "Show HDR switches for displays that support Windows HDR."
+                                                        : "Mostra l'interruttore HDR per i monitor compatibili con HDR Windows.";
+                                                    color: #8f98ab;
+                                                    font-size: 11.5px;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+                                            TitaniumToggle {
+                                                y: (parent.height - self.height) / 2;
+                                                checked: root.tray-show-hdr;
+                                                accent: root.accent-main;
+                                                toggled(v) => { root.tray-show-hdr = v; root.save-settings(); }
+                                            }
+                                        }
+
+                                        // 6. Volume DDC/CI
+                                        HorizontalLayout {
+                                            spacing: 16px;
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 2px;
+                                                Text {
+                                                    text: root.is-en ? "Monitor Volume (DDC/CI)" : "Volume Monitor (DDC/CI)";
+                                                    color: #eef1f7;
+                                                    font-size: 13px;
+                                                    font-weight: 600;
+                                                }
+                                                Text {
+                                                    text: root.is-en
+                                                        ? "Show volume sliders for monitors with built-in DDC/CI speaker control."
+                                                        : "Mostra gli slider volume per i monitor con audio DDC/CI supportato.";
+                                                    color: #8f98ab;
+                                                    font-size: 11.5px;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+                                            TitaniumToggle {
+                                                y: (parent.height - self.height) / 2;
+                                                checked: root.tray-show-volume;
+                                                accent: root.accent-main;
+                                                toggled(v) => { root.tray-show-volume = v; root.save-settings(); }
                                             }
                                         }
                                     }
@@ -4251,7 +4523,7 @@ export component AppWindow inherits Window {
 // FINESTRA INSTALLER SETUP v1.19 (DARK MATTE TITANIUM & SPRING ANIMATIONS)
 // ============================================================================
 export component SetupWindow inherits Window {
-    in-out property <string> app-version: "1.29";
+    in-out property <string> app-version: "1.30";
     title: "Installazione Monitor Manager v\{root.app-version}";
     preferred-width: 520px;
     preferred-height: 450px;

@@ -21,6 +21,9 @@ fn default_glow_style() -> String {
 fn default_layout_density() -> String {
     "standard".to_string()
 }
+fn default_tray_left_click_action() -> String {
+    "popup".to_string()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
@@ -60,6 +63,27 @@ pub struct AppSettings {
     /// Animazioni fluide a molla (Spring animations) in tutta l'applicazione
     #[serde(default = "default_true")]
     pub animations_enabled: bool,
+    /// Azione click sinistro sull'icona in System Tray: "popup" (Mini-Menu rapido) | "open" (Apri app)
+    #[serde(default = "default_tray_left_click_action")]
+    pub tray_left_click_action: String,
+    /// Mostra slider luminosità monitor nel Mini-Menu System Tray
+    #[serde(default = "default_true")]
+    pub tray_show_brightness: bool,
+    /// Mostra controlli Luce Notturna Windows nel Mini-Menu System Tray
+    #[serde(default = "default_true")]
+    pub tray_show_night_light: bool,
+    /// Mostra preset rapidi (Giorno/Sera/Notte e GameVisual ASUS) nel Mini-Menu System Tray
+    #[serde(default = "default_true")]
+    pub tray_show_quick_presets: bool,
+    /// Mostra toggle rapido Mirino GamePlus nel Mini-Menu System Tray
+    #[serde(default = "default_true")]
+    pub tray_show_crosshair: bool,
+    /// Mostra toggle rapido HDR nel Mini-Menu System Tray
+    #[serde(default)]
+    pub tray_show_hdr: bool,
+    /// Mostra slider volume audio DDC/CI nel Mini-Menu System Tray
+    #[serde(default)]
+    pub tray_show_volume: bool,
 }
 
 impl Default for AppSettings {
@@ -77,6 +101,13 @@ impl Default for AppSettings {
             layout_density: default_layout_density(),
             monitor_order: Vec::new(),
             animations_enabled: true,
+            tray_left_click_action: default_tray_left_click_action(),
+            tray_show_brightness: true,
+            tray_show_night_light: true,
+            tray_show_quick_presets: true,
+            tray_show_crosshair: true,
+            tray_show_hdr: false,
+            tray_show_volume: false,
         }
     }
 }
@@ -115,6 +146,9 @@ impl AppSettings {
                 }
                 if !matches!(settings.layout_mode.as_str(), "single" | "multi") {
                     settings.layout_mode = "single".to_string();
+                }
+                if !matches!(settings.tray_left_click_action.as_str(), "popup" | "open") {
+                    settings.tray_left_click_action = default_tray_left_click_action();
                 }
                 return settings;
             }
@@ -271,6 +305,9 @@ mod tests {
         let mut s = AppSettings::default();
         s.accent_palette = "cyan".to_string();
         s.start_with_windows = false;
+        s.tray_left_click_action = "popup".to_string();
+        s.tray_show_hdr = true;
+        s.tray_show_crosshair = false;
 
         let dir = env::temp_dir().join(format!("mm_settings_test_{}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
@@ -281,6 +318,10 @@ mod tests {
         let parsed: AppSettings = serde_json::from_str(&raw).expect("valid json");
         assert_eq!(parsed.accent_palette, "cyan");
         assert!(!parsed.start_with_windows);
+        assert_eq!(parsed.tray_left_click_action, "popup");
+        assert!(parsed.tray_show_brightness);
+        assert!(parsed.tray_show_hdr);
+        assert!(!parsed.tray_show_crosshair);
 
         let _ = fs::remove_dir_all(&dir);
     }

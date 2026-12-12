@@ -39,6 +39,18 @@ use updater::APP_VERSION;
 
 thread_local! {
     static MAIN_TRAY_ICON: RefCell<Option<TrayIcon>> = const { RefCell::new(None) };
+    static TRAY_POPUP_WINDOW: RefCell<Option<TrayPopupWindow>> = const { RefCell::new(None) };
+}
+
+static TRAY_POPUP_OPEN: AtomicBool = AtomicBool::new(false);
+static TRAY_POPUP_LAST_HIDE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static APP_EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+fn monotonic_ms() -> u64 {
+    APP_EPOCH
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as u64
 }
 
 /// Rilascia immediatamente le pagine di memoria non necessarie al sistema operativo Windows
@@ -188,6 +200,79 @@ fn apply_native_window_chrome(hwnd_opt: Option<windows_sys::Win32::Foundation::H
     }
 }
 
+const FIXED_WINDOW_LOGICAL_W: f32 = 1220.0;
+const FIXED_WINDOW_LOGICAL_H: f32 = 760.0;
+
+/// Calcola la dimensione fisica bloccata della finestra principale (1220x760 logici),
+/// adattandola automaticamente se l'area utile dello schermo (es. portatile o scaling 150%) è più piccola.
+fn compute_clamped_fixed_window_size(dpi: u32, work_w: i32, work_h: i32) -> (i32, i32) {
+    let scale = (dpi.max(96) as f32) / 96.0;
+    let target_w = (FIXED_WINDOW_LOGICAL_W * scale).round() as i32;
+    let target_h = (FIXED_WINDOW_LOGICAL_H * scale).round() as i32;
+    let margin = (16.0 * scale).round() as i32;
+    let max_w = (work_w - margin).max(640);
+    let max_h = (work_h - margin).max(480);
+    (target_w.min(max_w), target_h.min(max_h))
+}
+
+fn apply_fixed_window_size_and_lock(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW, SetWindowPos, GWL_STYLE,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, WS_MAXIMIZEBOX, WS_THICKFRAME,
+    };
+
+    unsafe {
+        // Rimuove WS_THICKFRAME e WS_MAXIMIZEBOX: disabilita resize, Aero Snap e Win+Su
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let new_style = style & !((WS_THICKFRAME | WS_MAXIMIZEBOX) as isize);
+        if new_style != style {
+            let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, new_style);
+        }
+
+        let dpi = GetDpiForWindow(hwnd).max(96);
+        let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        let (wl, wt, wr, wb) = if !hmon.is_null() && GetMonitorInfoW(hmon, &mut mi) != 0 {
+            (mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom)
+        } else {
+            (0, 0, 1920, 1040)
+        };
+
+        let (phys_w, phys_h) = compute_clamped_fixed_window_size(dpi, wr - wl, wb - wt);
+
+        let mut cur = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        let (x, y) = if GetWindowRect(hwnd, &mut cur) != 0 {
+            let max_x = (wr - phys_w).max(wl);
+            let max_y = (wb - phys_h).max(wt);
+            (cur.left.clamp(wl, max_x), cur.top.clamp(wt, max_y))
+        } else {
+            (wl + ((wr - wl - phys_w) / 2).max(0), wt + ((wb - wt - phys_h) / 2).max(0))
+        };
+
+        let _ = SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            x,
+            y,
+            phys_w,
+            phys_h,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+}
+
+#[cfg(test)]
 fn hit_test_resize_border(
     x: i32,
     y: i32,
@@ -255,13 +340,13 @@ fn install_borderless_resize_subclass(hwnd: windows_sys::Win32::Foundation::HWND
     use windows_sys::Win32::Foundation::{LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, ValidateRect};
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
-    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallWindowProcW, DefWindowProcW, GetCursorPos, GetWindowLongPtrW, GetWindowRect,
-        GetWindowThreadProcessId, IsZoomed, SetWindowLongPtrW, GWLP_WNDPROC, HTCAPTION, SC_MOVE,
-        SC_SIZE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, WINDOWPOS, WM_DPICHANGED,
-        WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_MOVE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_PAINT,
-        WM_SIZE, WM_SIZING, WM_SYSCOMMAND, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING, WNDPROC,
+        GetWindowThreadProcessId, SetWindowLongPtrW, GWLP_WNDPROC, HTCAPTION, SC_MAXIMIZE,
+        SC_MOVE, SC_SIZE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, WINDOWPOS, WM_DPICHANGED,
+        WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_MOVE, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
+        WM_PAINT, WM_SIZE, WM_SIZING, WM_SYSCOMMAND, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING,
+        WNDPROC,
     };
 
     static PREV_WNDPROC: AtomicIsize = AtomicIsize::new(0);
@@ -312,12 +397,18 @@ fn install_borderless_resize_subclass(hwnd: windows_sys::Win32::Foundation::HWND
             };
         }
 
+        if msg == WM_NCLBUTTONDBLCLK {
+            // Blocca il doppio click sulla barra del titolo (nessuna massimizzazione)
+            return 0;
+        }
+
         if msg == WM_SYSCOMMAND {
             let cmd = (wparam & 0xFFF0) as u32;
+            if cmd == SC_MAXIMIZE || cmd == SC_SIZE {
+                return 0;
+            }
             if cmd == SC_MOVE {
                 PENDING_MOVE_START.store(true, Ordering::Release);
-            } else if cmd == SC_SIZE {
-                PENDING_MOVE_START.store(false, Ordering::Release);
             }
         } else if msg == WM_ENTERSIZEMOVE {
             IS_SIZING_OR_MOVING.store(true, Ordering::Release);
@@ -326,7 +417,16 @@ fn install_borderless_resize_subclass(hwnd: windows_sys::Win32::Foundation::HWND
                 Ordering::Release,
             );
             NEEDS_REPAINT_AFTER_MOVE.store(false, Ordering::Release);
-        } else if msg == WM_SIZING || msg == WM_SIZE || msg == WM_DPICHANGED {
+        } else if msg == WM_DPICHANGED {
+            IS_MOVING_ONLY.store(false, Ordering::Release);
+            let ret = if let Some(f) = prev_proc {
+                CallWindowProcW(Some(f), hwnd, msg, wparam, lparam)
+            } else {
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            };
+            apply_fixed_window_size_and_lock(hwnd);
+            return ret;
+        } else if msg == WM_SIZING || msg == WM_SIZE {
             IS_MOVING_ONLY.store(false, Ordering::Release);
         } else if (msg == WM_WINDOWPOSCHANGING || msg == WM_WINDOWPOSCHANGED)
             && IS_SIZING_OR_MOVING.load(Ordering::Acquire)
@@ -385,44 +485,6 @@ fn install_borderless_resize_subclass(hwnd: windows_sys::Win32::Foundation::HWND
             return ret;
         }
 
-        if msg == WM_NCHITTEST && IsZoomed(hwnd) == 0 {
-            let ret = if let Some(f) = prev_proc {
-                CallWindowProcW(Some(f), hwnd, msg, wparam, lparam)
-            } else {
-                DefWindowProcW(hwnd, msg, wparam, lparam)
-            };
-
-            // Intercetta solo se Winit/DefWindowProc risponde HTCLIENT o HTNOWHERE
-            if ret == 1 || ret == 0 {
-                let mut rect = RECT {
-                    left: 0,
-                    top: 0,
-                    right: 0,
-                    bottom: 0,
-                };
-                if GetWindowRect(hwnd, &mut rect) != 0 {
-                    let x = (lparam as u32 & 0xFFFF) as i16 as i32;
-                    let y = ((lparam as u32 >> 16) & 0xFFFF) as i16 as i32;
-                    let dpi = GetDpiForWindow(hwnd).max(96) as i32;
-                    let edge = ((6 * dpi + 48) / 96).max(5);
-                    let corner = ((12 * dpi + 48) / 96).max(10);
-                    if let Some(ht) = hit_test_resize_border(
-                        x,
-                        y,
-                        rect.left,
-                        rect.top,
-                        rect.right,
-                        rect.bottom,
-                        edge,
-                        corner,
-                    ) {
-                        return ht as LRESULT;
-                    }
-                }
-            }
-            return ret;
-        }
-
         if let Some(f) = prev_proc {
             CallWindowProcW(Some(f), hwnd, msg, wparam, lparam)
         } else {
@@ -457,6 +519,7 @@ fn apply_native_window_setup(ui: &AppWindow) -> bool {
     if let Some(hwnd) = get_slint_hwnd(ui) {
         disable_unused_raw_input();
         install_borderless_resize_subclass(hwnd);
+        apply_fixed_window_size_and_lock(hwnd);
         apply_native_window_chrome(Some(hwnd));
         true
     } else {
@@ -474,11 +537,436 @@ fn schedule_native_window_setup(ui_weak: slint::Weak<AppWindow>, attempts_left: 
     });
 }
 
+fn get_tray_popup_hwnd(popup: &TrayPopupWindow) -> Option<windows_sys::Win32::Foundation::HWND> {
+    if let Ok(handle) = popup.window().window_handle().window_handle() {
+        if let raw_window_handle::RawWindowHandle::Win32(win32) = handle.as_raw() {
+            return Some(win32.hwnd.get() as windows_sys::Win32::Foundation::HWND);
+        }
+    }
+    None
+}
+
+fn install_tray_popup_subclass(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use std::sync::atomic::AtomicIsize;
+    use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CallWindowProcW, DefWindowProcW, GetWindowLongPtrW, SetWindowLongPtrW, GWLP_WNDPROC,
+        GWL_EXSTYLE, WM_ACTIVATE, WNDPROC, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    };
+
+    static POPUP_PREV_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+    static POPUP_SUBCLASSED_HWND: AtomicIsize = AtomicIsize::new(0);
+
+    unsafe extern "system" fn popup_wnd_proc(
+        hwnd: windows_sys::Win32::Foundation::HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if msg == WM_ACTIVATE && (wparam & 0xFFFF) == 0 {
+            // WA_INACTIVE: l'utente ha cliccato fuori dal Mini-Menu -> nascondi automaticamente
+            if TRAY_POPUP_OPEN.swap(false, Ordering::AcqRel) {
+                TRAY_POPUP_LAST_HIDE_MS.store(monotonic_ms(), Ordering::Release);
+                let _ = slint::invoke_from_event_loop(|| {
+                    hide_tray_popup();
+                });
+            }
+        }
+        let prev = POPUP_PREV_WNDPROC.load(Ordering::Acquire);
+        if prev != 0 {
+            let f: WNDPROC = Some(std::mem::transmute::<
+                isize,
+                unsafe extern "system" fn(
+                    windows_sys::Win32::Foundation::HWND,
+                    u32,
+                    WPARAM,
+                    LPARAM,
+                ) -> LRESULT,
+            >(prev));
+            CallWindowProcW(f, hwnd, msg, wparam, lparam)
+        } else {
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+    }
+
+    unsafe {
+        // Nascondi il popup dalla taskbar e da Alt+Tab (WS_EX_TOOLWINDOW)
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let new_ex = (ex_style | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
+        if new_ex != ex_style {
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
+        }
+
+        let hwnd_key = hwnd as isize;
+        if POPUP_SUBCLASSED_HWND.load(Ordering::Acquire) != hwnd_key {
+            let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, popup_wnd_proc as *const () as isize);
+            if prev != 0 {
+                POPUP_PREV_WNDPROC.store(prev, Ordering::Release);
+                POPUP_SUBCLASSED_HWND.store(hwnd_key, Ordering::Release);
+            }
+        }
+    }
+    apply_native_window_chrome(Some(hwnd));
+}
+
+fn position_tray_popup_near_point(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    anchor_x: i32,
+    anchor_y: i32,
+    logical_w: f32,
+    logical_h: f32,
+) {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE,
+    };
+
+    unsafe {
+        let dpi = GetDpiForWindow(hwnd).max(96) as f32;
+        let scale = dpi / 96.0;
+        let phys_w = (logical_w * scale).round() as i32;
+        let phys_h = (logical_h * scale).round() as i32;
+        let margin = (10.0 * scale).round() as i32;
+
+        let hmon = MonitorFromPoint(POINT { x: anchor_x, y: anchor_y }, MONITOR_DEFAULTTONEAREST);
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        let (wl, wt, wr, wb) = if !hmon.is_null() && GetMonitorInfoW(hmon, &mut mi) != 0 {
+            (mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom)
+        } else {
+            (0, 0, 1920, 1040)
+        };
+
+        let mut x = anchor_x - phys_w / 2;
+        let max_x = (wr - phys_w - margin).max(wl + margin);
+        x = x.clamp(wl + margin, max_x);
+
+        let mid_y = (wt + wb) / 2;
+        let mut y = if anchor_y >= wb || anchor_y > mid_y {
+            // Taskbar in basso (o clic nella metà inferiore): apri sopra
+            wb - phys_h - margin
+        } else {
+            // Taskbar in alto: apri sotto
+            wt + margin
+        };
+        let max_y = (wb - phys_h - margin).max(wt + margin);
+        y = y.clamp(wt + margin, max_y);
+
+        let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, phys_w, phys_h, SWP_NOACTIVATE);
+    }
+}
+
+fn hide_tray_popup() {
+    TRAY_POPUP_OPEN.store(false, Ordering::Release);
+    TRAY_POPUP_LAST_HIDE_MS.store(monotonic_ms(), Ordering::Release);
+    TRAY_POPUP_WINDOW.with(|cell| {
+        if let Some(popup) = cell.borrow().as_ref() {
+            let _ = popup.hide();
+        }
+    });
+}
+
+fn compute_tray_popup_height(popup: &TrayPopupWindow, monitors: &ModelRc<UiMonitor>) -> f32 {
+    let mut h: f32 = 45.0 + 24.0; // header + vertical padding
+    let mut sections = 0usize;
+
+    if popup.get_show_brightness() && monitors.row_count() > 0 {
+        let sup_count = (0..monitors.row_count())
+            .filter_map(|i| monitors.row_data(i))
+            .filter(|m| m.brightness_sup)
+            .count();
+        if sup_count > 0 {
+            h += 48.0 + (sup_count as f32) * 52.0;
+            sections += 1;
+        }
+    }
+    if popup.get_show_night_light() && popup.get_night_light_supported() {
+        h += if popup.get_night_light_enabled() { 94.0 } else { 62.0 };
+        sections += 1;
+    }
+    if popup.get_show_quick_presets() && monitors.row_count() > 0 {
+        h += if popup.get_has_asus_gv() { 134.0 } else { 82.0 };
+        sections += 1;
+    }
+    let hdr_count = if popup.get_show_hdr() {
+        (0..monitors.row_count())
+            .filter_map(|i| monitors.row_data(i))
+            .filter(|m| m.hdr_supported)
+            .count()
+    } else {
+        0
+    };
+    if popup.get_show_crosshair() || hdr_count > 0 {
+        let mut block = 24.0;
+        if popup.get_show_crosshair() {
+            block += 38.0;
+        }
+        if hdr_count > 0 {
+            if popup.get_show_crosshair() {
+                block += 12.0;
+            }
+            block += (hdr_count as f32) * 34.0;
+        }
+        h += block;
+        sections += 1;
+    }
+    if popup.get_show_volume() && popup.get_has_volume_monitor() {
+        let vol_count = (0..monitors.row_count())
+            .filter_map(|i| monitors.row_data(i))
+            .filter(|m| m.volume_sup)
+            .count();
+        if vol_count > 0 {
+            h += 44.0 + (vol_count as f32) * 48.0;
+            sections += 1;
+        }
+    }
+    if sections == 0 {
+        h += 108.0;
+    } else {
+        h += (sections.saturating_sub(1) as f32) * 10.0;
+    }
+    h.clamp(160.0, 540.0)
+}
+
+fn sync_tray_popup_from_main(popup: &TrayPopupWindow, main_ui: &AppWindow) -> f32 {
+    let monitors = main_ui.get_monitors();
+    let sel_idx = main_ui.get_selected_monitor_index().max(0) as usize;
+
+    popup.set_lang(main_ui.get_lang());
+    popup.set_accent_palette(main_ui.get_accent_palette());
+    popup.set_show_brightness(main_ui.get_tray_show_brightness());
+    popup.set_show_night_light(main_ui.get_tray_show_night_light());
+    popup.set_show_quick_presets(main_ui.get_tray_show_quick_presets());
+    popup.set_show_crosshair(main_ui.get_tray_show_crosshair());
+    popup.set_show_hdr(main_ui.get_tray_show_hdr());
+    popup.set_show_volume(main_ui.get_tray_show_volume());
+
+    popup.set_monitors(monitors.clone());
+    popup.set_selected_monitor_index(main_ui.get_selected_monitor_index());
+    popup.set_sync_monitors(main_ui.get_sync_monitors());
+    popup.set_night_light_supported(main_ui.get_night_light_supported());
+    popup.set_night_light_enabled(main_ui.get_night_light_enabled());
+    popup.set_night_light_strength(main_ui.get_night_light_strength());
+
+    let mut crosshair_active = false;
+    let mut crosshair_mid = 0i32;
+    let mut has_asus_gv = false;
+    let mut asus_mid = 0i32;
+    let mut asus_mode = 0i32;
+    let mut has_hdr = false;
+    let mut has_vol = false;
+
+    if let Some(sel) = monitors.row_data(sel_idx).or_else(|| monitors.row_data(0)) {
+        crosshair_mid = sel.id;
+        crosshair_active = sel.crosshair_style > 0;
+    }
+
+    for i in 0..monitors.row_count() {
+        if let Some(m) = monitors.row_data(i) {
+            if m.crosshair_style > 0 {
+                crosshair_active = true;
+                crosshair_mid = m.id;
+            }
+            if !has_asus_gv && m.is_asus && m.gamevisual_sup {
+                has_asus_gv = true;
+                asus_mid = m.id;
+                asus_mode = m.gamevisual_mode;
+            }
+            if m.hdr_supported {
+                has_hdr = true;
+            }
+            if m.volume_sup {
+                has_vol = true;
+            }
+        }
+    }
+
+    popup.set_crosshair_active(crosshair_active);
+    popup.set_crosshair_monitor_id(crosshair_mid);
+    popup.set_has_asus_gv(has_asus_gv);
+    popup.set_asus_gv_monitor_id(asus_mid);
+    popup.set_asus_gv_mode(asus_mode);
+    popup.set_has_hdr_monitor(has_hdr);
+    popup.set_has_volume_monitor(has_vol);
+
+    let h = compute_tray_popup_height(popup, &monitors);
+    popup.set_popup_height(h);
+    h
+}
+
+fn ensure_and_show_tray_popup(
+    main_ui: &AppWindow,
+    wv_flag: &Arc<AtomicBool>,
+    anchor_pos: Option<(i32, i32)>,
+) {
+    let main_weak = main_ui.as_weak();
+    let wv_open = Arc::clone(wv_flag);
+    let wv_cfg = Arc::clone(wv_flag);
+
+    TRAY_POPUP_WINDOW.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if guard.is_none() {
+            if let Ok(popup) = TrayPopupWindow::new() {
+                popup.on_request_close(|| {
+                    hide_tray_popup();
+                });
+
+                {
+                    let mw = main_weak.clone();
+                    let wv = Arc::clone(&wv_open);
+                    popup.on_open_main_app(move || {
+                        hide_tray_popup();
+                        if let Some(u) = mw.upgrade() {
+                            wv.store(true, Ordering::Relaxed);
+                            show_and_focus_window(&u);
+                        }
+                    });
+                }
+
+                {
+                    let mw = main_weak.clone();
+                    let wv = Arc::clone(&wv_cfg);
+                    popup.on_open_tray_settings(move || {
+                        hide_tray_popup();
+                        if let Some(u) = mw.upgrade() {
+                            u.set_active_view(SharedString::from("settings"));
+                            wv.store(true, Ordering::Relaxed);
+                            show_and_focus_window(&u);
+                        }
+                    });
+                }
+
+                {
+                    let mw = main_weak.clone();
+                    popup.on_set_brightness(move |mid, val| {
+                        if let Some(u) = mw.upgrade() {
+                            u.invoke_set_vcp(mid, 16, val);
+                        }
+                    });
+                }
+
+                {
+                    let mw = main_weak.clone();
+                    popup.on_set_volume(move |mid, val| {
+                        if let Some(u) = mw.upgrade() {
+                            u.invoke_set_vcp(mid, 98, val);
+                        }
+                    });
+                }
+
+                {
+                    let mw = main_weak.clone();
+                    popup.on_set_sync_monitors(move |v| {
+                        if let Some(u) = mw.upgrade() {
+                            u.set_sync_monitors(v);
+                            u.invoke_save_settings();
+                        }
+                    });
+                }
+
+                {
+                    let mw = main_weak.clone();
+                    let pw = popup.as_weak();
+                    popup.on_set_night_light(move |en, strength| {
+                        if let Some(u) = mw.upgrade() {
+                            u.set_night_light_enabled(en);
+                            u.set_night_light_strength(strength);
+                            u.invoke_set_windows_night_light(en, strength);
+                            if let Some(p) = pw.upgrade() {
+                                let new_h = compute_tray_popup_height(&p, &u.get_monitors());
+                                p.set_popup_height(new_h);
+                            }
+                        }
+                    });
+                }
+
+                {
+                    let mw = main_weak.clone();
+                    popup.on_apply_quick_preset(move |lum, con| {
+                        if let Some(u) = mw.upgrade() {
+                            let mons = u.get_monitors();
+                            let sel = u.get_selected_monitor_index().max(0) as usize;
+                            let mid = mons
+                                .row_data(sel)
+                                .or_else(|| mons.row_data(0))
+                                .map(|m| m.id)
+                                .unwrap_or(0);
+                            u.invoke_apply_preset(mid, lum, con);
+                        }
+                    });
+                }
+
+                {
+                    let mw = main_weak.clone();
+                    popup.on_select_gamevisual(move |mid, mode| {
+                        if let Some(u) = mw.upgrade() {
+                            u.invoke_select_gamevisual_mode(mid, mode);
+                        }
+                    });
+                }
+
+                {
+                    let mw = main_weak.clone();
+                    popup.on_toggle_crosshair(move |mid, en| {
+                        if let Some(u) = mw.upgrade() {
+                            u.invoke_gp_toggle_crosshair(mid, en);
+                        }
+                    });
+                }
+
+                {
+                    let mw = main_weak.clone();
+                    popup.on_set_hdr(move |mid, en| {
+                        if let Some(u) = mw.upgrade() {
+                            u.invoke_set_hdr_enabled(mid, en);
+                        }
+                    });
+                }
+
+                *guard = Some(popup);
+            }
+        }
+
+        if let Some(popup) = guard.as_ref() {
+            let popup_h = sync_tray_popup_from_main(popup, main_ui);
+            let _ = popup.show();
+            TRAY_POPUP_OPEN.store(true, Ordering::Release);
+
+            let (ax, ay) = anchor_pos.unwrap_or_else(|| {
+                use windows_sys::Win32::Foundation::POINT;
+                use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+                let mut pt = POINT { x: 0, y: 0 };
+                unsafe {
+                    let _ = GetCursorPos(&mut pt);
+                }
+                (pt.x, pt.y)
+            });
+
+            if let Some(hwnd) = get_tray_popup_hwnd(popup) {
+                install_tray_popup_subclass(hwnd);
+                position_tray_popup_near_point(hwnd, ax, ay, 364.0, popup_h);
+                use windows_sys::Win32::UI::WindowsAndMessaging::{
+                    SetForegroundWindow, ShowWindow, SW_SHOW,
+                };
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                    let _ = SetForegroundWindow(hwnd);
+                }
+            }
+        }
+    });
+}
+
 fn show_and_focus_window(ui: &AppWindow) {
     let _ = ui.show();
     if let Some(hwnd) = get_slint_hwnd(ui) {
         disable_unused_raw_input();
         install_borderless_resize_subclass(hwnd);
+        apply_fixed_window_size_and_lock(hwnd);
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
         };
@@ -1222,6 +1710,10 @@ fn run_two_phase_scan(
 }
 
 fn drop_tray_icon() {
+    hide_tray_popup();
+    TRAY_POPUP_WINDOW.with(|cell| {
+        let _ = cell.borrow_mut().take();
+    });
     MAIN_TRAY_ICON.with(|cell| {
         let _ = cell.borrow_mut().take();
     });
@@ -1782,6 +2274,13 @@ fn main() {
         ui.set_start_with_windows(s.start_with_windows);
         ui.set_auto_check_updates(s.auto_check_updates);
         ui.set_animations_enabled(s.animations_enabled);
+        ui.set_tray_left_click_action(SharedString::from(s.tray_left_click_action.as_str()));
+        ui.set_tray_show_brightness(s.tray_show_brightness);
+        ui.set_tray_show_night_light(s.tray_show_night_light);
+        ui.set_tray_show_quick_presets(s.tray_show_quick_presets);
+        ui.set_tray_show_crosshair(s.tray_show_crosshair);
+        ui.set_tray_show_hdr(s.tray_show_hdr);
+        ui.set_tray_show_volume(s.tray_show_volume);
     }
 
     // Inizializza stato DisplayWidget Center nella UI (senza I/O bloccante sul thread UI)
@@ -1939,32 +2438,73 @@ fn main() {
         }
     }));
 
-    // Click sinistro sull'icona della System Tray riapre immediatamente la finestra
+    // Click sinistro sull'icona della System Tray: Mini-Menu rapido (o finestra completa); doppio click apre sempre la finestra
     let ui_weak_tray = ui.as_weak();
     let wv_tray = Arc::clone(&window_visible);
+    let settings_tray = Arc::clone(&settings_state);
     TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
-        let should_open = matches!(
-            event,
+        match event {
             TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
+                position,
                 ..
-            } | TrayIconEvent::DoubleClick {
+            } => {
+                let action = settings_tray
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .tray_left_click_action
+                    .clone();
+                let uw = ui_weak_tray.clone();
+                let wv_c = Arc::clone(&wv_tray);
+                let anchor = (position.x.round() as i32, position.y.round() as i32);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(u) = uw.upgrade() {
+                        if action == "open" {
+                            hide_tray_popup();
+                            wv_c.store(true, Ordering::Relaxed);
+                            show_and_focus_window(&u);
+                        } else {
+                            let recently_hidden = monotonic_ms()
+                                .saturating_sub(TRAY_POPUP_LAST_HIDE_MS.load(Ordering::Acquire))
+                                < 350;
+                            if TRAY_POPUP_OPEN.load(Ordering::Acquire) {
+                                hide_tray_popup();
+                            } else if !recently_hidden {
+                                ensure_and_show_tray_popup(&u, &wv_c, Some(anchor));
+                            }
+                        }
+                    }
+                });
+            }
+            TrayIconEvent::DoubleClick {
                 button: MouseButton::Left,
                 ..
+            } => {
+                let uw = ui_weak_tray.clone();
+                let wv_c = Arc::clone(&wv_tray);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(u) = uw.upgrade() {
+                        hide_tray_popup();
+                        wv_c.store(true, Ordering::Relaxed);
+                        show_and_focus_window(&u);
+                    }
+                });
             }
-        );
-        if should_open {
-            let uw = ui_weak_tray.clone();
-            let wv_c = Arc::clone(&wv_tray);
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(u) = uw.upgrade() {
-                    wv_c.store(true, Ordering::Relaxed);
-                    show_and_focus_window(&u);
-                }
-            });
+            _ => {}
         }
     }));
+
+    // Anteprima Mini-Menu direttamente dalle Impostazioni
+    {
+        let uw = ui.as_weak();
+        let wv_c = Arc::clone(&window_visible);
+        ui.on_preview_tray_popup(move || {
+            if let Some(u) = uw.upgrade() {
+                ensure_and_show_tray_popup(&u, &wv_c, None);
+            }
+        });
+    }
 
     // Chiusura finestra -> riduce nella System Tray e libera la RAM (Working Set Trim)
     let settings_close = Arc::clone(&settings_state);
@@ -2003,36 +2543,6 @@ fn main() {
         if let Some(u) = ui_weak_min.upgrade() {
             u.window().set_minimized(true);
             trim_process_working_set();
-        }
-    });
-
-    // Callback barra superiore borderless: Ingrandisci / Ripristina (▢)
-    // Con salvataggio dimensione precedente per prevenire il collasso o blocco su Windows
-    let ui_weak_max = ui.as_weak();
-    let last_window_size = Arc::new(Mutex::new(None::<(u32, u32)>));
-    let last_ws_clone = Arc::clone(&last_window_size);
-    ui.on_toggle_maximize_window(move || {
-        if let Some(u) = ui_weak_max.upgrade() {
-            let is_max = u.window().is_maximized();
-            if !is_max {
-                let sz = u.window().size();
-                if sz.width > 0 && sz.height > 0 {
-                    *last_ws_clone.lock().unwrap() = Some((sz.width, sz.height));
-                }
-                u.window().set_maximized(true);
-                u.set_window_maximized(true);
-            } else {
-                u.window().set_maximized(false);
-                u.set_window_maximized(false);
-                let (w, h) = last_ws_clone.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or((980, 600));
-                let scale = u.window().scale_factor().max(1.0);
-                let min_w = (860.0 * scale).round() as u32;
-                let min_h = (540.0 * scale).round() as u32;
-                let w = w.max(min_w);
-                let h = h.max(min_h);
-                u.window().set_size(slint::PhysicalSize::new(w, h));
-                apply_native_window_chrome(get_slint_hwnd(&u));
-            }
         }
     });
 
@@ -2571,6 +3081,13 @@ fn main() {
                 s.start_with_windows = u.get_start_with_windows();
                 s.auto_check_updates = u.get_auto_check_updates();
                 s.animations_enabled = u.get_animations_enabled();
+                s.tray_left_click_action = u.get_tray_left_click_action().to_string();
+                s.tray_show_brightness = u.get_tray_show_brightness();
+                s.tray_show_night_light = u.get_tray_show_night_light();
+                s.tray_show_quick_presets = u.get_tray_show_quick_presets();
+                s.tray_show_crosshair = u.get_tray_show_crosshair();
+                s.tray_show_hdr = u.get_tray_show_hdr();
+                s.tray_show_volume = u.get_tray_show_volume();
                 let changed = prev_autostart != s.start_with_windows;
                 (s.clone(), changed)
             };
@@ -4809,5 +5326,15 @@ mod tests {
         assert_eq!(hit_test_resize_border(-500, 400, l, t, r, b, edge, corner), None);
         // Fuori finestra
         assert_eq!(hit_test_resize_border(-1005, 400, l, t, r, b, edge, corner), None);
+    }
+
+    #[test]
+    fn clamped_fixed_window_size_fits_standard_and_high_dpi_screens() {
+        // 1080p a 100% scaling (96 DPI): esattamente 1220x760
+        assert_eq!(super::compute_clamped_fixed_window_size(96, 1920, 1040), (1220, 760));
+        // 1080p a 150% scaling (144 DPI): target sarebbe 1830x1140, ma l'altezza viene adattata a 1040 - 24 = 1016
+        assert_eq!(super::compute_clamped_fixed_window_size(144, 1920, 1040), (1830, 1016));
+        // Portatile 1366x728 a 100% scaling: larghezza resta 1220, altezza adattata a 712
+        assert_eq!(super::compute_clamped_fixed_window_size(96, 1366, 728), (1220, 712));
     }
 }
