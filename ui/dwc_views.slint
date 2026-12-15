@@ -55,6 +55,7 @@ component MmChipButton inherits Rectangle {
     in property <bool> enabled: true;
     in property <color> accent: #f05a46;
     in property <string> glow-style: "subtle";
+    in property <length> label-size: 11.5px;
     callback clicked;
 
     height: 30px;
@@ -78,7 +79,7 @@ component MmChipButton inherits Rectangle {
         Text {
             text: label;
             color: !enabled ? #7b8396 : (active ? #ffffff : #dce1eb);
-            font-size: 11.5px;
+            font-size: root.label-size;
             font-weight: active ? 700 : 500;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -132,6 +133,8 @@ component MmToggleRow inherits Rectangle {
     in property <bool> checked: false;
     in property <bool> enabled: true;
     in property <color> accent: #f05a46;
+    in property <length> title-size: 12.5px;
+    in property <length> subtitle-size: 11px;
     callback toggled(bool);
 
     min-height: subtitle != "" ? 46px : 36px;
@@ -155,14 +158,14 @@ component MmToggleRow inherits Rectangle {
             Text {
                 text: title;
                 color: #e6eaf2;
-                font-size: 12.5px;
+                font-size: root.title-size;
                 font-weight: 600;
                 wrap: word-wrap;
             }
             if subtitle != "" : Text {
                 text: subtitle;
                 color: #8f98ab;
-                font-size: 11px;
+                font-size: root.subtitle-size;
                 wrap: word-wrap;
             }
         }
@@ -1107,8 +1110,7 @@ component CrosshairIconPreview inherits Rectangle {
 
 component GamePlusTabCard inherits Rectangle {
     in property <string> label;
-    in property <string> symbol;
-    in property <bool> is-fps: false;
+    in property <string> tab-kind: "crosshair";
     in property <bool> selected: false;
     in property <bool> active-dot: false;
     in property <color> accent: #f05a46;
@@ -1116,7 +1118,9 @@ component GamePlusTabCard inherits Rectangle {
     callback clicked;
 
     horizontal-stretch: 1;
-    height: 66px;
+    preferred-width: 0px;
+    min-width: 0px;
+    height: 76px;
     border-radius: 10px;
     background: selected ? accent.with-alpha(0.18) : (ta.has-hover ? #282d38 : #21252e);
     border-width: selected ? (glow-style == "intense" ? 2px : 1.5px) : 1px;
@@ -1133,20 +1137,82 @@ component GamePlusTabCard inherits Rectangle {
     }
 
     VerticalLayout {
-        padding: 8px;
-        spacing: 4px;
+        padding: 10px;
+        spacing: 6px;
         alignment: center;
-        Text {
-            text: symbol;
-            color: selected ? #ffffff : accent;
-            font-size: is-fps ? 14px : 18px;
-            font-weight: 800;
-            horizontal-alignment: center;
+
+        HorizontalLayout {
+            alignment: center;
+            if tab-kind == "crosshair" : Path {
+                width: 22px;
+                height: 22px;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                fill: transparent;
+                stroke: selected ? #ffffff : accent;
+                stroke-width: 2px;
+                stroke-line-cap: round;
+                MoveTo { x: 12; y: 6; }
+                ArcTo { x: 11.99; y: 6; radius-x: 6; radius-y: 6; large-arc: true; sweep: true; }
+                MoveTo { x: 12; y: 2; } LineTo { x: 12; y: 6; }
+                MoveTo { x: 12; y: 18; } LineTo { x: 12; y: 22; }
+                MoveTo { x: 2; y: 12; } LineTo { x: 6; y: 12; }
+                MoveTo { x: 18; y: 12; } LineTo { x: 22; y: 12; }
+                MoveTo { x: 12; y: 11.2; }
+                ArcTo { x: 11.99; y: 11.2; radius-x: 0.8; radius-y: 0.8; large-arc: true; sweep: true; }
+            }
+            if tab-kind == "timer" : Path {
+                width: 22px;
+                height: 22px;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                fill: transparent;
+                stroke: selected ? #ffffff : accent;
+                stroke-width: 2px;
+                stroke-line-cap: round;
+                MoveTo { x: 9.5; y: 2.5; } LineTo { x: 14.5; y: 2.5; }
+                MoveTo { x: 12; y: 2.5; } LineTo { x: 12; y: 5.5; }
+                MoveTo { x: 12; y: 5.5; }
+                ArcTo { x: 11.99; y: 5.5; radius-x: 7.5; radius-y: 7.5; large-arc: true; sweep: true; }
+                MoveTo { x: 12; y: 13; } LineTo { x: 12; y: 9; }
+                MoveTo { x: 12; y: 13; } LineTo { x: 15.5; y: 14.5; }
+            }
+            if tab-kind == "fps" : Rectangle {
+                height: 22px;
+                width: 44px;
+                border-radius: 6px;
+                border-width: 1.5px;
+                border-color: selected ? #ffffff.with-alpha(0.7) : accent.with-alpha(0.65);
+                background: selected ? #ffffff.with-alpha(0.12) : accent.with-alpha(0.12);
+                Text {
+                    text: "FPS";
+                    color: selected ? #ffffff : accent;
+                    font-size: 13px;
+                    font-weight: 800;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            if tab-kind == "alignment" : Path {
+                width: 22px;
+                height: 22px;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                fill: transparent;
+                stroke: selected ? #ffffff : accent;
+                stroke-width: 2px;
+                stroke-line-cap: round;
+                MoveTo { x: 4; y: 4; } LineTo { x: 20; y: 4; }
+                LineTo { x: 20; y: 20; } LineTo { x: 4; y: 20; } Close {}
+                MoveTo { x: 12; y: 4; } LineTo { x: 12; y: 20; }
+                MoveTo { x: 4; y: 12; } LineTo { x: 20; y: 12; }
+            }
         }
+
         Text {
             text: label;
-            color: selected ? #ffffff : #dce1eb;
-            font-size: 11.5px;
+            color: selected ? #ffffff : #e2e6f0;
+            font-size: 13.5px;
             font-weight: selected ? 700 : 600;
             horizontal-alignment: center;
             overflow: elide;
@@ -1198,20 +1264,20 @@ component GamePlusConfigCard inherits MmCard {
                             ? (is-it ? "Contatore FPS" : "FPS Counter")
                             : (is-it ? "Allineamento Multi-Display" : "Multi-Display Alignment")));
                 color: #ffffff;
-                font-size: 14.5px;
+                font-size: 17px;
                 font-weight: 700;
                 vertical-alignment: center;
             }
             Text {
                 text: sub-tab == 0
-                    ? (is-it ? "Attiva o scegli lo stile preferito (Ctrl+Alt+X)" : "Toggle or pick preferred style (Ctrl+Alt+X)")
+                    ? (is-it ? "Attiva o scegli lo stile preferito" : "Toggle or pick preferred style")
                     : (sub-tab == 1
                         ? (is-it ? "Countdown & cronometro" : "Countdown & stopwatch")
                         : (sub-tab == 2
                             ? "DWM + Hz"
                             : (is-it ? "Guide ai 4 lati" : "4-edge calibration")));
-                color: #8f98ab;
-                font-size: 12.5px;
+                color: #9ba3b5;
+                font-size: 13px;
                 vertical-alignment: center;
             }
         }
@@ -1220,34 +1286,34 @@ component GamePlusConfigCard inherits MmCard {
 
         // SUB-TAB 0: MIRINO (Toggle dedicato ON/OFF + 6 stili persistenti)
         if sub-tab == 0 : Rectangle {
-            height: 62px;
+            height: 66px;
             border-radius: 10px;
             background: mon.crosshair-style > 0 ? accent.with-alpha(0.14) : #1a1e26;
             border-width: 1px;
             border-color: mon.crosshair-style > 0 ? accent.with-alpha(0.55) : #2b3140;
 
             HorizontalLayout {
-                padding-left: 14px;
-                padding-right: 14px;
+                padding-left: 16px;
+                padding-right: 16px;
                 spacing: 12px;
                 alignment: space-between;
 
                 VerticalLayout {
                     horizontal-stretch: 1;
                     alignment: center;
-                    spacing: 2px;
+                    spacing: 3px;
                     Text {
                         text: is-it ? "Attiva Mirino" : "Enable Crosshair";
                         color: #ffffff;
-                        font-size: 14.5px;
+                        font-size: 15.5px;
                         font-weight: 700;
                     }
                     Text {
                         text: mon.crosshair-style > 0
                             ? ((is-it ? "Attivo: " : "Active: ") + (is-it ? crosshair-names-it[mon.crosshair-style] : crosshair-names-en[mon.crosshair-style]))
-                            : ((is-it ? "Pronto (Ctrl+Alt+X): " : "Ready (Ctrl+Alt+X): ") + (is-it ? crosshair-names-it[preferred-crosshair-style] : crosshair-names-en[preferred-crosshair-style]));
-                        color: mon.crosshair-style > 0 ? accent.brighter(0.25) : #8f98ab;
-                        font-size: 12px;
+                            : ((is-it ? "Pronto: " : "Ready: ") + (is-it ? crosshair-names-it[preferred-crosshair-style] : crosshair-names-en[preferred-crosshair-style]));
+                        color: mon.crosshair-style > 0 ? accent.brighter(0.25) : #9ba3b5;
+                        font-size: 13px;
                     }
                 }
 
@@ -1285,7 +1351,9 @@ component GamePlusConfigCard inherits MmCard {
                     property <bool> is-pref: preferred-crosshair-style == idx;
                     property <bool> is-active: mon.crosshair-style == idx;
                     horizontal-stretch: 1;
-                    height: 56px;
+                    preferred-width: 0px;
+                    min-width: 0px;
+                    height: 60px;
                     border-radius: 10px;
                     background: is-active ? accent.with-alpha(0.20) : (is-pref ? accent.with-alpha(0.10) : (chta.has-hover ? #252a36 : #1a1e26));
                     border-width: (is-active || is-pref) ? (glow-style == "intense" ? 2px : 1.5px) : 1px;
@@ -1314,14 +1382,14 @@ component GamePlusConfigCard inherits MmCard {
                             Text {
                                 text: is-it ? crosshair-names-it[idx] : crosshair-names-en[idx];
                                 color: (is-active || is-pref) ? #ffffff : #dce1eb;
-                                font-size: 13.5px;
+                                font-size: 14.5px;
                                 font-weight: (is-active || is-pref) ? 700 : 500;
                                 overflow: elide;
                             }
                             if is-pref : Text {
                                 text: is-active ? (is-it ? "Attivo ora" : "Active now") : (is-it ? "Stile selezionato" : "Selected style");
                                 color: is-active ? #39d353 : accent.brighter(0.2);
-                                font-size: 11px;
+                                font-size: 12px;
                                 font-weight: 600;
                             }
                         }
@@ -1379,7 +1447,9 @@ component GamePlusConfigCard inherits MmCard {
                 for col in [0, 1] : Rectangle {
                     property <int> idx: row * 2 + col;
                     horizontal-stretch: 1;
-                    height: 46px;
+                    preferred-width: 0px;
+                    min-width: 0px;
+                    height: 50px;
                     opacity: idx < 7 ? 1.0 : 0.0;
                     border-radius: 9px;
                     background: idx < 7 && mon.timer-preset == idx ? accent.with-alpha(0.16) : (tta.has-hover && idx < 7 ? #252a36 : #1a1e26);
@@ -1399,7 +1469,7 @@ component GamePlusConfigCard inherits MmCard {
                         Text {
                             text: is-it ? timer-names-it[idx] : timer-names-en[idx];
                             color: mon.timer-preset == idx ? #ffffff : #dce1eb;
-                            font-size: 12px;
+                            font-size: 13.5px;
                             font-weight: mon.timer-preset == idx ? 700 : 500;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
@@ -1436,7 +1506,7 @@ component GamePlusConfigCard inherits MmCard {
                     Text {
                         text: is-it ? timer-names-it[idx] : timer-names-en[idx];
                         color: mon.timer-preset == idx ? #ffffff : #dce1eb;
-                        font-size: 12px;
+                        font-size: 13.5px;
                         font-weight: mon.timer-preset == idx ? 700 : 500;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
@@ -1448,15 +1518,19 @@ component GamePlusConfigCard inherits MmCard {
         }
 
         if sub-tab == 1 : HorizontalLayout {
-            spacing: 8px;
+            spacing: 10px;
             alignment: start;
             MmChipButton {
+                height: 34px;
+                label-size: 13px;
                 label: is-it ? "Pausa / Riprendi" : "Pause / Resume";
                 accent: accent;
                 glow-style: glow-style;
                 clicked => { toggle-timer-pause(); }
             }
             MmChipButton {
+                height: 34px;
+                label-size: 13px;
                 label: is-it ? "Azzera Timer" : "Reset Timer";
                 accent: accent;
                 glow-style: glow-style;
@@ -1466,6 +1540,9 @@ component GamePlusConfigCard inherits MmCard {
 
         // SUB-TAB 2: CONTATORE FPS
         if sub-tab == 2 : MmToggleRow {
+            min-height: 70px;
+            title-size: 15px;
+            subtitle-size: 13px;
             title: is-it ? "Mostra Contatore FPS in tempo reale (DWM + Hz)" : "Show Live FPS Counter Overlay (DWM + Hz)";
             subtitle: is-it
                 ? "Visualizza il conteggio fotogrammi e la cadenza di aggiornamento sopra qualsiasi finestra senza catturare il cursore."
@@ -1477,6 +1554,9 @@ component GamePlusConfigCard inherits MmCard {
 
         // SUB-TAB 3: ALLINEAMENTO
         if sub-tab == 3 : MmToggleRow {
+            min-height: 70px;
+            title-size: 15px;
+            subtitle-size: 13px;
             title: is-it ? "Mostra allineamento multi-schermo (bordi e centro)" : "Show Multi-Display Alignment Guides";
             subtitle: is-it
                 ? "Traccia mirini di calibrazione ai quattro lati dello schermo per allineare fisicamente più monitor affiancati."
@@ -1497,183 +1577,251 @@ component GamePlusPositionCard inherits MmCard {
     in property <color> accent: #f05a46;
     callback nudge-position(int);
 
-    if !compact-horizontal : VerticalLayout {
+    VerticalLayout {
         padding: 16px;
-        spacing: 12px;
+        spacing: 14px;
         alignment: start;
 
-        Text {
-            text: is-it ? "Posizione Overlay" : "Overlay Position";
-            color: #ffffff;
-            font-size: 14.5px;
-            font-weight: 700;
-            horizontal-alignment: center;
-        }
+        if !compact-horizontal : VerticalLayout {
+            spacing: 14px;
+            alignment: start;
 
-        Rectangle { height: 1px; background: #2d323e; }
-
-        // D-Pad compatto e nitido
-        VerticalLayout {
-            spacing: 8px;
-            alignment: center;
-
-            HorizontalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 42px; height: 42px; border-radius: 21px;
-                    background: up-ta.pressed ? accent.with-alpha(0.32) : (up-ta.has-hover ? #2e3442 : #1a1e26);
-                    border-width: 1.5px;
-                    border-color: up-ta.has-hover ? accent : #353c4d;
-                    Text { text: "▲"; color: #ffffff; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
-                    up-ta := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(1); } }
-                }
-            }
-
-            HorizontalLayout {
-                alignment: center;
-                spacing: 8px;
-                Rectangle {
-                    width: 42px; height: 42px; border-radius: 21px;
-                    background: left-ta.pressed ? accent.with-alpha(0.32) : (left-ta.has-hover ? #2e3442 : #1a1e26);
-                    border-width: 1.5px;
-                    border-color: left-ta.has-hover ? accent : #353c4d;
-                    Text { text: "◀"; color: #ffffff; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
-                    left-ta := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(3); } }
-                }
-                Rectangle {
-                    width: 42px; height: 42px; border-radius: 21px;
-                    background: rst-ta.pressed ? accent.with-alpha(0.28) : (rst-ta.has-hover ? #2e3442 : #252a36);
-                    border-width: 1.5px;
-                    border-color: accent.with-alpha(0.65);
-                    Text { text: "⌖"; color: accent; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
-                    rst-ta := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(0); } }
-                }
-                Rectangle {
-                    width: 42px; height: 42px; border-radius: 21px;
-                    background: right-ta.pressed ? accent.with-alpha(0.32) : (right-ta.has-hover ? #2e3442 : #1a1e26);
-                    border-width: 1.5px;
-                    border-color: right-ta.has-hover ? accent : #353c4d;
-                    Text { text: "▶"; color: #ffffff; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
-                    right-ta := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(4); } }
-                }
-            }
-
-            HorizontalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 42px; height: 42px; border-radius: 21px;
-                    background: down-ta.pressed ? accent.with-alpha(0.32) : (down-ta.has-hover ? #2e3442 : #1a1e26);
-                    border-width: 1.5px;
-                    border-color: down-ta.has-hover ? accent : #353c4d;
-                    Text { text: "▼"; color: #ffffff; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
-                    down-ta := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(2); } }
-                }
-            }
-        }
-
-        Rectangle {
-            height: 28px;
-            border-radius: 7px;
-            background: #1a1e26;
-            border-width: 1px;
-            border-color: #2b3140;
-            Text {
-                text: "Offset: (" + offset-x + ", " + offset-y + ") px";
-                color: #c5cbd6;
-                font-size: 11.5px;
-                font-weight: 600;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-        }
-
-        MmChipButton {
-            label: is-it ? "Centra Overlay" : "Center Overlay";
-            accent: accent;
-            glow-style: glow-style;
-            clicked => { nudge-position(0); }
-        }
-    }
-
-    if compact-horizontal : HorizontalLayout {
-        padding: 16px;
-        spacing: 16px;
-        alignment: space-between;
-
-        // D-Pad compatto a sinistra
-        VerticalLayout {
-            spacing: 6px;
-            alignment: center;
-            HorizontalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 36px; height: 36px; border-radius: 18px;
-                    background: up-c.has-hover ? #2e3442 : #1a1e26;
-                    border-width: 1.5px; border-color: up-c.has-hover ? accent : #353c4d;
-                    Text { text: "▲"; color: #ffffff; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
-                    up-c := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(1); } }
-                }
-            }
-            HorizontalLayout {
-                alignment: center;
-                spacing: 6px;
-                Rectangle {
-                    width: 36px; height: 36px; border-radius: 18px;
-                    background: left-c.has-hover ? #2e3442 : #1a1e26;
-                    border-width: 1.5px; border-color: left-c.has-hover ? accent : #353c4d;
-                    Text { text: "◀"; color: #ffffff; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
-                    left-c := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(3); } }
-                }
-                Rectangle {
-                    width: 36px; height: 36px; border-radius: 18px;
-                    background: rst-c.has-hover ? #2e3442 : #252a36;
-                    border-width: 1.5px; border-color: accent.with-alpha(0.65);
-                    Text { text: "⌖"; color: accent; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
-                    rst-c := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(0); } }
-                }
-                Rectangle {
-                    width: 36px; height: 36px; border-radius: 18px;
-                    background: right-c.has-hover ? #2e3442 : #1a1e26;
-                    border-width: 1.5px; border-color: right-c.has-hover ? accent : #353c4d;
-                    Text { text: "▶"; color: #ffffff; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
-                    right-c := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(4); } }
-                }
-            }
-            HorizontalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 36px; height: 36px; border-radius: 18px;
-                    background: down-c.has-hover ? #2e3442 : #1a1e26;
-                    border-width: 1.5px; border-color: down-c.has-hover ? accent : #353c4d;
-                    Text { text: "▼"; color: #ffffff; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
-                    down-c := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(2); } }
-                }
-            }
-        }
-
-        // Info + Centra a destra
-        VerticalLayout {
-            horizontal-stretch: 1;
-            alignment: center;
-            spacing: 8px;
             Text {
                 text: is-it ? "Posizione Overlay" : "Overlay Position";
                 color: #ffffff;
-                font-size: 14px;
+                font-size: 16px;
                 font-weight: 700;
+                horizontal-alignment: center;
             }
-            Text {
-                text: "Offset attuale: (" + offset-x + ", " + offset-y + ") px";
-                color: #8f98ab;
-                font-size: 12px;
+
+            Rectangle { height: 1px; background: #2d323e; }
+
+            // D-Pad compatto e nitido con icone vettoriali centrate
+            VerticalLayout {
+                spacing: 8px;
+                alignment: center;
+
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 44px; height: 44px; border-radius: 22px;
+                        background: up-ta.pressed ? accent.with-alpha(0.32) : (up-ta.has-hover ? #2e3442 : #1a1e26);
+                        border-width: 1.5px;
+                        border-color: up-ta.has-hover ? accent : #353c4d;
+                        Path {
+                            width: 18px; height: 18px;
+                            viewbox-width: 24; viewbox-height: 24;
+                            fill: transparent; stroke: #ffffff; stroke-width: 2.4px; stroke-line-cap: round; stroke-line-join: round;
+                            MoveTo { x: 7; y: 15; } LineTo { x: 12; y: 9; } LineTo { x: 17; y: 15; }
+                        }
+                        up-ta := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(1); } }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    Rectangle {
+                        width: 44px; height: 44px; border-radius: 22px;
+                        background: left-ta.pressed ? accent.with-alpha(0.32) : (left-ta.has-hover ? #2e3442 : #1a1e26);
+                        border-width: 1.5px;
+                        border-color: left-ta.has-hover ? accent : #353c4d;
+                        Path {
+                            width: 18px; height: 18px;
+                            viewbox-width: 24; viewbox-height: 24;
+                            fill: transparent; stroke: #ffffff; stroke-width: 2.4px; stroke-line-cap: round; stroke-line-join: round;
+                            MoveTo { x: 15; y: 7; } LineTo { x: 9; y: 12; } LineTo { x: 15; y: 17; }
+                        }
+                        left-ta := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(3); } }
+                    }
+                    Rectangle {
+                        width: 44px; height: 44px; border-radius: 22px;
+                        background: rst-ta.pressed ? accent.with-alpha(0.28) : (rst-ta.has-hover ? #2e3442 : #252a36);
+                        border-width: 1.5px;
+                        border-color: accent.with-alpha(0.65);
+                        Path {
+                            width: 20px; height: 20px;
+                            viewbox-width: 24; viewbox-height: 24;
+                            fill: transparent; stroke: accent; stroke-width: 2px; stroke-line-cap: round;
+                            MoveTo { x: 12; y: 7.5; }
+                            ArcTo { x: 11.99; y: 7.5; radius-x: 4.5; radius-y: 4.5; large-arc: true; sweep: true; }
+                            MoveTo { x: 12; y: 3; } LineTo { x: 12; y: 7.5; }
+                            MoveTo { x: 12; y: 16.5; } LineTo { x: 12; y: 21; }
+                            MoveTo { x: 3; y: 12; } LineTo { x: 7.5; y: 12; }
+                            MoveTo { x: 16.5; y: 12; } LineTo { x: 21; y: 12; }
+                        }
+                        rst-ta := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(0); } }
+                    }
+                    Rectangle {
+                        width: 44px; height: 44px; border-radius: 22px;
+                        background: right-ta.pressed ? accent.with-alpha(0.32) : (right-ta.has-hover ? #2e3442 : #1a1e26);
+                        border-width: 1.5px;
+                        border-color: right-ta.has-hover ? accent : #353c4d;
+                        Path {
+                            width: 18px; height: 18px;
+                            viewbox-width: 24; viewbox-height: 24;
+                            fill: transparent; stroke: #ffffff; stroke-width: 2.4px; stroke-line-cap: round; stroke-line-join: round;
+                            MoveTo { x: 9; y: 7; } LineTo { x: 15; y: 12; } LineTo { x: 9; y: 17; }
+                        }
+                        right-ta := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(4); } }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 44px; height: 44px; border-radius: 22px;
+                        background: down-ta.pressed ? accent.with-alpha(0.32) : (down-ta.has-hover ? #2e3442 : #1a1e26);
+                        border-width: 1.5px;
+                        border-color: down-ta.has-hover ? accent : #353c4d;
+                        Path {
+                            width: 18px; height: 18px;
+                            viewbox-width: 24; viewbox-height: 24;
+                            fill: transparent; stroke: #ffffff; stroke-width: 2.4px; stroke-line-cap: round; stroke-line-join: round;
+                            MoveTo { x: 7; y: 9; } LineTo { x: 12; y: 15; } LineTo { x: 17; y: 9; }
+                        }
+                        down-ta := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(2); } }
+                    }
+                }
             }
-            HorizontalLayout {
-                alignment: start;
-                MmChipButton {
-                    label: is-it ? "Centra Overlay" : "Center Overlay";
-                    accent: accent;
-                    glow-style: glow-style;
-                    clicked => { nudge-position(0); }
+
+            Rectangle {
+                height: 32px;
+                border-radius: 7px;
+                background: #1a1e26;
+                border-width: 1px;
+                border-color: #2b3140;
+                Text {
+                    text: "Offset: (" + offset-x + ", " + offset-y + ") px";
+                    color: #dce1eb;
+                    font-size: 13px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            MmChipButton {
+                height: 34px;
+                label-size: 13px;
+                label: is-it ? "Centra Overlay" : "Center Overlay";
+                accent: accent;
+                glow-style: glow-style;
+                clicked => { nudge-position(0); }
+            }
+        }
+
+        if compact-horizontal : HorizontalLayout {
+            spacing: 16px;
+            alignment: space-between;
+
+            // D-Pad compatto a sinistra
+            VerticalLayout {
+                spacing: 6px;
+                alignment: center;
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 38px; height: 38px; border-radius: 19px;
+                        background: up-c.has-hover ? #2e3442 : #1a1e26;
+                        border-width: 1.5px; border-color: up-c.has-hover ? accent : #353c4d;
+                        Path {
+                            width: 16px; height: 16px;
+                            viewbox-width: 24; viewbox-height: 24;
+                            fill: transparent; stroke: #ffffff; stroke-width: 2.4px; stroke-line-cap: round; stroke-line-join: round;
+                            MoveTo { x: 7; y: 15; } LineTo { x: 12; y: 9; } LineTo { x: 17; y: 15; }
+                        }
+                        up-c := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(1); } }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Rectangle {
+                        width: 38px; height: 38px; border-radius: 19px;
+                        background: left-c.has-hover ? #2e3442 : #1a1e26;
+                        border-width: 1.5px; border-color: left-c.has-hover ? accent : #353c4d;
+                        Path {
+                            width: 16px; height: 16px;
+                            viewbox-width: 24; viewbox-height: 24;
+                            fill: transparent; stroke: #ffffff; stroke-width: 2.4px; stroke-line-cap: round; stroke-line-join: round;
+                            MoveTo { x: 15; y: 7; } LineTo { x: 9; y: 12; } LineTo { x: 15; y: 17; }
+                        }
+                        left-c := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(3); } }
+                    }
+                    Rectangle {
+                        width: 38px; height: 38px; border-radius: 19px;
+                        background: rst-c.has-hover ? #2e3442 : #252a36;
+                        border-width: 1.5px; border-color: accent.with-alpha(0.65);
+                        Path {
+                            width: 18px; height: 18px;
+                            viewbox-width: 24; viewbox-height: 24;
+                            fill: transparent; stroke: accent; stroke-width: 2px; stroke-line-cap: round;
+                            MoveTo { x: 12; y: 7.5; }
+                            ArcTo { x: 11.99; y: 7.5; radius-x: 4.5; radius-y: 4.5; large-arc: true; sweep: true; }
+                            MoveTo { x: 12; y: 3; } LineTo { x: 12; y: 7.5; }
+                            MoveTo { x: 12; y: 16.5; } LineTo { x: 12; y: 21; }
+                            MoveTo { x: 3; y: 12; } LineTo { x: 7.5; y: 12; }
+                            MoveTo { x: 16.5; y: 12; } LineTo { x: 21; y: 12; }
+                        }
+                        rst-c := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(0); } }
+                    }
+                    Rectangle {
+                        width: 38px; height: 38px; border-radius: 19px;
+                        background: right-c.has-hover ? #2e3442 : #1a1e26;
+                        border-width: 1.5px; border-color: right-c.has-hover ? accent : #353c4d;
+                        Path {
+                            width: 16px; height: 16px;
+                            viewbox-width: 24; viewbox-height: 24;
+                            fill: transparent; stroke: #ffffff; stroke-width: 2.4px; stroke-line-cap: round; stroke-line-join: round;
+                            MoveTo { x: 9; y: 7; } LineTo { x: 15; y: 12; } LineTo { x: 9; y: 17; }
+                        }
+                        right-c := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(4); } }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 38px; height: 38px; border-radius: 19px;
+                        background: down-c.has-hover ? #2e3442 : #1a1e26;
+                        border-width: 1.5px; border-color: down-c.has-hover ? accent : #353c4d;
+                        Path {
+                            width: 16px; height: 16px;
+                            viewbox-width: 24; viewbox-height: 24;
+                            fill: transparent; stroke: #ffffff; stroke-width: 2.4px; stroke-line-cap: round; stroke-line-join: round;
+                            MoveTo { x: 7; y: 9; } LineTo { x: 12; y: 15; } LineTo { x: 17; y: 9; }
+                        }
+                        down-c := TouchArea { mouse-cursor: pointer; clicked => { nudge-position(2); } }
+                    }
+                }
+            }
+
+            // Info + Centra a destra
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 8px;
+                Text {
+                    text: is-it ? "Posizione Overlay" : "Overlay Position";
+                    color: #ffffff;
+                    font-size: 16px;
+                    font-weight: 700;
+                }
+                Text {
+                    text: "Offset: (" + offset-x + ", " + offset-y + ") px";
+                    color: #9ba3b5;
+                    font-size: 13px;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    MmChipButton {
+                        height: 34px;
+                        label-size: 13px;
+                        label: is-it ? "Centra Overlay" : "Center Overlay";
+                        accent: accent;
+                        glow-style: glow-style;
+                        clicked => { nudge-position(0); }
+                    }
                 }
             }
         }
@@ -1712,60 +1860,12 @@ export component GamePlusView inherits Rectangle {
         spacing: is-compact ? 10px : 14px;
         alignment: start;
 
-        // 1. HEADER CARD + MODALITÀ OUTPUT
-        MmCard {
-            VerticalLayout {
-                padding: is-compact ? 14px : 18px;
-                spacing: 10px;
-
-                HorizontalLayout {
-                    spacing: 12px;
-                    alignment: space-between;
-
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 3px;
-                        Text {
-                            text: "GamePlus";
-                            color: #ffffff;
-                            font-size: 18px;
-                            font-weight: 700;
-                        }
-                        Text {
-                            text: is-it
-                                ? "Overlay HUD e strumenti OSD gaming · " + mon.name
-                                : "Gaming OSD tools & instant HUD overlay · " + mon.name;
-                            color: #8f98ab;
-                            font-size: 12px;
-                            overflow: elide;
-                        }
-                    }
-
-                    if !narrow-header : HorizontalLayout {
-                        spacing: 6px;
-                        y: (parent.height - self.height) / 2;
-                        MmChipButton { label: "Auto (OSD+HUD)"; active: delivery-mode == "auto"; accent: accent; glow-style: glow-style; clicked => { set-delivery("auto"); } }
-                        MmChipButton { label: is-it ? "Solo Monitor OSD" : "Hardware OSD"; active: delivery-mode == "hardware"; accent: accent; glow-style: glow-style; clicked => { set-delivery("hardware"); } }
-                        MmChipButton { label: is-it ? "Solo Overlay HUD" : "Overlay HUD"; active: delivery-mode == "overlay"; accent: accent; glow-style: glow-style; clicked => { set-delivery("overlay"); } }
-                    }
-                }
-
-                if narrow-header : HorizontalLayout {
-                    spacing: 6px;
-                    alignment: start;
-                    MmChipButton { label: "Auto (OSD+HUD)"; active: delivery-mode == "auto"; accent: accent; glow-style: glow-style; clicked => { set-delivery("auto"); } }
-                    MmChipButton { label: is-it ? "Solo Monitor OSD" : "Hardware OSD"; active: delivery-mode == "hardware"; accent: accent; glow-style: glow-style; clicked => { set-delivery("hardware"); } }
-                    MmChipButton { label: is-it ? "Solo Overlay HUD" : "Overlay HUD"; active: delivery-mode == "overlay"; accent: accent; glow-style: glow-style; clicked => { set-delivery("overlay"); } }
-                }
-            }
-        }
-
-        // 2. 4 TAB STRUMENTI RESPONSIVE (4 colonne oppure griglia 2x2)
+        // 4 TAB STRUMENTI RESPONSIVE (4 colonne uguali oppure griglia 2x2)
         if !narrow-tabs : HorizontalLayout {
             spacing: 10px;
             GamePlusTabCard {
                 label: is-it ? "Mirino" : "Crosshair";
-                symbol: "⌖";
+                tab-kind: "crosshair";
                 selected: sub-tab == 0;
                 active-dot: mon.crosshair-style > 0;
                 accent: accent;
@@ -1774,7 +1874,7 @@ export component GamePlusView inherits Rectangle {
             }
             GamePlusTabCard {
                 label: "Timer";
-                symbol: "⏱";
+                tab-kind: "timer";
                 selected: sub-tab == 1;
                 active-dot: mon.timer-preset > 0;
                 accent: accent;
@@ -1783,8 +1883,7 @@ export component GamePlusView inherits Rectangle {
             }
             GamePlusTabCard {
                 label: is-it ? "Contatore FPS" : "FPS Counter";
-                symbol: "FPS";
-                is-fps: true;
+                tab-kind: "fps";
                 selected: sub-tab == 2;
                 active-dot: mon.fps-counter;
                 accent: accent;
@@ -1793,7 +1892,7 @@ export component GamePlusView inherits Rectangle {
             }
             GamePlusTabCard {
                 label: is-it ? "Allineamento" : "Alignment";
-                symbol: "⊞";
+                tab-kind: "alignment";
                 selected: sub-tab == 3;
                 active-dot: mon.alignment-grid;
                 accent: accent;
@@ -1808,7 +1907,7 @@ export component GamePlusView inherits Rectangle {
                 spacing: 8px;
                 GamePlusTabCard {
                     label: is-it ? "Mirino" : "Crosshair";
-                    symbol: "⌖";
+                    tab-kind: "crosshair";
                     selected: sub-tab == 0;
                     active-dot: mon.crosshair-style > 0;
                     accent: accent;
@@ -1817,7 +1916,7 @@ export component GamePlusView inherits Rectangle {
                 }
                 GamePlusTabCard {
                     label: "Timer";
-                    symbol: "⏱";
+                    tab-kind: "timer";
                     selected: sub-tab == 1;
                     active-dot: mon.timer-preset > 0;
                     accent: accent;
@@ -1829,8 +1928,7 @@ export component GamePlusView inherits Rectangle {
                 spacing: 8px;
                 GamePlusTabCard {
                     label: is-it ? "Contatore FPS" : "FPS Counter";
-                    symbol: "FPS";
-                    is-fps: true;
+                    tab-kind: "fps";
                     selected: sub-tab == 2;
                     active-dot: mon.fps-counter;
                     accent: accent;
@@ -1839,7 +1937,7 @@ export component GamePlusView inherits Rectangle {
                 }
                 GamePlusTabCard {
                     label: is-it ? "Allineamento" : "Alignment";
-                    symbol: "⊞";
+                    tab-kind: "alignment";
                     selected: sub-tab == 3;
                     active-dot: mon.alignment-grid;
                     accent: accent;
@@ -1849,7 +1947,7 @@ export component GamePlusView inherits Rectangle {
             }
         }
 
-        // 3. CORPO CONFIGURAZIONE + POSIZIONE D-PAD (affiancati o impilati)
+        // CORPO CONFIGURAZIONE + POSIZIONE D-PAD (nascosta in Allineamento)
         if !stack-body : HorizontalLayout {
             spacing: is-compact ? 10px : 14px;
             alignment: stretch;
@@ -1873,8 +1971,8 @@ export component GamePlusView inherits Rectangle {
                 set-alignment(en) => { root.set-alignment(en); }
             }
 
-            GamePlusPositionCard {
-                width: 236px;
+            if sub-tab != 3 : GamePlusPositionCard {
+                width: 244px;
                 is-it: is-it;
                 offset-x: offset-x;
                 offset-y: offset-y;
@@ -1906,7 +2004,7 @@ export component GamePlusView inherits Rectangle {
                 set-alignment(en) => { root.set-alignment(en); }
             }
 
-            GamePlusPositionCard {
+            if sub-tab != 3 : GamePlusPositionCard {
                 is-it: is-it;
                 offset-x: offset-x;
                 offset-y: offset-y;

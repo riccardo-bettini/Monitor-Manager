@@ -1,3 +1,4 @@
+use crate::capabilities_cache::{monitor_cache_key, CachedMonitorCapabilities, CapabilitiesCache};
 use crate::monitor_profiles::{
     collect_probe_codes, describe_vcp, is_write_only_reset, parse_capabilities_resilient,
     DiscoveredVcp,
@@ -9,11 +10,11 @@ use crate::win_display::{
 };
 use ddc::Ddc;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::Devices::Display::{
     CapabilitiesRequestAndCapabilitiesReply, DestroyPhysicalMonitors, DisplayConfigGetDeviceInfo,
     GetCapabilitiesStringLength, GetNumberOfPhysicalMonitorsFromHMONITOR,
@@ -123,13 +124,141 @@ struct ManagedMonitor {
     pub handle: Arc<Mutex<PhysicalHandleWrap>>,
 }
 
-/// Coda con coalescenza per applicare le modifiche VCP in tempo reale senza accumulare lag I2C
-struct CoalescedQueue {
-    /// Mappa (monitor_id, vcp_code) -> valore_piu_recente
-    pending: HashMap<(usize, u8), u32>,
+/// Coda per-monitor con coalescenza latest-wins per codice VCP e pacing I2C dedicato
+struct MonitorActorQueue {
+    /// Mappa ordinata vcp_code -> valore_piu_recente
+    pending: BTreeMap<u8, u32>,
     /// Comandi discreti ordinati che non vanno coalesciti (es. D-Pad GamePlus, Reset)
-    discrete: std::collections::VecDeque<(usize, u8, u32)>,
+    discrete: VecDeque<(u8, u32)>,
     shutdown: bool,
+}
+
+#[derive(Clone)]
+struct MonitorActor {
+    queue: Arc<(Mutex<MonitorActorQueue>, Condvar)>,
+}
+
+impl MonitorActor {
+    fn spawn(
+        monitor_id: usize,
+        monitors_ref: Arc<Mutex<Vec<ManagedMonitor>>>,
+        resync_ref: Arc<Mutex<Option<ResyncCallback>>>,
+    ) -> Self {
+        let queue = Arc::new((
+            Mutex::new(MonitorActorQueue {
+                pending: BTreeMap::new(),
+                discrete: VecDeque::new(),
+                shutdown: false,
+            }),
+            Condvar::new(),
+        ));
+        let worker_queue = Arc::clone(&queue);
+        let _ = thread::Builder::new()
+            .name(format!("ddc-actor-{}", monitor_id))
+            .spawn(move || {
+                let mut last_i2c_write: Option<Instant> = None;
+                loop {
+                    let (next_discrete, next_batch) = {
+                        let (lock, cvar) = &*worker_queue;
+                        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        while q.pending.is_empty() && q.discrete.is_empty() && !q.shutdown {
+                            q = cvar.wait(q).unwrap_or_else(|e| e.into_inner());
+                        }
+                        if q.shutdown {
+                            return;
+                        }
+                        let discrete: Vec<(u8, u32)> = q.discrete.drain(..).collect();
+                        let coalesced: Vec<(u8, u32)> = q.pending.iter().map(|(&k, &v)| (k, v)).collect();
+                        q.pending.clear();
+                        (discrete, coalesced)
+                    };
+
+                    let mut need_resync = false;
+                    for (vcp_code, value) in next_discrete.into_iter().chain(next_batch.into_iter()) {
+                        if let Some(prev) = last_i2c_write {
+                            let elapsed = prev.elapsed();
+                            let min_gap = Duration::from_millis(35);
+                            if elapsed < min_gap {
+                                thread::sleep(min_gap - elapsed);
+                            }
+                        }
+
+                        let target = {
+                            let guard = monitors_ref.lock().unwrap_or_else(|e| e.into_inner());
+                            guard.iter().find(|m| m.info.id == monitor_id).map(|m| {
+                                (
+                                    Arc::clone(&m.handle),
+                                    m.info.is_internal_wmi,
+                                    m.info.name.clone(),
+                                )
+                            })
+                        };
+
+                        if let Some((handle_arc, is_wmi, mon_name)) = target {
+                            if !is_wmi {
+                                let ok = {
+                                    let h_guard = handle_arc.lock().unwrap_or_else(|e| e.into_inner());
+                                    if !h_guard.0.is_null() {
+                                        unsafe { SetVCPFeature(h_guard.0, vcp_code, value) != 0 }
+                                    } else {
+                                        false
+                                    }
+                                };
+                                if !ok {
+                                    write_vcp_ddc_hi_fallback(&mon_name, vcp_code, value);
+                                }
+                                last_i2c_write = Some(Instant::now());
+                                if matches!(
+                                    vcp_code,
+                                    crate::asus_vcp::vcp::GAME_VISUAL
+                                        | crate::asus_vcp::vcp::COLOR_PRESET
+                                        | crate::asus_vcp::vcp::FACTORY_RESET
+                                        | crate::asus_vcp::vcp::COLOR_RESET
+                                ) {
+                                    need_resync = true;
+                                }
+                            }
+                        }
+                    }
+
+                    if need_resync {
+                        thread::sleep(Duration::from_millis(140));
+                        readback_picture_and_asus(&monitors_ref, monitor_id);
+                        let snapshot = {
+                            let guard = monitors_ref.lock().unwrap_or_else(|e| e.into_inner());
+                            guard.iter().map(|m| m.info.clone()).collect::<Vec<_>>()
+                        };
+                        if let Ok(cb_guard) = resync_ref.lock() {
+                            if let Some(ref cb) = *cb_guard {
+                                cb(snapshot);
+                            }
+                        }
+                    }
+                }
+            });
+        Self { queue }
+    }
+
+    fn enqueue_coalesced(&self, vcp_code: u8, value: u32) {
+        let (lock, cvar) = &*self.queue;
+        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+        q.pending.insert(vcp_code, value);
+        cvar.notify_one();
+    }
+
+    fn enqueue_discrete(&self, vcp_code: u8, value: u32) {
+        let (lock, cvar) = &*self.queue;
+        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+        q.discrete.push_back((vcp_code, value));
+        cvar.notify_one();
+    }
+
+    fn shutdown(&self) {
+        let (lock, cvar) = &*self.queue;
+        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+        q.shutdown = true;
+        cvar.notify_all();
+    }
 }
 
 type ResyncCallback = Arc<dyn Fn(Vec<MonitorInfo>) + Send + Sync>;
@@ -141,7 +270,7 @@ struct WmiCoalescedQueue {
 
 pub struct DdcEngine {
     monitors: Arc<Mutex<Vec<ManagedMonitor>>>,
-    queue: Arc<(Mutex<CoalescedQueue>, Condvar)>,
+    actors: Arc<Mutex<HashMap<usize, MonitorActor>>>,
     wmi_queue: Arc<(Mutex<WmiCoalescedQueue>, Condvar)>,
     on_resync: Arc<Mutex<Option<ResyncCallback>>>,
     last_write_ms: Arc<AtomicU64>,
@@ -158,14 +287,7 @@ fn now_epoch_ms() -> u64 {
 impl DdcEngine {
     pub fn new() -> Self {
         let monitors: Arc<Mutex<Vec<ManagedMonitor>>> = Arc::new(Mutex::new(Vec::new()));
-        let queue = Arc::new((
-            Mutex::new(CoalescedQueue {
-                pending: HashMap::new(),
-                discrete: std::collections::VecDeque::new(),
-                shutdown: false,
-            }),
-            Condvar::new(),
-        ));
+        let actors: Arc<Mutex<HashMap<usize, MonitorActor>>> = Arc::new(Mutex::new(HashMap::new()));
         let wmi_queue = Arc::new((
             Mutex::new(WmiCoalescedQueue {
                 pending: HashMap::new(),
@@ -179,26 +301,39 @@ impl DdcEngine {
 
         let engine = Self {
             monitors: Arc::clone(&monitors),
-            queue: Arc::clone(&queue),
+            actors: Arc::clone(&actors),
             wmi_queue: Arc::clone(&wmi_queue),
             on_resync: Arc::clone(&on_resync),
             last_write_ms: Arc::clone(&last_write_ms),
             last_wmi_write_ms: Arc::clone(&last_wmi_write_ms),
         };
 
-        engine.spawn_worker();
         engine.spawn_wmi_worker();
         engine
+    }
+
+    fn get_or_spawn_actor(&self, monitor_id: usize) -> MonitorActor {
+        let mut guard = self.actors.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(actor) = guard.get(&monitor_id) {
+            return actor.clone();
+        }
+        let actor = MonitorActor::spawn(
+            monitor_id,
+            Arc::clone(&self.monitors),
+            Arc::clone(&self.on_resync),
+        );
+        guard.insert(monitor_id, actor.clone());
+        actor
     }
 }
 
 impl Drop for DdcEngine {
     fn drop(&mut self) {
         {
-            let (lock, cvar) = &*self.queue;
-            let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
-            q.shutdown = true;
-            cvar.notify_all();
+            let guard = self.actors.lock().unwrap_or_else(|e| e.into_inner());
+            for actor in guard.values() {
+                actor.shutdown();
+            }
         }
         {
             let (lock, cvar) = &*self.wmi_queue;
@@ -260,91 +395,6 @@ impl DdcEngine {
             });
     }
 
-    fn spawn_worker(&self) {
-        let monitors_ref = Arc::clone(&self.monitors);
-        let queue_ref = Arc::clone(&self.queue);
-        let resync_ref = Arc::clone(&self.on_resync);
-
-        thread::spawn(move || {
-            loop {
-                let (next_discrete, next_batch) = {
-                    let (lock, cvar) = &*queue_ref;
-                    let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
-                    while q.pending.is_empty() && q.discrete.is_empty() && !q.shutdown {
-                        q = cvar.wait(q).unwrap_or_else(|e| e.into_inner());
-                    }
-                    if q.shutdown {
-                        return;
-                    }
-                    let discrete: Vec<(usize, u8, u32)> = q.discrete.drain(..).collect();
-                    let coalesced: Vec<((usize, u8), u32)> = q.pending.drain().collect();
-                    (discrete, coalesced)
-                };
-
-                let all_ops = next_discrete
-                    .into_iter()
-                    .chain(next_batch.into_iter().map(|((id, code), val)| (id, code, val)));
-
-                let mut resync_ids: Vec<usize> = Vec::new();
-
-                for (monitor_id, vcp_code, value) in all_ops {
-                    let target = {
-                        let guard = monitors_ref.lock().unwrap_or_else(|e| e.into_inner());
-                        guard.iter().find(|m| m.info.id == monitor_id).map(|m| {
-                            (
-                                Arc::clone(&m.handle),
-                                m.info.is_internal_wmi,
-                                m.info.name.clone(),
-                            )
-                        })
-                    };
-
-                    if let Some((handle_arc, is_wmi, mon_name)) = target {
-                        if !is_wmi {
-                            let ok = {
-                                let h_guard = handle_arc.lock().unwrap_or_else(|e| e.into_inner());
-                                if !h_guard.0.is_null() {
-                                    unsafe { SetVCPFeature(h_guard.0, vcp_code, value) != 0 }
-                                } else {
-                                    false
-                                }
-                            };
-                            if !ok {
-                                write_vcp_ddc_hi_fallback(&mon_name, vcp_code, value);
-                            }
-                            if matches!(
-                                vcp_code,
-                                crate::asus_vcp::vcp::GAME_VISUAL
-                                    | crate::asus_vcp::vcp::COLOR_PRESET
-                                    | crate::asus_vcp::vcp::FACTORY_RESET
-                                    | crate::asus_vcp::vcp::COLOR_RESET
-                            ) && !resync_ids.contains(&monitor_id)
-                            {
-                                resync_ids.push(monitor_id);
-                            }
-                        }
-                    }
-                }
-
-                if !resync_ids.is_empty() {
-                    thread::sleep(std::time::Duration::from_millis(140));
-                    for id in resync_ids {
-                        readback_picture_and_asus(&monitors_ref, id);
-                    }
-                    let snapshot = {
-                        let guard = monitors_ref.lock().unwrap_or_else(|e| e.into_inner());
-                        guard.iter().map(|m| m.info.clone()).collect::<Vec<_>>()
-                    };
-                    if let Ok(cb_guard) = resync_ref.lock() {
-                        if let Some(ref cb) = *cb_guard {
-                            cb(snapshot);
-                        }
-                    }
-                }
-            }
-        });
-    }
-
     /// Scansiona tutti i monitor fisici collegati e legge i loro valori VCP attuali
     #[allow(dead_code)]
     pub fn scan_monitors(&self) -> Vec<MonitorInfo> {
@@ -353,6 +403,12 @@ impl DdcEngine {
 
     /// Scansiona tutti i monitor fisici collegati ordinandoli in base alla lista salvata
     pub fn scan_monitors_ordered(&self, preferred_order: &[String]) -> Vec<MonitorInfo> {
+        self.scan_monitors_ordered_with_cache(preferred_order).0
+    }
+
+    /// Scansiona i monitor in Fase 1 idratando subito eventuali capability già salvate su disco.
+    /// Restituisce `(monitors, all_capabilities_cached)`.
+    pub fn scan_monitors_ordered_with_cache(&self, preferred_order: &[String]) -> (Vec<MonitorInfo>, bool) {
         let mut discovered = enumerate_all_monitors();
         if !preferred_order.is_empty() {
             discovered.sort_by_key(|m| {
@@ -363,9 +419,32 @@ impl DdcEngine {
                     .unwrap_or(usize::MAX)
             });
         }
+
+        let cache = CapabilitiesCache::load();
+        let mut all_cached = true;
+        for m in &mut discovered {
+            if !m.info.is_internal_wmi {
+                let has_handle = !m
+                    .handle
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0
+                    .is_null();
+                if has_handle {
+                    let key = monitor_cache_key(&m.info);
+                    if let Some(entry) = cache.entries.get(&key) {
+                        entry.apply_to_monitor(&mut m.info);
+                    } else {
+                        all_cached = false;
+                    }
+                }
+            }
+        }
+
         let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
         *guard = discovered;
-        guard.iter().map(|m| m.info.clone()).collect()
+        let snapshot = guard.iter().map(|m| m.info.clone()).collect();
+        (snapshot, all_cached)
     }
 
     /// Sposta un monitor nell'ordine personalizzato e restituisce la lista aggiornata
@@ -466,13 +545,8 @@ impl DdcEngine {
             cvar.notify_one();
         }
 
-        if !ddc_ids.is_empty() {
-            let (lock, cvar) = &*self.queue;
-            let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
-            for id in ddc_ids {
-                q.pending.insert((id, vcp_code), value);
-            }
-            cvar.notify_one();
+        for id in ddc_ids {
+            self.get_or_spawn_actor(id).enqueue_coalesced(vcp_code, value);
         }
     }
 
@@ -493,15 +567,18 @@ impl DdcEngine {
             }
         };
         if valid {
-            let (lock, cvar) = &*self.queue;
-            let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
-            q.discrete.push_back((monitor_id, vcp_code, value));
-            cvar.notify_one();
+            self.get_or_spawn_actor(monitor_id).enqueue_discrete(vcp_code, value);
         }
     }
 
     /// Esegue in background la scoperta completa delle Capabilities MCCS e di tutti i VCP supportati.
     pub fn probe_capabilities_for_all(&self) -> Vec<MonitorInfo> {
+        self.probe_capabilities_for_all_checked().0
+    }
+
+    /// Esegue il probing completo delle Capabilities MCCS/VCP, aggiorna la cache su disco se necessario
+    /// e restituisce `(monitors, any_ui_changed)`.
+    pub fn probe_capabilities_for_all_checked(&self) -> (Vec<MonitorInfo>, bool) {
         let targets: Vec<(usize, Arc<Mutex<PhysicalHandleWrap>>, String, String, bool)> = {
             let guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
             guard
@@ -675,33 +752,61 @@ impl DdcEngine {
             }
         }
 
-        let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
-        for (id, raw_caps, mccs_ver, vcps, asus_readings) in results {
-            if let Some(m) = guard.iter_mut().find(|m| m.info.id == id) {
-                if !vcps.is_empty() {
-                    m.info.ddc_supported = true;
+        let mut disk_cache = CapabilitiesCache::load();
+        let mut any_ui_changed = false;
+        let mut cache_dirty = false;
+
+        let snapshot: Vec<MonitorInfo> = {
+            let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
+            for (id, raw_caps, mccs_ver, vcps, asus_readings) in results {
+                if let Some(m) = guard.iter_mut().find(|m| m.info.id == id) {
+                    let prev_snapshot = CachedMonitorCapabilities::from_monitor(&m.info);
+                    if !vcps.is_empty() {
+                        m.info.ddc_supported = true;
+                    }
+                    m.info.capabilities_raw = raw_caps.clone();
+                    m.info.mccs_version = mccs_ver;
+                    m.info.discovered_vcps = vcps;
+                    m.info.asus = crate::asus_vcp::resolve_asus_state(
+                        &m.info.brand,
+                        &m.info.name,
+                        &raw_caps,
+                        &asus_readings,
+                        m.info.is_internal_wmi,
+                    );
+                    m.info.aoc = crate::aoc_vcp::resolve_aoc_state(
+                        &m.info.brand,
+                        &m.info.name,
+                        &m.info.serial_number,
+                        &raw_caps,
+                        &asus_readings,
+                        m.info.is_internal_wmi,
+                    );
+
+                    if !prev_snapshot.matches_monitor(&m.info) {
+                        any_ui_changed = true;
+                    }
+
+                    let key = monitor_cache_key(&m.info);
+                    let disk_matches = disk_cache
+                        .entries
+                        .get(&key)
+                        .is_some_and(|existing| existing.matches_monitor(&m.info));
+                    if !disk_matches {
+                        disk_cache
+                            .entries
+                            .insert(key, CachedMonitorCapabilities::from_monitor(&m.info));
+                        cache_dirty = true;
+                    }
                 }
-                m.info.capabilities_raw = raw_caps.clone();
-                m.info.mccs_version = mccs_ver;
-                m.info.discovered_vcps = vcps;
-                m.info.asus = crate::asus_vcp::resolve_asus_state(
-                    &m.info.brand,
-                    &m.info.name,
-                    &raw_caps,
-                    &asus_readings,
-                    m.info.is_internal_wmi,
-                );
-                m.info.aoc = crate::aoc_vcp::resolve_aoc_state(
-                    &m.info.brand,
-                    &m.info.name,
-                    &m.info.serial_number,
-                    &raw_caps,
-                    &asus_readings,
-                    m.info.is_internal_wmi,
-                );
             }
+            guard.iter().map(|m| m.info.clone()).collect()
+        };
+
+        if cache_dirty {
+            let _ = disk_cache.save();
         }
-        guard.iter().map(|m| m.info.clone()).collect()
+        (snapshot, any_ui_changed)
     }
 
     pub fn set_monitor_refresh_rate(&self, monitor_id: usize, hz: u32) -> Result<Vec<MonitorInfo>, String> {

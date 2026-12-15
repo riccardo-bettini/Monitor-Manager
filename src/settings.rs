@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::path::PathBuf;
@@ -21,8 +22,86 @@ fn default_glow_style() -> String {
 fn default_layout_density() -> String {
     "standard".to_string()
 }
-fn default_tray_left_click_action() -> String {
-    "popup".to_string()
+
+fn default_perf_layout() -> String {
+    "horizontal".to_string()
+}
+fn default_perf_position() -> String {
+    "top_right".to_string()
+}
+fn default_perf_offset() -> i32 {
+    16
+}
+fn default_perf_opacity() -> u8 {
+    78
+}
+fn default_perf_scale() -> u8 {
+    100
+}
+fn default_perf_refresh_ms() -> u32 {
+    1000
+}
+fn default_perf_accent() -> String {
+    "nvidia_green".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PerfOverlayConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_perf_layout")]
+    pub layout: String,
+    #[serde(default = "default_perf_position")]
+    pub position: String,
+    #[serde(default = "default_perf_offset")]
+    pub offset_x: i32,
+    #[serde(default = "default_perf_offset")]
+    pub offset_y: i32,
+    #[serde(default = "default_perf_opacity")]
+    pub opacity: u8,
+    #[serde(default = "default_perf_scale")]
+    pub scale: u8,
+    #[serde(default = "default_perf_refresh_ms")]
+    pub refresh_ms: u32,
+    #[serde(default = "default_perf_accent")]
+    pub accent_color: String,
+    #[serde(default = "default_true")]
+    pub show_fps: bool,
+    #[serde(default = "default_true")]
+    pub show_cpu_usage: bool,
+    #[serde(default)]
+    pub show_cpu_temp: bool,
+    #[serde(default = "default_true")]
+    pub show_gpu_usage: bool,
+    #[serde(default = "default_true")]
+    pub show_gpu_temp: bool,
+    #[serde(default = "default_true")]
+    pub show_gpu_vram: bool,
+    #[serde(default = "default_true")]
+    pub show_ram: bool,
+}
+
+impl Default for PerfOverlayConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            layout: default_perf_layout(),
+            position: default_perf_position(),
+            offset_x: default_perf_offset(),
+            offset_y: default_perf_offset(),
+            opacity: default_perf_opacity(),
+            scale: default_perf_scale(),
+            refresh_ms: default_perf_refresh_ms(),
+            accent_color: default_perf_accent(),
+            show_fps: true,
+            show_cpu_usage: true,
+            show_cpu_temp: false,
+            show_gpu_usage: true,
+            show_gpu_temp: true,
+            show_gpu_vram: true,
+            show_ram: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,7 +133,7 @@ pub struct AppSettings {
     /// Stile Glow dei bordi: "none" | "subtle" | "intense"
     #[serde(default = "default_glow_style")]
     pub glow_style: String,
-    /// Densità del layout: "standard" | "compact"
+    /// DensitÃ  del layout: "standard" | "compact"
     #[serde(default = "default_layout_density")]
     pub layout_density: String,
     /// Elenco ordinato dei monitor per memorizzare l'ordinamento manuale utente
@@ -63,27 +142,12 @@ pub struct AppSettings {
     /// Animazioni fluide a molla (Spring animations) in tutta l'applicazione
     #[serde(default = "default_true")]
     pub animations_enabled: bool,
-    /// Azione click sinistro sull'icona in System Tray: "popup" (Mini-Menu rapido) | "open" (Apri app)
-    #[serde(default = "default_tray_left_click_action")]
-    pub tray_left_click_action: String,
-    /// Mostra slider luminosità monitor nel Mini-Menu System Tray
-    #[serde(default = "default_true")]
-    pub tray_show_brightness: bool,
-    /// Mostra controlli Luce Notturna Windows nel Mini-Menu System Tray
-    #[serde(default = "default_true")]
-    pub tray_show_night_light: bool,
-    /// Mostra preset rapidi (Giorno/Sera/Notte e GameVisual ASUS) nel Mini-Menu System Tray
-    #[serde(default = "default_true")]
-    pub tray_show_quick_presets: bool,
-    /// Mostra toggle rapido Mirino GamePlus nel Mini-Menu System Tray
-    #[serde(default = "default_true")]
-    pub tray_show_crosshair: bool,
-    /// Mostra toggle rapido HDR nel Mini-Menu System Tray
+    /// Configurazione HUD Overlay prestazioni stile NVIDIA
     #[serde(default)]
-    pub tray_show_hdr: bool,
-    /// Mostra slider volume audio DDC/CI nel Mini-Menu System Tray
+    pub perf_overlay: PerfOverlayConfig,
+    /// Preset rapidi di luminositÃ  individuali per singolo monitor (chiave = nome monitor)
     #[serde(default)]
-    pub tray_show_volume: bool,
+    pub monitor_brightness_presets: HashMap<String, [u8; 3]>,
 }
 
 impl Default for AppSettings {
@@ -101,13 +165,8 @@ impl Default for AppSettings {
             layout_density: default_layout_density(),
             monitor_order: Vec::new(),
             animations_enabled: true,
-            tray_left_click_action: default_tray_left_click_action(),
-            tray_show_brightness: true,
-            tray_show_night_light: true,
-            tray_show_quick_presets: true,
-            tray_show_crosshair: true,
-            tray_show_hdr: false,
-            tray_show_volume: false,
+            perf_overlay: PerfOverlayConfig::default(),
+            monitor_brightness_presets: HashMap::new(),
         }
     }
 }
@@ -146,9 +205,6 @@ impl AppSettings {
                 }
                 if !matches!(settings.layout_mode.as_str(), "single" | "multi") {
                     settings.layout_mode = "single".to_string();
-                }
-                if !matches!(settings.tray_left_click_action.as_str(), "popup" | "open") {
-                    settings.tray_left_click_action = default_tray_left_click_action();
                 }
                 return settings;
             }
@@ -305,9 +361,6 @@ mod tests {
         let mut s = AppSettings::default();
         s.accent_palette = "cyan".to_string();
         s.start_with_windows = false;
-        s.tray_left_click_action = "popup".to_string();
-        s.tray_show_hdr = true;
-        s.tray_show_crosshair = false;
 
         let dir = env::temp_dir().join(format!("mm_settings_test_{}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
@@ -318,10 +371,6 @@ mod tests {
         let parsed: AppSettings = serde_json::from_str(&raw).expect("valid json");
         assert_eq!(parsed.accent_palette, "cyan");
         assert!(!parsed.start_with_windows);
-        assert_eq!(parsed.tray_left_click_action, "popup");
-        assert!(parsed.tray_show_brightness);
-        assert!(parsed.tray_show_hdr);
-        assert!(!parsed.tray_show_crosshair);
 
         let _ = fs::remove_dir_all(&dir);
     }

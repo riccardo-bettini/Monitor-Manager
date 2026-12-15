@@ -2,7 +2,9 @@
 //! backing ASUS DisplayWidget Center's GamePlus features (Crosshair, Timer, FPS Counter, Display Alignment)
 //! on any monitor even when fullscreen-borderless games or third-party panels are active.
 
+use serde::{Deserialize, Serialize};
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -20,8 +22,10 @@ const AC_SRC_OVER: u8 = 0;
 const AC_SRC_ALPHA: u8 = 1;
 const DIB_RGB_COLORS: u32 = 0;
 const BI_RGB: u32 = 0;
-const PM_REMOVE: u32 = 0x0001;
 const WM_QUIT: u32 = 0x0012;
+const WM_TIMER: u32 = 0x0113;
+const WM_APP_UPDATE_OVERLAY: u32 = 0x8002;
+const TIMER_ID_GAMEPLUS: usize = 1;
 const HWND_TOPMOST: isize = -1;
 const SWP_NOACTIVATE: u32 = 0x0010;
 const SWP_SHOWWINDOW: u32 = 0x0040;
@@ -160,7 +164,10 @@ extern "system" {
     fn DestroyWindow(hwnd: isize) -> i32;
     fn DefWindowProcW(hwnd: isize, msg: u32, w_param: usize, l_param: isize) -> isize;
     fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
-    fn PeekMessageW(lp_msg: *mut Msg, hwnd: isize, w_msg_filter_min: u32, w_msg_filter_max: u32, w_remove_msg: u32) -> i32;
+    fn GetMessageW(lp_msg: *mut Msg, hwnd: isize, w_msg_filter_min: u32, w_msg_filter_max: u32) -> i32;
+    fn PostMessageW(hwnd: isize, msg: u32, w_param: usize, l_param: isize) -> i32;
+    fn SetTimer(hwnd: isize, n_id_event: usize, u_elapse: u32, lp_timer_func: *const c_void) -> usize;
+    fn KillTimer(hwnd: isize, u_id_event: usize) -> i32;
     fn TranslateMessage(lp_msg: *const Msg) -> i32;
     fn DispatchMessageW(lp_msg: *const Msg) -> isize;
     fn UpdateLayeredWindow(
@@ -213,7 +220,7 @@ extern "system" {
     fn GetModuleHandleW(lp_module_name: *const u16) -> isize;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OverlayConfig {
     pub enabled: bool,
     pub target_rect: [i32; 4], // [left, top, right, bottom]
@@ -255,18 +262,26 @@ impl OverlayConfig {
 }
 
 struct OverlayLifecycle {
-    shutdown: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    shutdown: Arc<AtomicBool>,
+    hwnd: Arc<AtomicIsize>,
 }
 
 impl Drop for OverlayLifecycle {
     fn drop(&mut self) {
-        self.shutdown.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.shutdown.store(true, Ordering::Relaxed);
+        let h = self.hwnd.load(Ordering::Acquire);
+        if h != 0 {
+            unsafe {
+                PostMessageW(h, WM_QUIT, 0, 0);
+            }
+        }
     }
 }
 
 #[derive(Clone)]
 pub struct GamePlusOverlayEngine {
     shared: Arc<Mutex<OverlayShared>>,
+    hwnd: Arc<AtomicIsize>,
     _lifecycle: Arc<OverlayLifecycle>,
 }
 
@@ -289,16 +304,28 @@ impl GamePlusOverlayEngine {
             dirty: false,
             current_fps_display: 60,
         }));
-        let shutdown = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let hwnd = Arc::new(AtomicIsize::new(0));
         let worker_shared = Arc::clone(&shared);
         let worker_shutdown = Arc::clone(&shutdown);
+        let worker_hwnd = Arc::clone(&hwnd);
         std::thread::Builder::new()
             .name("gameplus-overlay".into())
-            .spawn(move || overlay_thread(worker_shared, worker_shutdown))
+            .spawn(move || overlay_thread(worker_shared, worker_shutdown, worker_hwnd))
             .ok();
         Self {
             shared,
-            _lifecycle: Arc::new(OverlayLifecycle { shutdown }),
+            hwnd: Arc::clone(&hwnd),
+            _lifecycle: Arc::new(OverlayLifecycle { shutdown, hwnd }),
+        }
+    }
+
+    fn wake(&self) {
+        let h = self.hwnd.load(Ordering::Acquire);
+        if h != 0 {
+            unsafe {
+                PostMessageW(h, WM_APP_UPDATE_OVERLAY, 0, 0);
+            }
         }
     }
 
@@ -327,6 +354,7 @@ impl GamePlusOverlayEngine {
             }
             g.dirty = true;
         }
+        self.wake();
     }
 
     pub fn reset_timer(&self) {
@@ -335,6 +363,7 @@ impl GamePlusOverlayEngine {
             g.timer_elapsed_when_paused_ms = 0;
             g.dirty = true;
         }
+        self.wake();
     }
 }
 
@@ -348,7 +377,8 @@ fn to_wide_null(s: &str) -> Vec<u16> {
 
 fn overlay_thread(
     shared: Arc<Mutex<OverlayShared>>,
-    shutdown: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    shutdown: Arc<AtomicBool>,
+    hwnd_out: Arc<AtomicIsize>,
 ) {
     unsafe {
         let hinst = GetModuleHandleW(std::ptr::null());
@@ -389,41 +419,39 @@ fn overlay_thread(
         if hwnd == 0 {
             return;
         }
+        hwnd_out.store(hwnd, Ordering::Release);
 
         let mut last_tick = Instant::now();
         let mut last_dwm_frames: u64 = 0;
         let mut last_dwm_sample = Instant::now();
         let mut visible = false;
+        let mut timer_active = false;
 
         let mut dib_w = 0i32;
         let mut dib_h = 0i32;
         let mut hbmp = 0isize;
         let mut bits: *mut u32 = std::ptr::null_mut();
 
-        loop {
-            if shutdown.load(std::sync::atomic::Ordering::Relaxed) {
-                if hbmp != 0 {
-                    DeleteObject(hbmp);
-                }
-                DestroyWindow(hwnd);
-                return;
+        // Trigger initial sync if config was set before hwnd was ready
+        PostMessageW(hwnd, WM_APP_UPDATE_OVERLAY, 0, 0);
+
+        let mut msg: Msg = std::mem::zeroed();
+        while !shutdown.load(Ordering::Relaxed) {
+            let ret = GetMessageW(&mut msg, 0, 0, 0);
+            if ret <= 0 || msg.message == WM_QUIT {
+                break;
             }
-            let mut msg: Msg = std::mem::zeroed();
-            while PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) != 0 {
-                if msg.message == WM_QUIT {
-                    if hbmp != 0 {
-                        DeleteObject(hbmp);
-                    }
-                    DestroyWindow(hwnd);
-                    return;
-                }
+            if msg.message != WM_APP_UPDATE_OVERLAY && msg.message != WM_TIMER {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
+                continue;
             }
 
-            let snapshot = {
+            let (snapshot, need_periodic_timer) = {
                 let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
-                if g.config.fps_counter && last_dwm_sample.elapsed() >= Duration::from_millis(450) {
+                let active = g.config.has_any_active();
+                let want_timer = active && (g.config.fps_counter || g.config.timer_mode > 0);
+                if g.config.fps_counter && last_dwm_sample.elapsed() >= Duration::from_millis(400) {
                     let mut ti: DwmTimingInfo = std::mem::zeroed();
                     ti.cb_size = std::mem::size_of::<DwmTimingInfo>() as u32;
                     if DwmGetCompositionTimingInfo(0, &mut ti) == 0 {
@@ -447,8 +475,8 @@ fn overlay_thread(
                 }
 
                 let need_timer_tick =
-                    g.config.timer_mode > 0 && last_tick.elapsed() >= Duration::from_millis(500);
-                if g.dirty || (g.config.has_any_active() && need_timer_tick) {
+                    g.config.timer_mode > 0 && last_tick.elapsed() >= Duration::from_millis(400);
+                let snap = if g.dirty || (active && (need_timer_tick || msg.message == WM_TIMER)) {
                     g.dirty = false;
                     let elapsed_ms = g.timer_elapsed_when_paused_ms
                         + if g.config.timer_paused {
@@ -464,8 +492,17 @@ fn overlay_thread(
                     ))
                 } else {
                     None
-                }
+                };
+                (snap, want_timer)
             };
+
+            if need_periodic_timer && !timer_active {
+                SetTimer(hwnd, TIMER_ID_GAMEPLUS, 450, std::ptr::null());
+                timer_active = true;
+            } else if !need_periodic_timer && timer_active {
+                KillTimer(hwnd, TIMER_ID_GAMEPLUS);
+                timer_active = false;
+            }
 
             if let Some((cfg, timer_total, timer_elapsed, fps_val)) = snapshot {
                 last_tick = Instant::now();
@@ -563,9 +600,16 @@ fn overlay_thread(
                     }
                 }
             }
-
-            std::thread::sleep(Duration::from_millis(60));
         }
+
+        if timer_active {
+            KillTimer(hwnd, TIMER_ID_GAMEPLUS);
+        }
+        if hbmp != 0 {
+            DeleteObject(hbmp);
+        }
+        DestroyWindow(hwnd);
+        hwnd_out.store(0, Ordering::Release);
     }
 }
 

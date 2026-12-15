@@ -2,11 +2,15 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 use windows_sys::Win32::Devices::Display::{
     DisplayConfigGetDeviceInfo, DisplayConfigSetDeviceInfo, GetDisplayConfigBufferSizes,
-    QueryDisplayConfig, DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
+    QueryDisplayConfig, SetDisplayConfig, DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
     DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE,
     DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
     DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE, DISPLAYCONFIG_SOURCE_DEVICE_NAME,
-    QDC_ONLY_ACTIVE_PATHS,
+    DISPLAYCONFIG_TOPOLOGY_CLONE, DISPLAYCONFIG_TOPOLOGY_EXTEND,
+    DISPLAYCONFIG_TOPOLOGY_EXTERNAL, DISPLAYCONFIG_TOPOLOGY_ID,
+    DISPLAYCONFIG_TOPOLOGY_INTERNAL, QDC_DATABASE_CURRENT, QDC_ONLY_ACTIVE_PATHS,
+    SDC_APPLY, SDC_TOPOLOGY_CLONE, SDC_TOPOLOGY_EXTEND, SDC_TOPOLOGY_EXTERNAL,
+    SDC_TOPOLOGY_INTERNAL,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     ChangeDisplaySettingsExW, CreateDCW, DeleteDC, EnumDisplaySettingsExW, CDS_UPDATEREGISTRY,
@@ -841,6 +845,59 @@ pub fn apply_software_lut(gdi_device: &str, cfg: &SoftwareLutSettings) -> bool {
 
 pub fn reset_software_lut(gdi_device: &str) -> bool {
     apply_software_lut(gdi_device, &SoftwareLutSettings::default())
+}
+
+pub fn query_display_topology() -> &'static str {
+    unsafe {
+        let mut path_count = 0u32;
+        let mut mode_count = 0u32;
+        if GetDisplayConfigBufferSizes(QDC_DATABASE_CURRENT, &mut path_count, &mut mode_count) != 0
+            || path_count == 0
+        {
+            return "extend";
+        }
+        let mut paths = vec![std::mem::zeroed::<DISPLAYCONFIG_PATH_INFO>(); path_count as usize];
+        let mut modes = vec![std::mem::zeroed::<DISPLAYCONFIG_MODE_INFO>(); mode_count as usize];
+        let mut topology_id: DISPLAYCONFIG_TOPOLOGY_ID = 0;
+        let status = QueryDisplayConfig(
+            QDC_DATABASE_CURRENT,
+            &mut path_count,
+            paths.as_mut_ptr(),
+            &mut mode_count,
+            modes.as_mut_ptr(),
+            &mut topology_id,
+        );
+        if status != 0 {
+            return "extend";
+        }
+        if topology_id == DISPLAYCONFIG_TOPOLOGY_INTERNAL {
+            "internal"
+        } else if topology_id == DISPLAYCONFIG_TOPOLOGY_CLONE {
+            "clone"
+        } else if topology_id == DISPLAYCONFIG_TOPOLOGY_EXTERNAL {
+            "external"
+        } else if topology_id == DISPLAYCONFIG_TOPOLOGY_EXTEND {
+            "extend"
+        } else {
+            "extend"
+        }
+    }
+}
+
+pub fn set_display_topology(mode: &str) -> Result<(), String> {
+    let flag = match mode {
+        "internal" => SDC_TOPOLOGY_INTERNAL,
+        "clone" => SDC_TOPOLOGY_CLONE,
+        "extend" => SDC_TOPOLOGY_EXTEND,
+        "external" => SDC_TOPOLOGY_EXTERNAL,
+        _ => return Err(format!("Topologia non valida: {}", mode)),
+    };
+    let status = unsafe { SetDisplayConfig(0, std::ptr::null(), 0, std::ptr::null(), SDC_APPLY | flag) };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(format!("SetDisplayConfig fallito (codice {})", status))
+    }
 }
 
 #[cfg(test)]

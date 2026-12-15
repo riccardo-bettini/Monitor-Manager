@@ -7,12 +7,40 @@ component WinCard inherits Rectangle {
     border-color: #2d323e;
 }
 
+component WinRefreshGlyph inherits Rectangle {
+    in property <color> icon-color: #dce1ec;
+    width: 14px;
+    height: 14px;
+    background: transparent;
+
+    Path {
+        width: 14px;
+        height: 14px;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: 1.9px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        MoveTo { x: 19.5; y: 12; }
+        ArcTo { radius-x: 7.5; radius-y: 7.5; large-arc: true; sweep: true; x: 17.3; y: 6.7; }
+        MoveTo { x: 18.0; y: 3.0; }
+        LineTo { x: 18.0; y: 7.4; }
+        LineTo { x: 13.6; y: 7.4; }
+    }
+}
+
 component WinPill inherits Rectangle {
     in property <string> label;
     in property <bool> active: false;
     in property <bool> enabled: true;
+    in property <bool> wheel-enabled: false;
     in property <color> accent: #ff5733;
     callback clicked;
+    callback wheel-step(int);
 
     height: 36px;
     min-width: 68px;
@@ -39,8 +67,16 @@ component WinPill inherits Rectangle {
 
     ta := TouchArea {
         enabled: root.enabled;
-        mouse-cursor: pointer;
+        mouse-cursor: enabled ? pointer : default;
         clicked => { root.clicked(); }
+        scroll-event(ev) => {
+            if (root.enabled && root.wheel-enabled) {
+                let d = ev.delta-y != 0px ? (ev.delta-y > 0px ? 1 : -1) : (ev.delta-x > 0px ? 1 : (ev.delta-x < 0px ? -1 : 0));
+                if (d != 0) { root.wheel-step(d); }
+                return accept;
+            }
+            reject
+        }
     }
 }
 
@@ -172,6 +208,9 @@ export component WindowsSettingsView inherits Rectangle {
     in property <int> night-care-start-hour: 21;
     in property <int> night-care-end-hour: 7;
 
+    // Topologia schermi Windows ("internal" | "clone" | "extend" | "external")
+    in property <string> display-topology: "extend";
+
     callback set-win-night-light-enabled(bool);
     callback set-win-night-light-strength(int);
     callback set-night-care-enabled(bool);
@@ -182,6 +221,7 @@ export component WindowsSettingsView inherits Rectangle {
     callback set-display-mode(int, int, int, int);
     callback set-orientation(int, int);
     callback set-dpi-scale(int, int);
+    callback set-display-topology(string);
     callback refresh-monitors;
 
     background: transparent;
@@ -198,25 +238,287 @@ export component WindowsSettingsView inherits Rectangle {
                     spacing: 4px;
                     horizontal-stretch: 1;
                     Text {
-                        text: is-it ? "Impostazioni Windows" : "Windows Settings";
+                        text: "Windows";
                         color: #ffffff;
                         font-size: 22px;
                         font-weight: 800;
                     }
                     Text {
                         text: is-it
-                            ? "Controlli globali del sistema operativo: Luce Notturna, Protezione Notturna, HDR e panoramica display."
-                            : "Global OS controls: Night Light, Night Care Schedule, HDR and multi-display overview.";
+                            ? "Proiezione multi-schermo, monitor rilevati da Windows, Luce Notturna e programma notturno."
+                            : "Multi-display projection, detected Windows displays, Night Light and night schedule.";
                         color: #9aa3b5;
                         font-size: 13.5px;
                         wrap: word-wrap;
                     }
                 }
-                WinPill {
-                    label: is-it ? "↻ Aggiorna" : "↻ Refresh";
-                    accent: root.accent;
+                Rectangle {
+                    height: 36px;
                     y: (parent.height - self.height) / 2;
-                    clicked => { root.refresh-monitors(); }
+                    border-radius: 8px;
+                    background: win-detect-ta.has-hover ? #2a303e : #191d25;
+                    border-width: 1px;
+                    border-color: win-detect-ta.has-hover ? root.accent : #343a49;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 14px;
+                        spacing: 8px;
+                        alignment: center;
+                        WinRefreshGlyph {
+                            y: (parent.height - self.height) / 2;
+                            icon-color: win-detect-ta.has-hover ? root.accent : #dce1ec;
+                        }
+                        Text {
+                            text: is-it ? "Rileva Monitor" : "Detect Displays";
+                            color: #ffffff;
+                            font-size: 13px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                    win-detect-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.refresh-monitors(); }
+                    }
+                }
+            }
+
+            // 0A. MODALITA PROIEZIONE SCHERMI WINDOWS
+            WinCard {
+                property <[string]> topo-vals: ["internal", "clone", "extend", "external"];
+                property <int> topo-idx:
+                    root.display-topology == "internal" ? 0 :
+                    (root.display-topology == "clone" ? 1 : (root.display-topology == "external" ? 3 : 2));
+
+                VerticalLayout {
+                    padding: is-compact ? 16px : 22px;
+                    spacing: 14px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        spacing: 12px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 3px;
+                            Text {
+                                text: is-it ? "Proiezione Schermi Windows" : "Windows Display Projection";
+                                color: #ffffff;
+                                font-size: 17px;
+                                font-weight: 700;
+                            }
+                            Text {
+                                text: is-it
+                                    ? "Scegli come Windows gestisce gli schermi collegati (Win+P)."
+                                    : "Choose how Windows projects across connected displays (Win+P).";
+                                color: #9aa3b5;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                        }
+                        Rectangle {
+                            height: 32px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 8px;
+                            background: topo-det-ta.has-hover ? #2a303e : #191d25;
+                            border-width: 1px;
+                            border-color: topo-det-ta.has-hover ? root.accent : #343a49;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 12px;
+                                spacing: 7px;
+                                alignment: center;
+                                WinRefreshGlyph {
+                                    y: (parent.height - self.height) / 2;
+                                    icon-color: topo-det-ta.has-hover ? root.accent : #dce1ec;
+                                }
+                                Text {
+                                    text: is-it ? "Rileva" : "Detect";
+                                    color: #dce1ec;
+                                    font-size: 12.5px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            topo-det-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.refresh-monitors(); }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        WinPill {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            label: is-it ? "Solo Primario" : "PC Screen Only";
+                            active: root.display-topology == "internal";
+                            wheel-enabled: true;
+                            accent: root.accent;
+                            clicked => { root.set-display-topology("internal"); }
+                            wheel-step(d) => { root.set-display-topology(topo-vals[Math.clamp(topo-idx + d, 0, 3)]); }
+                        }
+                        WinPill {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            label: is-it ? "Duplica" : "Duplicate";
+                            active: root.display-topology == "clone";
+                            wheel-enabled: true;
+                            accent: root.accent;
+                            clicked => { root.set-display-topology("clone"); }
+                            wheel-step(d) => { root.set-display-topology(topo-vals[Math.clamp(topo-idx + d, 0, 3)]); }
+                        }
+                        WinPill {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            label: is-it ? "Estendi" : "Extend";
+                            active: root.display-topology == "extend";
+                            wheel-enabled: true;
+                            accent: root.accent;
+                            clicked => { root.set-display-topology("extend"); }
+                            wheel-step(d) => { root.set-display-topology(topo-vals[Math.clamp(topo-idx + d, 0, 3)]); }
+                        }
+                        WinPill {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            label: is-it ? "Solo Secondario" : "Second Screen Only";
+                            active: root.display-topology == "external";
+                            wheel-enabled: true;
+                            accent: root.accent;
+                            clicked => { root.set-display-topology("external"); }
+                            wheel-step(d) => { root.set-display-topology(topo-vals[Math.clamp(topo-idx + d, 0, 3)]); }
+                        }
+                    }
+                }
+            }
+
+            // 0B. ELENCO MONITOR RILEVATI DA WINDOWS
+            WinCard {
+                VerticalLayout {
+                    padding: is-compact ? 16px : 22px;
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: is-it ? "Monitor Rilevati da Windows" : "Windows Detected Displays";
+                            color: #ffffff;
+                            font-size: 17px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: is-it ? "\{root.monitors.length} collegati" : "\{root.monitors.length} connected";
+                            color: #9aa3b5;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if root.monitors.length == 0 : Text {
+                        text: is-it ? "Nessun monitor rilevato." : "No displays detected.";
+                        color: #8a92a2;
+                        font-size: 13px;
+                    }
+
+                    for mon[idx] in root.monitors : Rectangle {
+                        min-height: 54px;
+                        border-radius: 9px;
+                        background: #191d25;
+                        border-width: 1px;
+                        border-color: mon.is-primary ? root.accent.with-alpha(0.45) : #2d323e;
+
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            padding-top: 10px;
+                            padding-bottom: 10px;
+                            spacing: 12px;
+                            alignment: space-between;
+
+                            HorizontalLayout {
+                                spacing: 10px;
+                                horizontal-stretch: 1;
+
+                                Rectangle {
+                                    width: 30px;
+                                    height: 26px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 6px;
+                                    background: mon.is-primary ? root.accent.with-alpha(0.22) : #252b38;
+                                    Text {
+                                        text: "#\{idx + 1}";
+                                        color: mon.is-primary ? #ffffff : #b8c0cf;
+                                        font-size: 12px;
+                                        font-weight: 800;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    spacing: 2px;
+                                    horizontal-stretch: 1;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text {
+                                            text: mon.name;
+                                            color: #ffffff;
+                                            font-size: 14px;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        if mon.is-primary : Rectangle {
+                                            height: 20px;
+                                            border-radius: 5px;
+                                            y: (parent.height - self.height) / 2;
+                                            background: root.accent.with-alpha(0.20);
+                                            border-width: 1px;
+                                            border-color: root.accent.with-alpha(0.55);
+                                            HorizontalLayout {
+                                                padding-left: 7px;
+                                                padding-right: 7px;
+                                                Text {
+                                                    text: is-it ? "Primario" : "Primary";
+                                                    color: root.accent.brighter(0.25);
+                                                    font-size: 10.5px;
+                                                    font-weight: 800;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        text: mon.resolution + " · DPI " + mon.dpi-scale-pct + "%" + (mon.hdr-supported ? (mon.hdr-enabled ? " · HDR ON" : " · HDR OFF") : "");
+                                        color: #9aa3b5;
+                                        font-size: 12px;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                height: 24px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 6px;
+                                background: #232834;
+                                border-width: 1px;
+                                border-color: #323846;
+                                HorizontalLayout {
+                                    padding-left: 9px;
+                                    padding-right: 9px;
+                                    Text {
+                                        text: mon.ddc-supported ? "DDC/CI" : (mon.is-internal-wmi ? "WMI" : (is-it ? "Solo Lettura" : "Read-Only"));
+                                        color: mon.ddc-supported ? #39d353 : (mon.is-internal-wmi ? #38bdf8 : #f59e0b);
+                                        font-size: 11px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -341,25 +643,42 @@ export component WindowsSettingsView inherits Rectangle {
                             WinPill {
                                 label: "−";
                                 enabled: root.night-care-enabled;
+                                wheel-enabled: true;
                                 accent: root.accent;
                                 min-width: 38px;
                                 clicked => { root.set-night-care-start-hour(Math.mod(root.night-care-start-hour + 23, 24)); }
+                                wheel-step(d) => { root.set-night-care-start-hour(Math.mod(root.night-care-start-hour + (d > 0 ? 1 : 23), 24)); }
                             }
-                            Text {
-                                text: (root.night-care-start-hour < 10 ? "0" : "") + root.night-care-start-hour + ":00";
-                                color: #ffffff;
-                                font-size: 15px;
-                                font-weight: 700;
+                            Rectangle {
                                 width: 56px;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                                height: 32px;
+                                Text {
+                                    text: (root.night-care-start-hour < 10 ? "0" : "") + root.night-care-start-hour + ":00";
+                                    color: #ffffff;
+                                    font-size: 15px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                TouchArea {
+                                    enabled: root.night-care-enabled;
+                                    scroll-event(ev) => {
+                                        if (root.night-care-enabled) {
+                                            let d = ev.delta-y != 0px ? (ev.delta-y > 0px ? 1 : -1) : (ev.delta-x > 0px ? 1 : (ev.delta-x < 0px ? -1 : 0));
+                                            if (d != 0) { root.set-night-care-start-hour(Math.mod(root.night-care-start-hour + (d > 0 ? 1 : 23), 24)); }
+                                        }
+                                        accept
+                                    }
+                                }
                             }
                             WinPill {
                                 label: "+";
                                 enabled: root.night-care-enabled;
+                                wheel-enabled: true;
                                 accent: root.accent;
                                 min-width: 38px;
                                 clicked => { root.set-night-care-start-hour(Math.mod(root.night-care-start-hour + 1, 24)); }
+                                wheel-step(d) => { root.set-night-care-start-hour(Math.mod(root.night-care-start-hour + (d > 0 ? 1 : 23), 24)); }
                             }
                         }
 
@@ -375,181 +694,42 @@ export component WindowsSettingsView inherits Rectangle {
                             WinPill {
                                 label: "−";
                                 enabled: root.night-care-enabled;
+                                wheel-enabled: true;
                                 accent: root.accent;
                                 min-width: 38px;
                                 clicked => { root.set-night-care-end-hour(Math.mod(root.night-care-end-hour + 23, 24)); }
+                                wheel-step(d) => { root.set-night-care-end-hour(Math.mod(root.night-care-end-hour + (d > 0 ? 1 : 23), 24)); }
                             }
-                            Text {
-                                text: (root.night-care-end-hour < 10 ? "0" : "") + root.night-care-end-hour + ":00";
-                                color: #ffffff;
-                                font-size: 15px;
-                                font-weight: 700;
+                            Rectangle {
                                 width: 56px;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                                height: 32px;
+                                Text {
+                                    text: (root.night-care-end-hour < 10 ? "0" : "") + root.night-care-end-hour + ":00";
+                                    color: #ffffff;
+                                    font-size: 15px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                TouchArea {
+                                    enabled: root.night-care-enabled;
+                                    scroll-event(ev) => {
+                                        if (root.night-care-enabled) {
+                                            let d = ev.delta-y != 0px ? (ev.delta-y > 0px ? 1 : -1) : (ev.delta-x > 0px ? 1 : (ev.delta-x < 0px ? -1 : 0));
+                                            if (d != 0) { root.set-night-care-end-hour(Math.mod(root.night-care-end-hour + (d > 0 ? 1 : 23), 24)); }
+                                        }
+                                        accept
+                                    }
+                                }
                             }
                             WinPill {
                                 label: "+";
                                 enabled: root.night-care-enabled;
+                                wheel-enabled: true;
                                 accent: root.accent;
                                 min-width: 38px;
                                 clicked => { root.set-night-care-end-hour(Math.mod(root.night-care-end-hour + 1, 24)); }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3. HDR WINDOWS (TUTTI I MONITOR)
-            WinCard {
-                VerticalLayout {
-                    padding: is-compact ? 16px : 22px;
-                    spacing: 12px;
-
-                    Text {
-                        text: is-it ? "HDR Windows (Tutti i Monitor)" : "Windows HDR (All Monitors)";
-                        color: #ffffff;
-                        font-size: 17px;
-                        font-weight: 700;
-                    }
-
-                    for mon in root.monitors : HorizontalLayout {
-                        spacing: 12px;
-                        alignment: space-between;
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 2px;
-                            Text {
-                                text: mon.name + (mon.is-primary ? (is-it ? "  (Principale)" : "  (Primary)") : "");
-                                color: #e6ebf5;
-                                font-size: 14.5px;
-                                font-weight: 600;
-                            }
-                            Text {
-                                text: mon.hdr-supported
-                                    ? (mon.hdr-enabled ? (is-it ? "HDR attivo su questo schermo" : "HDR enabled on this display") : (is-it ? "Supportato · Attualmente spento" : "Supported · Currently off"))
-                                    : (is-it ? "HDR non supportato da questo monitor" : "HDR not supported by this display");
-                                color: mon.hdr-enabled ? #39d353 : #8f98ab;
-                                font-size: 12.5px;
-                            }
-                        }
-                        WinToggle {
-                            checked: mon.hdr-enabled;
-                            enabled: mon.hdr-supported;
-                            accent: root.accent;
-                            y: (parent.height - self.height) / 2;
-                            toggled(on) => { root.set-hdr(mon.id, on); }
-                        }
-                    }
-                }
-            }
-
-            // 4. PANORAMICA SCHERMI WINDOWS (MULTI-DISPLAY)
-            WinCard {
-                VerticalLayout {
-                    padding: is-compact ? 16px : 22px;
-                    spacing: 16px;
-
-                    Text {
-                        text: is-it ? "Panoramica Schermi Windows" : "Windows Display Overview";
-                        color: #ffffff;
-                        font-size: 17px;
-                        font-weight: 700;
-                    }
-
-                    for mon in root.monitors : Rectangle {
-                        border-radius: 10px;
-                        background: #181b23;
-                        border-width: 1px;
-                        border-color: #2b3140;
-
-                        VerticalLayout {
-                            padding: 14px;
-                            spacing: 10px;
-
-                            HorizontalLayout {
-                                alignment: space-between;
-                                spacing: 10px;
-                                VerticalLayout {
-                                    spacing: 2px;
-                                    Text {
-                                        text: mon.name + (mon.is-primary ? (is-it ? " · Principale" : " · Primary") : "");
-                                        color: #ffffff;
-                                        font-size: 15px;
-                                        font-weight: 700;
-                                    }
-                                    Text {
-                                        text: mon.resolution + " · " + mon.current-hz + " Hz · DPI " + mon.dpi-scale-pct + "% · " + mon.orientation-deg + "°";
-                                        color: #9aa3b5;
-                                        font-size: 12.5px;
-                                    }
-                                }
-                            }
-
-                            // Refresh rate rapido
-                            if mon.available-hz.length > 0 : HorizontalLayout {
-                                spacing: 6px;
-                                alignment: start;
-                                Text {
-                                    text: "Hz:";
-                                    color: #9aa3b5;
-                                    font-size: 13px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                    width: 48px;
-                                }
-                                for hz in mon.available-hz : WinPill {
-                                    label: hz + " Hz";
-                                    active: mon.current-hz == hz;
-                                    accent: root.accent;
-                                    height: 32px;
-                                    min-width: 66px;
-                                    clicked => { root.set-refresh-rate(mon.id, hz); }
-                                }
-                            }
-
-                            // Scala DPI
-                            if mon.available-dpi-scales.length > 0 : HorizontalLayout {
-                                spacing: 6px;
-                                alignment: start;
-                                Text {
-                                    text: "DPI:";
-                                    color: #9aa3b5;
-                                    font-size: 13px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                    width: 48px;
-                                }
-                                for pct in mon.available-dpi-scales : WinPill {
-                                    label: pct + "%";
-                                    active: mon.dpi-scale-pct == pct;
-                                    accent: root.accent;
-                                    height: 32px;
-                                    min-width: 60px;
-                                    clicked => { root.set-dpi-scale(mon.id, pct); }
-                                }
-                            }
-
-                            // Orientamento
-                            HorizontalLayout {
-                                spacing: 6px;
-                                alignment: start;
-                                Text {
-                                    text: is-it ? "Ruota:" : "Rotate:";
-                                    color: #9aa3b5;
-                                    font-size: 13px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                    width: 48px;
-                                }
-                                for deg in [0, 90, 180, 270] : WinPill {
-                                    label: deg + "°";
-                                    active: mon.orientation-deg == deg;
-                                    accent: root.accent;
-                                    height: 32px;
-                                    min-width: 58px;
-                                    clicked => { root.set-orientation(mon.id, deg); }
-                                }
+                                wheel-step(d) => { root.set-night-care-end-hour(Math.mod(root.night-care-end-hour + (d > 0 ? 1 : 23), 24)); }
                             }
                         }
                     }

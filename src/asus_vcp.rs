@@ -132,15 +132,15 @@ impl GameVisualMode {
     #[allow(dead_code)]
     pub fn title_it(self) -> &'static str {
         match self {
-            Self::RtsRpg => "Modalità RTS/RPG",
-            Self::Fps => "Modalità FPS",
-            Self::Cinema => "Modalità Cinema",
-            Self::Scenery => "Modalità Scenario",
-            Self::Racing => "Modalità gara",
-            Self::Srgb => "Modalità sRGB",
-            Self::Moba => "Modalità MOBA",
-            Self::User => "Modalità Utente",
-            Self::Hdr => "Modalità HDR",
+            Self::RtsRpg => "ModalitÃ  RTS/RPG",
+            Self::Fps => "ModalitÃ  FPS",
+            Self::Cinema => "ModalitÃ  Cinema",
+            Self::Scenery => "ModalitÃ  Scenario",
+            Self::Racing => "ModalitÃ  gara",
+            Self::Srgb => "ModalitÃ  sRGB",
+            Self::Moba => "ModalitÃ  MOBA",
+            Self::User => "ModalitÃ  Utente",
+            Self::Hdr => "ModalitÃ  HDR",
         }
     }
 

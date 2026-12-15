@@ -43,7 +43,7 @@ pub struct AocMonitorState {
     pub serial_number: String,
     pub model_desc: String,
 
-    // Modalità Gioco: 0=Off, 1=FPS, 2=RTS, 3=Corsa, 4=G1, 5=G2, 6=G3, 7=Personalizzato
+    // ModalitÃ  Gioco: 0=Off, 1=FPS, 2=RTS, 3=Corsa, 4=G1, 5=G2, 6=G3, 7=Personalizzato
     pub game_mode: i32,
     pub game_mode_hw: bool,
 
@@ -69,7 +69,7 @@ pub struct AocMonitorState {
     pub low_blue_mode: i32,
     pub low_blue_hw: bool,
 
-    // Eco Mode: 0=Standard, 1=Testo, 2=Internet, 3=Gioco, 4=Film, 5=Sport, 6=Lettura, 7=Uniformità
+    // Eco Mode: 0=Standard, 1=Testo, 2=Internet, 3=Gioco, 4=Film, 5=Sport, 6=Lettura, 7=UniformitÃ 
     pub eco_mode: i32,
     pub eco_hw: bool,
     pub eco_vcp_values: Vec<u32>,
@@ -209,7 +209,7 @@ pub fn eco_label(vcp_val: u32) -> &'static str {
         0x0E => "Film",
         0x0F => "Sport",
         0x10 => "Lettura",
-        0x11 => "Uniformità",
+        0x11 => "UniformitÃ ",
         _ => "Standard",
     }
 }
@@ -753,7 +753,7 @@ mod tests {
             "AOC",
             "AOC Q27G2",
             "123",
-            "(model(Q27G2—é)vcp(10 12))",
+            "(model(Q27G2â€”Ã©)vcp(10 12))",
             &[],
             false,
         );

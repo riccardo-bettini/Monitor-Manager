@@ -4,14 +4,14 @@
 
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 const MOD_ALT: u32 = 0x0001;
 const MOD_CONTROL: u32 = 0x0002;
 const MOD_SHIFT: u32 = 0x0004;
 const MOD_NOREPEAT: u32 = 0x4000;
 const WM_HOTKEY: u32 = 0x0312;
-const PM_REMOVE: u32 = 0x0001;
+const WM_QUIT: u32 = 0x0012;
+const WM_APP_RELOAD_HOTKEYS: u32 = 0x8001;
 
 #[repr(C)]
 struct Point {
@@ -45,12 +45,14 @@ struct SystemTime {
 extern "system" {
     fn RegisterHotKey(hwnd: isize, id: i32, fs_modifiers: u32, vk: u32) -> i32;
     fn UnregisterHotKey(hwnd: isize, id: i32) -> i32;
-    fn PeekMessageW(lp_msg: *mut Msg, hwnd: isize, min: u32, max: u32, remove: u32) -> i32;
+    fn GetMessageW(lp_msg: *mut Msg, hwnd: isize, min: u32, max: u32) -> i32;
+    fn PostThreadMessageW(id_thread: u32, msg: u32, w_param: usize, l_param: isize) -> i32;
 }
 
 #[link(name = "kernel32")]
 extern "system" {
     fn GetLocalTime(lp_system_time: *mut SystemTime);
+    fn GetCurrentThreadId() -> u32;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -189,18 +191,26 @@ pub fn parse_shortcut_text(s: &str) -> Option<(u32, u32)> {
 
 struct HotkeyServiceLifecycle {
     shutdown: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread_id: std::sync::Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl Drop for HotkeyServiceLifecycle {
     fn drop(&mut self) {
         self.shutdown.store(true, std::sync::atomic::Ordering::Relaxed);
+        let tid = self.thread_id.load(std::sync::atomic::Ordering::Acquire);
+        if tid != 0 {
+            unsafe {
+                PostThreadMessageW(tid, WM_QUIT, 0, 0);
+            }
+        }
     }
 }
 
-/// Manages real Windows global hotkeys on a dedicated message thread.
+/// Manages real Windows global hotkeys on a dedicated event-driven message thread (0 wakeups in idle).
 #[derive(Clone)]
 pub struct GlobalHotkeyService {
     desired: Arc<Mutex<(bool, Vec<HotkeyBinding>, u64)>>,
+    thread_id: std::sync::Arc<std::sync::atomic::AtomicU32>,
     _lifecycle: Arc<HotkeyServiceLifecycle>,
 }
 
@@ -211,25 +221,31 @@ impl GlobalHotkeyService {
     {
         let desired = Arc::new(Mutex::new((true, default_hotkeys(), 1u64)));
         let shutdown = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let thread_id = Arc::new(std::sync::atomic::AtomicU32::new(0));
         let worker_desired = Arc::clone(&desired);
         let worker_shutdown = Arc::clone(&shutdown);
+        let worker_tid = Arc::clone(&thread_id);
         std::thread::Builder::new()
             .name("global-hotkeys".into())
             .spawn(move || unsafe {
+                let tid = GetCurrentThreadId();
+                worker_tid.store(tid, std::sync::atomic::Ordering::Release);
+
                 let mut registered_ids: Vec<i32> = Vec::new();
                 let mut active_bindings: Vec<HotkeyBinding> = Vec::new();
                 let mut applied_gen = 0u64;
 
-                while !worker_shutdown.load(std::sync::atomic::Ordering::Relaxed) {
+                let apply_latest = |registered_ids: &mut Vec<i32>,
+                                    active_bindings: &mut Vec<HotkeyBinding>,
+                                    applied_gen: &mut u64| {
                     let next_cfg = {
                         let g = worker_desired.lock().unwrap_or_else(|e| e.into_inner());
-                        if g.2 != applied_gen {
+                        if g.2 != *applied_gen {
                             Some((g.0, g.1.clone(), g.2))
                         } else {
                             None
                         }
                     };
-
                     if let Some((enabled, list, gen)) = next_cfg {
                         for id in registered_ids.drain(..) {
                             UnregisterHotKey(0, id);
@@ -246,20 +262,27 @@ impl GlobalHotkeyService {
                                 }
                             }
                         }
-                        applied_gen = gen;
+                        *applied_gen = gen;
                     }
+                };
 
-                    let mut msg: Msg = std::mem::zeroed();
-                    while PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) != 0 {
-                        if msg.message == WM_HOTKEY {
-                            let id = msg.w_param as i32;
-                            if let Some(b) = active_bindings.iter().find(|item| item.id == id) {
-                                on_trigger(b.action.clone());
-                            }
+                // Initial registration
+                apply_latest(&mut registered_ids, &mut active_bindings, &mut applied_gen);
+
+                let mut msg: Msg = std::mem::zeroed();
+                while !worker_shutdown.load(std::sync::atomic::Ordering::Relaxed) {
+                    let ret = GetMessageW(&mut msg, 0, 0, 0);
+                    if ret <= 0 {
+                        break;
+                    }
+                    if msg.message == WM_APP_RELOAD_HOTKEYS {
+                        apply_latest(&mut registered_ids, &mut active_bindings, &mut applied_gen);
+                    } else if msg.message == WM_HOTKEY {
+                        let id = msg.w_param as i32;
+                        if let Some(b) = active_bindings.iter().find(|item| item.id == id) {
+                            on_trigger(b.action.clone());
                         }
                     }
-
-                    std::thread::sleep(Duration::from_millis(50));
                 }
 
                 for id in registered_ids.drain(..) {
@@ -270,7 +293,8 @@ impl GlobalHotkeyService {
 
         Self {
             desired,
-            _lifecycle: Arc::new(HotkeyServiceLifecycle { shutdown }),
+            thread_id: Arc::clone(&thread_id),
+            _lifecycle: Arc::new(HotkeyServiceLifecycle { shutdown, thread_id }),
         }
     }
 
@@ -279,6 +303,12 @@ impl GlobalHotkeyService {
             g.0 = enabled;
             g.1 = bindings;
             g.2 = g.2.wrapping_add(1);
+        }
+        let tid = self.thread_id.load(std::sync::atomic::Ordering::Acquire);
+        if tid != 0 {
+            unsafe {
+                PostThreadMessageW(tid, WM_APP_RELOAD_HOTKEYS, 0, 0);
+            }
         }
     }
 }

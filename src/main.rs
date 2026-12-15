@@ -4,10 +4,15 @@ mod aoc_vcp;
 mod asus_laptop;
 mod asus_vcp;
 mod automation;
+mod capabilities_cache;
+mod daemon;
 mod ddc;
 mod gameplus_overlay;
+mod ipc;
 mod monitor_profiles;
 mod pending_edits;
+mod perf_overlay;
+mod sensors;
 mod settings;
 mod updater;
 mod win_display;
@@ -18,39 +23,56 @@ slint::include_modules!();
 
 use aoc_vcp::{vcp as aocvcp, AocAdvancedSlot, AocConfig, AocProfile};
 use asus_vcp::{vcp as avcp, DisplayProfileSnapshot, DwcConfig, GameVisualMode};
-use automation::GlobalHotkeyService;
 use ddc::{DdcEngine, MonitorInfo};
-use gameplus_overlay::{GamePlusOverlayEngine, OverlayConfig};
+use gameplus_overlay::OverlayConfig;
 use raw_window_handle::HasWindowHandle;
-use settings::AppSettings;
+use settings::{AppSettings, PerfOverlayConfig};
 use win_display::SoftwareLutSettings;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::env;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use tray_icon::{
-    Icon as TrayIconData, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
-};
 use updater::APP_VERSION;
 
-thread_local! {
-    static MAIN_TRAY_ICON: RefCell<Option<TrayIcon>> = const { RefCell::new(None) };
-    static TRAY_POPUP_WINDOW: RefCell<Option<TrayPopupWindow>> = const { RefCell::new(None) };
+static MONITOR_BRIGHT_PRESETS: OnceLock<Mutex<std::collections::HashMap<String, [u8; 3]>>> =
+    OnceLock::new();
+
+fn get_monitor_brightness_presets(name: &str) -> [i32; 3] {
+    if let Some(lock) = MONITOR_BRIGHT_PRESETS.get() {
+        if let Ok(map) = lock.lock() {
+            if let Some(arr) = map.get(name) {
+                return [arr[0] as i32, arr[1] as i32, arr[2] as i32];
+            }
+        }
+    }
+    [100, 65, 35]
 }
 
-static TRAY_POPUP_OPEN: AtomicBool = AtomicBool::new(false);
-static TRAY_POPUP_LAST_HIDE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static APP_EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+#[derive(Clone)]
+struct GamePlusOverlayEngine;
 
-fn monotonic_ms() -> u64 {
-    APP_EPOCH
-        .get_or_init(std::time::Instant::now)
-        .elapsed()
-        .as_millis() as u64
+impl GamePlusOverlayEngine {
+    fn spawn() -> Self {
+        Self
+    }
+
+    fn update_config(&self, cfg: OverlayConfig) {
+        let _ = ipc::send_daemon_command(&ipc::DaemonCommand::UpdateGamePlusOverlay(cfg));
+    }
+
+    fn reset_timer(&self) {}
+}
+
+#[derive(Clone)]
+struct IpcHotkeyProxy;
+
+impl IpcHotkeyProxy {
+    fn update_bindings(&self, enabled: bool, bindings: Vec<automation::HotkeyBinding>) {
+        let _ = ipc::send_daemon_command(&ipc::DaemonCommand::UpdateHotkeys { enabled, bindings });
+    }
 }
 
 /// Rilascia immediatamente le pagine di memoria non necessarie al sistema operativo Windows
@@ -124,6 +146,22 @@ static PENDING_MOVE_START: AtomicBool = AtomicBool::new(false);
 static NEEDS_REPAINT_AFTER_MOVE: AtomicBool = AtomicBool::new(false);
 static RAW_INPUT_DISABLED: AtomicBool = AtomicBool::new(false);
 
+thread_local! {
+    static PENDING_UI_MONITOR_PUSH: RefCell<Option<(slint::Weak<AppWindow>, Vec<MonitorInfo>, bool)>> =
+        const { RefCell::new(None) };
+}
+
+fn flush_pending_ui_monitor_push() {
+    let pending = PENDING_UI_MONITOR_PUSH.with(|cell| cell.borrow_mut().take());
+    if let Some((ui_weak, list, vcps_probing)) = pending {
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(u) = ui_weak.upgrade() {
+                push_monitors_to_ui(&u, &list, vcps_probing);
+            }
+        });
+    }
+}
+
 fn disable_unused_raw_input() {
     if RAW_INPUT_DISABLED.swap(true, Ordering::AcqRel) {
         return;
@@ -171,7 +209,7 @@ fn disable_unused_raw_input() {
 }
 
 /// Applica gli attributi nativi leggeri della finestra Windows (angoli arrotondati e Dark Mode DWM)
-/// mantenendo la finestra completamente opaca per la massima fluidità e minimo uso GPU/DWM.
+/// mantenendo la finestra completamente opaca per la massima fluiditÃ  e minimo uso GPU/DWM.
 fn apply_native_window_chrome(hwnd_opt: Option<windows_sys::Win32::Foundation::HWND>) {
     use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE};
 
@@ -204,7 +242,7 @@ const FIXED_WINDOW_LOGICAL_W: f32 = 1220.0;
 const FIXED_WINDOW_LOGICAL_H: f32 = 760.0;
 
 /// Calcola la dimensione fisica bloccata della finestra principale (1220x760 logici),
-/// adattandola automaticamente se l'area utile dello schermo (es. portatile o scaling 150%) è più piccola.
+/// adattandola automaticamente se l'area utile dello schermo (es. portatile o scaling 150%) Ã¨ piÃ¹ piccola.
 fn compute_clamped_fixed_window_size(dpi: u32, work_w: i32, work_h: i32) -> (i32, i32) {
     let scale = (dpi.max(96) as f32) / 96.0;
     let target_w = (FIXED_WINDOW_LOGICAL_W * scale).round() as i32;
@@ -482,6 +520,7 @@ fn install_borderless_resize_subclass(hwnd: windows_sys::Win32::Foundation::HWND
             if NEEDS_REPAINT_AFTER_MOVE.swap(false, Ordering::AcqRel) {
                 let _ = InvalidateRect(hwnd, std::ptr::null(), 0);
             }
+            flush_pending_ui_monitor_push();
             return ret;
         }
 
@@ -532,430 +571,6 @@ fn schedule_native_window_setup(ui_weak: slint::Weak<AppWindow>, attempts_left: 
         if let Some(u) = ui_weak.upgrade() {
             if !apply_native_window_setup(&u) && attempts_left > 1 {
                 schedule_native_window_setup(ui_weak, attempts_left - 1);
-            }
-        }
-    });
-}
-
-fn get_tray_popup_hwnd(popup: &TrayPopupWindow) -> Option<windows_sys::Win32::Foundation::HWND> {
-    if let Ok(handle) = popup.window().window_handle().window_handle() {
-        if let raw_window_handle::RawWindowHandle::Win32(win32) = handle.as_raw() {
-            return Some(win32.hwnd.get() as windows_sys::Win32::Foundation::HWND);
-        }
-    }
-    None
-}
-
-fn install_tray_popup_subclass(hwnd: windows_sys::Win32::Foundation::HWND) {
-    use std::sync::atomic::AtomicIsize;
-    use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, DefWindowProcW, GetWindowLongPtrW, SetWindowLongPtrW, GWLP_WNDPROC,
-        GWL_EXSTYLE, WM_ACTIVATE, WNDPROC, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
-    };
-
-    static POPUP_PREV_WNDPROC: AtomicIsize = AtomicIsize::new(0);
-    static POPUP_SUBCLASSED_HWND: AtomicIsize = AtomicIsize::new(0);
-
-    unsafe extern "system" fn popup_wnd_proc(
-        hwnd: windows_sys::Win32::Foundation::HWND,
-        msg: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> LRESULT {
-        if msg == WM_ACTIVATE && (wparam & 0xFFFF) == 0 {
-            // WA_INACTIVE: l'utente ha cliccato fuori dal Mini-Menu -> nascondi automaticamente
-            if TRAY_POPUP_OPEN.swap(false, Ordering::AcqRel) {
-                TRAY_POPUP_LAST_HIDE_MS.store(monotonic_ms(), Ordering::Release);
-                let _ = slint::invoke_from_event_loop(|| {
-                    hide_tray_popup();
-                });
-            }
-        }
-        let prev = POPUP_PREV_WNDPROC.load(Ordering::Acquire);
-        if prev != 0 {
-            let f: WNDPROC = Some(std::mem::transmute::<
-                isize,
-                unsafe extern "system" fn(
-                    windows_sys::Win32::Foundation::HWND,
-                    u32,
-                    WPARAM,
-                    LPARAM,
-                ) -> LRESULT,
-            >(prev));
-            CallWindowProcW(f, hwnd, msg, wparam, lparam)
-        } else {
-            DefWindowProcW(hwnd, msg, wparam, lparam)
-        }
-    }
-
-    unsafe {
-        // Nascondi il popup dalla taskbar e da Alt+Tab (WS_EX_TOOLWINDOW)
-        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let new_ex = (ex_style | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
-        if new_ex != ex_style {
-            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
-        }
-
-        let hwnd_key = hwnd as isize;
-        if POPUP_SUBCLASSED_HWND.load(Ordering::Acquire) != hwnd_key {
-            let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, popup_wnd_proc as *const () as isize);
-            if prev != 0 {
-                POPUP_PREV_WNDPROC.store(prev, Ordering::Release);
-                POPUP_SUBCLASSED_HWND.store(hwnd_key, Ordering::Release);
-            }
-        }
-    }
-    apply_native_window_chrome(Some(hwnd));
-}
-
-fn position_tray_popup_near_point(
-    hwnd: windows_sys::Win32::Foundation::HWND,
-    anchor_x: i32,
-    anchor_y: i32,
-    logical_w: f32,
-    logical_h: f32,
-) {
-    use windows_sys::Win32::Foundation::POINT;
-    use windows_sys::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-    };
-    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE,
-    };
-
-    unsafe {
-        let dpi = GetDpiForWindow(hwnd).max(96) as f32;
-        let scale = dpi / 96.0;
-        let phys_w = (logical_w * scale).round() as i32;
-        let phys_h = (logical_h * scale).round() as i32;
-        let margin = (10.0 * scale).round() as i32;
-
-        let hmon = MonitorFromPoint(POINT { x: anchor_x, y: anchor_y }, MONITOR_DEFAULTTONEAREST);
-        let mut mi: MONITORINFO = std::mem::zeroed();
-        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-        let (wl, wt, wr, wb) = if !hmon.is_null() && GetMonitorInfoW(hmon, &mut mi) != 0 {
-            (mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom)
-        } else {
-            (0, 0, 1920, 1040)
-        };
-
-        let mut x = anchor_x - phys_w / 2;
-        let max_x = (wr - phys_w - margin).max(wl + margin);
-        x = x.clamp(wl + margin, max_x);
-
-        let mid_y = (wt + wb) / 2;
-        let mut y = if anchor_y >= wb || anchor_y > mid_y {
-            // Taskbar in basso (o clic nella metà inferiore): apri sopra
-            wb - phys_h - margin
-        } else {
-            // Taskbar in alto: apri sotto
-            wt + margin
-        };
-        let max_y = (wb - phys_h - margin).max(wt + margin);
-        y = y.clamp(wt + margin, max_y);
-
-        let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, phys_w, phys_h, SWP_NOACTIVATE);
-    }
-}
-
-fn hide_tray_popup() {
-    TRAY_POPUP_OPEN.store(false, Ordering::Release);
-    TRAY_POPUP_LAST_HIDE_MS.store(monotonic_ms(), Ordering::Release);
-    TRAY_POPUP_WINDOW.with(|cell| {
-        if let Some(popup) = cell.borrow().as_ref() {
-            let _ = popup.hide();
-        }
-    });
-}
-
-fn compute_tray_popup_height(popup: &TrayPopupWindow, monitors: &ModelRc<UiMonitor>) -> f32 {
-    let mut h: f32 = 45.0 + 24.0; // header + vertical padding
-    let mut sections = 0usize;
-
-    if popup.get_show_brightness() && monitors.row_count() > 0 {
-        let sup_count = (0..monitors.row_count())
-            .filter_map(|i| monitors.row_data(i))
-            .filter(|m| m.brightness_sup)
-            .count();
-        if sup_count > 0 {
-            h += 48.0 + (sup_count as f32) * 52.0;
-            sections += 1;
-        }
-    }
-    if popup.get_show_night_light() && popup.get_night_light_supported() {
-        h += if popup.get_night_light_enabled() { 94.0 } else { 62.0 };
-        sections += 1;
-    }
-    if popup.get_show_quick_presets() && monitors.row_count() > 0 {
-        h += if popup.get_has_asus_gv() { 134.0 } else { 82.0 };
-        sections += 1;
-    }
-    let hdr_count = if popup.get_show_hdr() {
-        (0..monitors.row_count())
-            .filter_map(|i| monitors.row_data(i))
-            .filter(|m| m.hdr_supported)
-            .count()
-    } else {
-        0
-    };
-    if popup.get_show_crosshair() || hdr_count > 0 {
-        let mut block = 24.0;
-        if popup.get_show_crosshair() {
-            block += 38.0;
-        }
-        if hdr_count > 0 {
-            if popup.get_show_crosshair() {
-                block += 12.0;
-            }
-            block += (hdr_count as f32) * 34.0;
-        }
-        h += block;
-        sections += 1;
-    }
-    if popup.get_show_volume() && popup.get_has_volume_monitor() {
-        let vol_count = (0..monitors.row_count())
-            .filter_map(|i| monitors.row_data(i))
-            .filter(|m| m.volume_sup)
-            .count();
-        if vol_count > 0 {
-            h += 44.0 + (vol_count as f32) * 48.0;
-            sections += 1;
-        }
-    }
-    if sections == 0 {
-        h += 108.0;
-    } else {
-        h += (sections.saturating_sub(1) as f32) * 10.0;
-    }
-    h.clamp(160.0, 540.0)
-}
-
-fn sync_tray_popup_from_main(popup: &TrayPopupWindow, main_ui: &AppWindow) -> f32 {
-    let monitors = main_ui.get_monitors();
-    let sel_idx = main_ui.get_selected_monitor_index().max(0) as usize;
-
-    popup.set_lang(main_ui.get_lang());
-    popup.set_accent_palette(main_ui.get_accent_palette());
-    popup.set_show_brightness(main_ui.get_tray_show_brightness());
-    popup.set_show_night_light(main_ui.get_tray_show_night_light());
-    popup.set_show_quick_presets(main_ui.get_tray_show_quick_presets());
-    popup.set_show_crosshair(main_ui.get_tray_show_crosshair());
-    popup.set_show_hdr(main_ui.get_tray_show_hdr());
-    popup.set_show_volume(main_ui.get_tray_show_volume());
-
-    popup.set_monitors(monitors.clone());
-    popup.set_selected_monitor_index(main_ui.get_selected_monitor_index());
-    popup.set_sync_monitors(main_ui.get_sync_monitors());
-    popup.set_night_light_supported(main_ui.get_night_light_supported());
-    popup.set_night_light_enabled(main_ui.get_night_light_enabled());
-    popup.set_night_light_strength(main_ui.get_night_light_strength());
-
-    let mut crosshair_active = false;
-    let mut crosshair_mid = 0i32;
-    let mut has_asus_gv = false;
-    let mut asus_mid = 0i32;
-    let mut asus_mode = 0i32;
-    let mut has_hdr = false;
-    let mut has_vol = false;
-
-    if let Some(sel) = monitors.row_data(sel_idx).or_else(|| monitors.row_data(0)) {
-        crosshair_mid = sel.id;
-        crosshair_active = sel.crosshair_style > 0;
-    }
-
-    for i in 0..monitors.row_count() {
-        if let Some(m) = monitors.row_data(i) {
-            if m.crosshair_style > 0 {
-                crosshair_active = true;
-                crosshair_mid = m.id;
-            }
-            if !has_asus_gv && m.is_asus && m.gamevisual_sup {
-                has_asus_gv = true;
-                asus_mid = m.id;
-                asus_mode = m.gamevisual_mode;
-            }
-            if m.hdr_supported {
-                has_hdr = true;
-            }
-            if m.volume_sup {
-                has_vol = true;
-            }
-        }
-    }
-
-    popup.set_crosshair_active(crosshair_active);
-    popup.set_crosshair_monitor_id(crosshair_mid);
-    popup.set_has_asus_gv(has_asus_gv);
-    popup.set_asus_gv_monitor_id(asus_mid);
-    popup.set_asus_gv_mode(asus_mode);
-    popup.set_has_hdr_monitor(has_hdr);
-    popup.set_has_volume_monitor(has_vol);
-
-    let h = compute_tray_popup_height(popup, &monitors);
-    popup.set_popup_height(h);
-    h
-}
-
-fn ensure_and_show_tray_popup(
-    main_ui: &AppWindow,
-    wv_flag: &Arc<AtomicBool>,
-    anchor_pos: Option<(i32, i32)>,
-) {
-    let main_weak = main_ui.as_weak();
-    let wv_open = Arc::clone(wv_flag);
-    let wv_cfg = Arc::clone(wv_flag);
-
-    TRAY_POPUP_WINDOW.with(|cell| {
-        let mut guard = cell.borrow_mut();
-        if guard.is_none() {
-            if let Ok(popup) = TrayPopupWindow::new() {
-                popup.on_request_close(|| {
-                    hide_tray_popup();
-                });
-
-                {
-                    let mw = main_weak.clone();
-                    let wv = Arc::clone(&wv_open);
-                    popup.on_open_main_app(move || {
-                        hide_tray_popup();
-                        if let Some(u) = mw.upgrade() {
-                            wv.store(true, Ordering::Relaxed);
-                            show_and_focus_window(&u);
-                        }
-                    });
-                }
-
-                {
-                    let mw = main_weak.clone();
-                    let wv = Arc::clone(&wv_cfg);
-                    popup.on_open_tray_settings(move || {
-                        hide_tray_popup();
-                        if let Some(u) = mw.upgrade() {
-                            u.set_active_view(SharedString::from("settings"));
-                            wv.store(true, Ordering::Relaxed);
-                            show_and_focus_window(&u);
-                        }
-                    });
-                }
-
-                {
-                    let mw = main_weak.clone();
-                    popup.on_set_brightness(move |mid, val| {
-                        if let Some(u) = mw.upgrade() {
-                            u.invoke_set_vcp(mid, 16, val);
-                        }
-                    });
-                }
-
-                {
-                    let mw = main_weak.clone();
-                    popup.on_set_volume(move |mid, val| {
-                        if let Some(u) = mw.upgrade() {
-                            u.invoke_set_vcp(mid, 98, val);
-                        }
-                    });
-                }
-
-                {
-                    let mw = main_weak.clone();
-                    popup.on_set_sync_monitors(move |v| {
-                        if let Some(u) = mw.upgrade() {
-                            u.set_sync_monitors(v);
-                            u.invoke_save_settings();
-                        }
-                    });
-                }
-
-                {
-                    let mw = main_weak.clone();
-                    let pw = popup.as_weak();
-                    popup.on_set_night_light(move |en, strength| {
-                        if let Some(u) = mw.upgrade() {
-                            u.set_night_light_enabled(en);
-                            u.set_night_light_strength(strength);
-                            u.invoke_set_windows_night_light(en, strength);
-                            if let Some(p) = pw.upgrade() {
-                                let new_h = compute_tray_popup_height(&p, &u.get_monitors());
-                                p.set_popup_height(new_h);
-                            }
-                        }
-                    });
-                }
-
-                {
-                    let mw = main_weak.clone();
-                    popup.on_apply_quick_preset(move |lum, con| {
-                        if let Some(u) = mw.upgrade() {
-                            let mons = u.get_monitors();
-                            let sel = u.get_selected_monitor_index().max(0) as usize;
-                            let mid = mons
-                                .row_data(sel)
-                                .or_else(|| mons.row_data(0))
-                                .map(|m| m.id)
-                                .unwrap_or(0);
-                            u.invoke_apply_preset(mid, lum, con);
-                        }
-                    });
-                }
-
-                {
-                    let mw = main_weak.clone();
-                    popup.on_select_gamevisual(move |mid, mode| {
-                        if let Some(u) = mw.upgrade() {
-                            u.invoke_select_gamevisual_mode(mid, mode);
-                        }
-                    });
-                }
-
-                {
-                    let mw = main_weak.clone();
-                    popup.on_toggle_crosshair(move |mid, en| {
-                        if let Some(u) = mw.upgrade() {
-                            u.invoke_gp_toggle_crosshair(mid, en);
-                        }
-                    });
-                }
-
-                {
-                    let mw = main_weak.clone();
-                    popup.on_set_hdr(move |mid, en| {
-                        if let Some(u) = mw.upgrade() {
-                            u.invoke_set_hdr_enabled(mid, en);
-                        }
-                    });
-                }
-
-                *guard = Some(popup);
-            }
-        }
-
-        if let Some(popup) = guard.as_ref() {
-            let popup_h = sync_tray_popup_from_main(popup, main_ui);
-            let _ = popup.show();
-            TRAY_POPUP_OPEN.store(true, Ordering::Release);
-
-            let (ax, ay) = anchor_pos.unwrap_or_else(|| {
-                use windows_sys::Win32::Foundation::POINT;
-                use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
-                let mut pt = POINT { x: 0, y: 0 };
-                unsafe {
-                    let _ = GetCursorPos(&mut pt);
-                }
-                (pt.x, pt.y)
-            });
-
-            if let Some(hwnd) = get_tray_popup_hwnd(popup) {
-                install_tray_popup_subclass(hwnd);
-                position_tray_popup_near_point(hwnd, ax, ay, 364.0, popup_h);
-                use windows_sys::Win32::UI::WindowsAndMessaging::{
-                    SetForegroundWindow, ShowWindow, SW_SHOW,
-                };
-                unsafe {
-                    let _ = ShowWindow(hwnd, SW_SHOW);
-                    let _ = SetForegroundWindow(hwnd);
-                }
             }
         }
     });
@@ -1157,6 +772,7 @@ fn to_ui_monitor(m: &MonitorInfo, vcps_probing: bool) -> UiMonitor {
         })
         .collect();
 
+    let [bp1, bp2, bp3] = get_monitor_brightness_presets(&m.name);
     UiMonitor {
         id: m.id as i32,
         name: SharedString::from(m.name.as_str()),
@@ -1339,10 +955,26 @@ fn to_ui_monitor(m: &MonitorInfo, vcps_probing: bool) -> UiMonitor {
             })
             .collect::<Vec<_>>(),
         ))),
+        bright_preset_1: bp1,
+        bright_preset_2: bp2,
+        bright_preset_3: bp3,
     }
 }
 
 fn push_monitors_to_ui(ui: &AppWindow, list: &[MonitorInfo], vcps_probing: bool) {
+    if IS_SIZING_OR_MOVING.load(Ordering::Acquire) {
+        PENDING_UI_MONITOR_PUSH.with(|cell| {
+            *cell.borrow_mut() = Some((ui.as_weak(), list.to_vec(), vcps_probing));
+        });
+        return;
+    }
+    PENDING_UI_MONITOR_PUSH.with(|cell| {
+        let _ = cell.borrow_mut().take();
+    });
+    push_monitors_to_ui_now(ui, list, vcps_probing);
+}
+
+fn push_monitors_to_ui_now(ui: &AppWindow, list: &[MonitorInfo], vcps_probing: bool) {
     let vec_ui: Vec<UiMonitor> = list.iter().map(|m| to_ui_monitor(m, vcps_probing)).collect();
     let count = vec_ui.len();
     ui.set_monitors(ModelRc::from(Rc::new(VecModel::from(vec_ui))));
@@ -1360,9 +992,9 @@ fn push_monitors_to_ui(ui: &AppWindow, list: &[MonitorInfo], vcps_probing: bool)
 
 fn hotkey_labels(action: &str) -> (&'static str, &'static str) {
     match action {
-        "brightness_up" => ("Aumenta Luminosità (+10)", "Brightness Up (+10)"),
-        "brightness_down" => ("Riduci Luminosità (-10)", "Brightness Down (-10)"),
-        "cycle_gamevisual" => ("Cicla Modalità GameVisual", "Cycle GameVisual Mode"),
+        "brightness_up" => ("Aumenta LuminositÃ  (+10)", "Brightness Up (+10)"),
+        "brightness_down" => ("Riduci LuminositÃ  (-10)", "Brightness Down (-10)"),
+        "cycle_gamevisual" => ("Cicla ModalitÃ  GameVisual", "Cycle GameVisual Mode"),
         "toggle_crosshair" => ("Attiva / Disattiva Mirino GamePlus", "Toggle GamePlus Crosshair"),
         "toggle_hdr" => ("Attiva / Disattiva Display HDR", "Toggle Display HDR"),
         "cycle_input" => ("Cambia Sorgente Input (DP/HDMI)", "Cycle Input Source (DP/HDMI)"),
@@ -1691,32 +1323,36 @@ fn run_two_phase_scan(
     ddc: &Arc<DdcEngine>,
     order: &[String],
     ui_weak: &slint::Weak<AppWindow>,
+    probe_delay: std::time::Duration,
 ) {
-    let list = ddc.scan_monitors_ordered(order);
+    let (list, all_cached) = ddc.scan_monitors_ordered_with_cache(order);
     let uw1 = ui_weak.clone();
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(u) = uw1.upgrade() {
-            push_monitors_to_ui(&u, &list, true);
+            push_monitors_to_ui(&u, &list, !all_cached);
         }
     });
 
-    let probed = ddc.probe_capabilities_for_all();
-    let uw2 = ui_weak.clone();
-    let _ = slint::invoke_from_event_loop(move || {
-        if let Some(u) = uw2.upgrade() {
-            push_monitors_to_ui(&u, &probed, false);
-        }
-    });
-}
+    if !probe_delay.is_zero() {
+        thread::sleep(probe_delay);
+    }
 
-fn drop_tray_icon() {
-    hide_tray_popup();
-    TRAY_POPUP_WINDOW.with(|cell| {
-        let _ = cell.borrow_mut().take();
-    });
-    MAIN_TRAY_ICON.with(|cell| {
-        let _ = cell.borrow_mut().take();
-    });
+    // Attende la fine di un eventuale trascinamento in corso prima di avviare il probing DDC/CI (max 5 s)
+    let mut waited_steps = 0u32;
+    while IS_SIZING_OR_MOVING.load(Ordering::Acquire) && waited_steps < 100 {
+        thread::sleep(std::time::Duration::from_millis(50));
+        waited_steps += 1;
+    }
+
+    let (probed, changed) = ddc.probe_capabilities_for_all_checked();
+    if changed || !all_cached {
+        let uw2 = ui_weak.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(u) = uw2.upgrade() {
+                push_monitors_to_ui(&u, &probed, false);
+            }
+        });
+    }
 }
 
 fn install_crash_log_hook() {
@@ -2196,8 +1832,20 @@ fn main() {
         return;
     }
 
-    // Guardia Single-Instance rigida: impedisce icone duplicate in System Tray
-    // e risveglia la finestra già aperta (o in tray) se l'utente rilancia l'app.
+    if env::args().any(|a| a == "--daemon" || a == "--minimized") {
+        daemon::run_daemon();
+        return;
+    }
+
+    if !env::args().any(|a| a == "--ui") {
+        let _ = ipc::ensure_daemon_running();
+    }
+
+    run_ui();
+}
+
+fn run_ui() {
+    // Guardia Single-Instance per il processo UI on-demand
     let (instance_mutex, wake_event) = unsafe {
         use windows_sys::Win32::Foundation::{
             CloseHandle, GetLastError, ERROR_ALREADY_EXISTS,
@@ -2206,8 +1854,8 @@ fn main() {
             CreateEventW, CreateMutexW, OpenEventW, SetEvent, EVENT_MODIFY_STATE,
         };
 
-        let mutex_name = utf16_z("Local\\MonitorManager_SingleInstance_Mutex_v1");
-        let event_name = utf16_z("Local\\MonitorManager_WakeUp_Event_v1");
+        let mutex_name = utf16_z("Local\\MonitorManager_Demo_UI_Mutex_v2");
+        let event_name = utf16_z(daemon::UI_WAKE_EVENT_NAME);
 
         let mutex_handle = CreateMutexW(std::ptr::null(), 0, mutex_name.as_ptr());
         if !mutex_handle.is_null() && GetLastError() == ERROR_ALREADY_EXISTS {
@@ -2224,11 +1872,11 @@ fn main() {
         (mutex_handle, ev_handle)
     };
     let shutting_down = Arc::new(AtomicBool::new(false));
-    let window_visible = Arc::new(AtomicBool::new(!env::args().any(|a| a == "--minimized")));
+    let window_visible = Arc::new(AtomicBool::new(true));
 
     updater::cleanup_old_executable();
 
-    let start_minimized = env::args().any(|a| a == "--minimized");
+    let start_minimized = false;
     let settings_state = Arc::new(Mutex::new(AppSettings::load()));
     let dwc_state = Arc::new(Mutex::new(DwcConfig::load()));
     let aoc_state = Arc::new(Mutex::new(AocConfig::load()));
@@ -2256,6 +1904,11 @@ fn main() {
     let unified_update_policy: String;
     {
         let s = settings_state.lock().unwrap_or_else(|e| e.into_inner());
+        let presets_map = MONITOR_BRIGHT_PRESETS
+            .get_or_init(|| Mutex::new(s.monitor_brightness_presets.clone()));
+        if let Ok(mut guard) = presets_map.lock() {
+            *guard = s.monitor_brightness_presets.clone();
+        }
         unified_update_policy = if s.auto_check_updates {
             "auto".to_string()
         } else {
@@ -2274,13 +1927,62 @@ fn main() {
         ui.set_start_with_windows(s.start_with_windows);
         ui.set_auto_check_updates(s.auto_check_updates);
         ui.set_animations_enabled(s.animations_enabled);
-        ui.set_tray_left_click_action(SharedString::from(s.tray_left_click_action.as_str()));
-        ui.set_tray_show_brightness(s.tray_show_brightness);
-        ui.set_tray_show_night_light(s.tray_show_night_light);
-        ui.set_tray_show_quick_presets(s.tray_show_quick_presets);
-        ui.set_tray_show_crosshair(s.tray_show_crosshair);
-        ui.set_tray_show_hdr(s.tray_show_hdr);
-        ui.set_tray_show_volume(s.tray_show_volume);
+        ui.set_perf_overlay_enabled(s.perf_overlay.enabled);
+        ui.set_perf_overlay_layout(SharedString::from(s.perf_overlay.layout.as_str()));
+        ui.set_perf_overlay_position(SharedString::from(s.perf_overlay.position.as_str()));
+        ui.set_perf_overlay_offset_x(s.perf_overlay.offset_x);
+        ui.set_perf_overlay_offset_y(s.perf_overlay.offset_y);
+        ui.set_perf_overlay_opacity(s.perf_overlay.opacity as i32);
+        ui.set_perf_overlay_scale(s.perf_overlay.scale as i32);
+        ui.set_perf_overlay_refresh_ms(s.perf_overlay.refresh_ms as i32);
+        ui.set_perf_overlay_accent_color(SharedString::from(s.perf_overlay.accent_color.as_str()));
+        ui.set_perf_overlay_show_fps(s.perf_overlay.show_fps);
+        ui.set_perf_overlay_show_cpu_usage(s.perf_overlay.show_cpu_usage);
+        ui.set_perf_overlay_show_cpu_temp(s.perf_overlay.show_cpu_temp);
+        ui.set_perf_overlay_show_gpu_usage(s.perf_overlay.show_gpu_usage);
+        ui.set_perf_overlay_show_gpu_temp(s.perf_overlay.show_gpu_temp);
+        ui.set_perf_overlay_show_gpu_vram(s.perf_overlay.show_gpu_vram);
+        ui.set_perf_overlay_show_ram(s.perf_overlay.show_ram);
+    }
+
+    if let Some(resp) = ipc::send_daemon_command(&ipc::DaemonCommand::Ping) {
+        ui.set_daemon_connected(resp.ok);
+        ui.set_daemon_pid(resp.daemon_pid as i32);
+    }
+
+    {
+        let settings_ov = Arc::clone(&settings_state);
+        let uw_ov = ui.as_weak();
+        ui.on_perf_overlay_changed(move || {
+            let Some(u) = uw_ov.upgrade() else { return; };
+            let cfg = PerfOverlayConfig {
+                enabled: u.get_perf_overlay_enabled(),
+                layout: u.get_perf_overlay_layout().to_string(),
+                position: u.get_perf_overlay_position().to_string(),
+                offset_x: u.get_perf_overlay_offset_x(),
+                offset_y: u.get_perf_overlay_offset_y(),
+                opacity: u.get_perf_overlay_opacity().clamp(15, 100) as u8,
+                scale: u.get_perf_overlay_scale().clamp(80, 150) as u8,
+                refresh_ms: u.get_perf_overlay_refresh_ms().clamp(250, 5000) as u32,
+                accent_color: u.get_perf_overlay_accent_color().to_string(),
+                show_fps: u.get_perf_overlay_show_fps(),
+                show_cpu_usage: u.get_perf_overlay_show_cpu_usage(),
+                show_cpu_temp: u.get_perf_overlay_show_cpu_temp(),
+                show_gpu_usage: u.get_perf_overlay_show_gpu_usage(),
+                show_gpu_temp: u.get_perf_overlay_show_gpu_temp(),
+                show_gpu_vram: u.get_perf_overlay_show_gpu_vram(),
+                show_ram: u.get_perf_overlay_show_ram(),
+            };
+            {
+                let mut s = settings_ov.lock().unwrap_or_else(|e| e.into_inner());
+                s.perf_overlay = cfg.clone();
+                let _ = s.save();
+            }
+            if let Some(resp) = ipc::send_daemon_command(&ipc::DaemonCommand::UpdatePerfOverlay(cfg)) {
+                u.set_daemon_connected(resp.ok);
+                u.set_daemon_pid(resp.daemon_pid as i32);
+            }
+        });
     }
 
     // Inizializza stato DisplayWidget Center nella UI (senza I/O bloccante sul thread UI)
@@ -2311,11 +2013,13 @@ fn main() {
         thread::spawn(move || {
             let nl = win_display::get_windows_night_light();
             let laptop = asus_laptop::detect_asus_laptop_info();
+            let topo = win_display::query_display_topology();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(u) = uw_os.upgrade() {
                     u.set_night_light_supported(true);
                     u.set_night_light_enabled(nl.enabled);
                     u.set_night_light_strength(nl.strength_pct);
+                    u.set_win_display_topology(SharedString::from(topo));
                     u.set_asus_laptop_detected(laptop.is_asus_laptop);
                     u.set_asus_laptop_model(SharedString::from(laptop.model_name.as_str()));
                     u.set_asus_panel_od_sup(laptop.panel_overdrive_supported);
@@ -2338,37 +2042,8 @@ fn main() {
         }));
     }
 
-    // Configurazione System Tray
-    let (icon_rgba, icon_w, icon_h) = generate_app_icon_rgba();
-    let tray_menu = Menu::new();
-    let item_open = MenuItem::new("Apri Monitor Manager", true, None);
-    let item_rescan = MenuItem::new("Rileva Monitor Collegati", true, None);
-    let item_sep = PredefinedMenuItem::separator();
-    let item_quit = MenuItem::new("Esci completamente", true, None);
-
-    let _ = tray_menu.append(&item_open);
-    let _ = tray_menu.append(&item_rescan);
-    let _ = tray_menu.append(&item_sep);
-    let _ = tray_menu.append(&item_quit);
-
-    let open_id = item_open.id().clone();
-    let rescan_id = item_rescan.id().clone();
-    let quit_id = item_quit.id().clone();
-
-    let tray_icon_data =
-        TrayIconData::from_rgba(icon_rgba, icon_w, icon_h).expect("Errore creazione icona tray");
-
-    let tray_built = TrayIconBuilder::new()
-        .with_menu(Box::new(tray_menu))
-        .with_tooltip(format!("Monitor Manager v{} (Dark Matte Titanium)", APP_VERSION))
-        .with_icon(tray_icon_data)
-        .build()
-        .ok();
-    MAIN_TRAY_ICON.with(|cell| {
-        *cell.borrow_mut() = tray_built;
-    });
-
-    // Thread listener risveglio Single-Instance (0% CPU bloccato su WaitForSingleObject)
+    // System Tray Ã¨ gestito dal processo `--daemon` (Zero-Impact).
+    // Thread listener risveglio Single-Instance UI (0% CPU bloccato su WaitForSingleObject)
     if !wake_event.is_null() {
         let uw_wake = ui.as_weak();
         let sd_wake = Arc::clone(&shutting_down);
@@ -2397,120 +2072,10 @@ fn main() {
         });
     }
 
-    // Gestione Menu System Tray
-    let ui_weak_menu = ui.as_weak();
-    let ddc_menu = Arc::clone(&ddc_engine);
-    let settings_menu = Arc::clone(&settings_state);
-    let sd_menu_quit = Arc::clone(&shutting_down);
-    let wv_menu = Arc::clone(&window_visible);
-    MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
-        if event.id == open_id {
-            let uw = ui_weak_menu.clone();
-            let wv_c = Arc::clone(&wv_menu);
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(u) = uw.upgrade() {
-                    wv_c.store(true, Ordering::Relaxed);
-                    show_and_focus_window(&u);
-                }
-            });
-        } else if event.id == rescan_id {
-            let uw = ui_weak_menu.clone();
-            let ddc_c = Arc::clone(&ddc_menu);
-            let s_c = Arc::clone(&settings_menu);
-            let wv_c = Arc::clone(&wv_menu);
-            thread::spawn(move || {
-                let order = s_c.lock().unwrap().monitor_order.clone();
-                let uw_show = uw.clone();
-                run_two_phase_scan(&ddc_c, &order, &uw);
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(u) = uw_show.upgrade() {
-                        wv_c.store(true, Ordering::Relaxed);
-                        show_and_focus_window(&u);
-                    }
-                });
-            });
-        } else if event.id == quit_id {
-            sd_menu_quit.store(true, Ordering::SeqCst);
-            let _ = slint::invoke_from_event_loop(move || {
-                drop_tray_icon();
-                let _ = slint::quit_event_loop();
-            });
-        }
-    }));
-
-    // Click sinistro sull'icona della System Tray: Mini-Menu rapido (o finestra completa); doppio click apre sempre la finestra
-    let ui_weak_tray = ui.as_weak();
-    let wv_tray = Arc::clone(&window_visible);
-    let settings_tray = Arc::clone(&settings_state);
-    TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
-        match event {
-            TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                position,
-                ..
-            } => {
-                let action = settings_tray
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .tray_left_click_action
-                    .clone();
-                let uw = ui_weak_tray.clone();
-                let wv_c = Arc::clone(&wv_tray);
-                let anchor = (position.x.round() as i32, position.y.round() as i32);
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(u) = uw.upgrade() {
-                        if action == "open" {
-                            hide_tray_popup();
-                            wv_c.store(true, Ordering::Relaxed);
-                            show_and_focus_window(&u);
-                        } else {
-                            let recently_hidden = monotonic_ms()
-                                .saturating_sub(TRAY_POPUP_LAST_HIDE_MS.load(Ordering::Acquire))
-                                < 350;
-                            if TRAY_POPUP_OPEN.load(Ordering::Acquire) {
-                                hide_tray_popup();
-                            } else if !recently_hidden {
-                                ensure_and_show_tray_popup(&u, &wv_c, Some(anchor));
-                            }
-                        }
-                    }
-                });
-            }
-            TrayIconEvent::DoubleClick {
-                button: MouseButton::Left,
-                ..
-            } => {
-                let uw = ui_weak_tray.clone();
-                let wv_c = Arc::clone(&wv_tray);
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(u) = uw.upgrade() {
-                        hide_tray_popup();
-                        wv_c.store(true, Ordering::Relaxed);
-                        show_and_focus_window(&u);
-                    }
-                });
-            }
-            _ => {}
-        }
-    }));
-
-    // Anteprima Mini-Menu direttamente dalle Impostazioni
-    {
-        let uw = ui.as_weak();
-        let wv_c = Arc::clone(&window_visible);
-        ui.on_preview_tray_popup(move || {
-            if let Some(u) = uw.upgrade() {
-                ensure_and_show_tray_popup(&u, &wv_c, None);
-            }
-        });
-    }
-
-    // Chiusura finestra -> riduce nella System Tray e libera la RAM (Working Set Trim)
+    // Chiusura finestra -> termina il processo UI (0 MB VRAM / 0 MB UI RAM), lasciando vivo `--daemon` se close_to_tray
     let settings_close = Arc::clone(&settings_state);
     let ui_weak_close = ui.as_weak();
     let sd_close_req = Arc::clone(&shutting_down);
-    let wv_close = Arc::clone(&window_visible);
     let ddc_close = Arc::clone(&ddc_engine);
     let aoc_close = Arc::clone(&aoc_state);
     let pe_close = Arc::clone(&pending_edits);
@@ -2520,22 +2085,15 @@ fn main() {
             apply_param_value_hw_and_ui(&ddc_close, &aoc_close, &ui_weak_close, mid as i32, &key, baseline, false);
         }
         let close_to_tray = settings_close.lock().unwrap().close_to_tray;
-        if close_to_tray {
-            wv_close.store(false, Ordering::Relaxed);
-            if let Some(u) = ui_weak_close.upgrade() {
-                let _ = u.hide();
-            }
-            trim_process_working_set();
-            slint::CloseRequestResponse::KeepWindowShown
-        } else {
-            sd_close_req.store(true, Ordering::SeqCst);
-            drop_tray_icon();
-            let _ = slint::quit_event_loop();
-            slint::CloseRequestResponse::HideWindow
+        if !close_to_tray {
+            let _ = ipc::send_daemon_command(&ipc::DaemonCommand::ShutdownDaemon);
         }
+        sd_close_req.store(true, Ordering::SeqCst);
+        let _ = slint::quit_event_loop();
+        slint::CloseRequestResponse::HideWindow
     });
 
-    // Callback barra superiore borderless: Riduci a icona (—)
+    // Callback barra superiore borderless: Riduci a icona (â€”)
     let ui_weak_min = ui.as_weak();
     let wv_min = Arc::clone(&window_visible);
     ui.on_minimize_window(move || {
@@ -2546,11 +2104,10 @@ fn main() {
         }
     });
 
-    // Callback barra superiore borderless: Chiudi / Minimizza nella System Tray (✕)
+    // Callback barra superiore borderless: Chiudi / Minimizza nella System Tray (âœ•)
     let settings_btn_close = Arc::clone(&settings_state);
     let ui_weak_btn_close = ui.as_weak();
     let sd_btn_close = Arc::clone(&shutting_down);
-    let wv_btn_close = Arc::clone(&window_visible);
     let ddc_btn_close = Arc::clone(&ddc_engine);
     let aoc_btn_close = Arc::clone(&aoc_state);
     let pe_btn_close = Arc::clone(&pending_edits);
@@ -2560,20 +2117,14 @@ fn main() {
             apply_param_value_hw_and_ui(&ddc_btn_close, &aoc_btn_close, &ui_weak_btn_close, mid as i32, &key, baseline, false);
         }
         let close_to_tray = settings_btn_close.lock().unwrap().close_to_tray;
-        if close_to_tray {
-            wv_btn_close.store(false, Ordering::Relaxed);
-            if let Some(u) = ui_weak_btn_close.upgrade() {
-                let _ = u.hide();
-            }
-            trim_process_working_set();
-        } else {
-            sd_btn_close.store(true, Ordering::SeqCst);
-            drop_tray_icon();
-            let _ = slint::quit_event_loop();
+        if !close_to_tray {
+            let _ = ipc::send_daemon_command(&ipc::DaemonCommand::ShutdownDaemon);
         }
+        sd_btn_close.store(true, Ordering::SeqCst);
+        let _ = slint::quit_event_loop();
     });
 
-    // Callback: Anteprima VCP per parametri specifici (registra baseline finché non si salva)
+    // Callback: Anteprima VCP per parametri specifici (registra baseline finchÃ© non si salva)
     {
         let ddc_prev = Arc::clone(&ddc_engine);
         let aoc_prev = Arc::clone(&aoc_state);
@@ -2766,7 +2317,7 @@ fn main() {
         }
     });
 
-    // Callback: Preset rapido (Luminosità + Contrasto)
+    // Callback: Preset rapido (LuminositÃ  + Contrasto)
     let ddc_preset = Arc::clone(&ddc_engine);
     let ui_weak_preset = ui.as_weak();
     ui.on_apply_preset(move |monitor_id, lum, con| {
@@ -2851,7 +2402,13 @@ fn main() {
         let uw = ui_weak_rescan.clone();
         thread::spawn(move || {
             let order = s_c.lock().unwrap().monitor_order.clone();
-            run_two_phase_scan(&ddc_c, &order, &uw);
+            run_two_phase_scan(&ddc_c, &order, &uw, std::time::Duration::ZERO);
+            let topo = win_display::query_display_topology();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(u) = uw.upgrade() {
+                    u.set_win_display_topology(SharedString::from(topo));
+                }
+            });
         });
     });
 
@@ -3061,6 +2618,45 @@ fn main() {
     });
 
     // Callback: Salvataggio Impostazioni (Zero RAM Overhead)
+    let settings_presets = Arc::clone(&settings_state);
+    let ui_weak_presets = ui.as_weak();
+    ui.on_set_monitor_brightness_presets(move |monitor_id, p1, p2, p3| {
+        let p1 = p1.clamp(0, 100);
+        let p2 = p2.clamp(0, 100);
+        let p3 = p3.clamp(0, 100);
+        let mut monitor_name: Option<String> = None;
+        if let Some(u) = ui_weak_presets.upgrade() {
+            let rc = u.get_monitors();
+            for i in 0..rc.row_count() {
+                if let Some(mut row) = rc.row_data(i) {
+                    if row.id == monitor_id {
+                        row.bright_preset_1 = p1;
+                        row.bright_preset_2 = p2;
+                        row.bright_preset_3 = p3;
+                        monitor_name = Some(row.name.to_string());
+                        rc.set_row_data(i, row);
+                    }
+                }
+            }
+        }
+        if let Some(name) = monitor_name {
+            let vals = [p1 as u8, p2 as u8, p3 as u8];
+            if let Some(lock) = MONITOR_BRIGHT_PRESETS.get() {
+                if let Ok(mut map) = lock.lock() {
+                    map.insert(name.clone(), vals);
+                }
+            }
+            let snapshot = {
+                let mut s = settings_presets.lock().unwrap_or_else(|e| e.into_inner());
+                s.monitor_brightness_presets.insert(name, vals);
+                s.clone()
+            };
+            thread::spawn(move || {
+                let _ = snapshot.save();
+            });
+        }
+    });
+
     let settings_save = Arc::clone(&settings_state);
     let ui_weak_save = ui.as_weak();
     let sel_atomic_save = Arc::clone(&selected_monitor_atomic);
@@ -3081,13 +2677,6 @@ fn main() {
                 s.start_with_windows = u.get_start_with_windows();
                 s.auto_check_updates = u.get_auto_check_updates();
                 s.animations_enabled = u.get_animations_enabled();
-                s.tray_left_click_action = u.get_tray_left_click_action().to_string();
-                s.tray_show_brightness = u.get_tray_show_brightness();
-                s.tray_show_night_light = u.get_tray_show_night_light();
-                s.tray_show_quick_presets = u.get_tray_show_quick_presets();
-                s.tray_show_crosshair = u.get_tray_show_crosshair();
-                s.tray_show_hdr = u.get_tray_show_hdr();
-                s.tray_show_volume = u.get_tray_show_volume();
                 let changed = prev_autostart != s.start_with_windows;
                 (s.clone(), changed)
             };
@@ -3184,9 +2773,9 @@ fn main() {
                     u.set_update_progress(0.0);
                     u.set_update_indeterminate(expected_size == 0);
                     u.set_update_progress_phase(SharedString::from(if en {
-                        format!("Phase 2/3 · Downloading v{}...", ver)
+                        format!("Phase 2/3 Â· Downloading v{}...", ver)
                     } else {
-                        format!("Fase 2/3 · Download v{}...", ver)
+                        format!("Fase 2/3 Â· Download v{}...", ver)
                     }));
                     u.set_update_progress_detail(SharedString::from(
                         updater::format_progress_detail(0, expected_size, 0.0),
@@ -3229,9 +2818,9 @@ fn main() {
                                             u.set_update_progress(prog.fraction);
                                             u.set_update_progress_phase(SharedString::from(
                                                 if en {
-                                                    format!("Phase 2/3 · Downloading v{}...", ver_str)
+                                                    format!("Phase 2/3 Â· Downloading v{}...", ver_str)
                                                 } else {
-                                                    format!("Fase 2/3 · Download v{}...", ver_str)
+                                                    format!("Fase 2/3 Â· Download v{}...", ver_str)
                                                 },
                                             ));
                                             u.set_update_progress_detail(SharedString::from(
@@ -3249,9 +2838,9 @@ fn main() {
                                             u.set_update_progress(1.0);
                                             u.set_update_progress_phase(SharedString::from(
                                                 if en {
-                                                    "Phase 3/3 · Preparing update...".to_string()
+                                                    "Phase 3/3 Â· Preparing update...".to_string()
                                                 } else {
-                                                    "Fase 3/3 · Preparazione aggiornamento...".to_string()
+                                                    "Fase 3/3 Â· Preparazione aggiornamento...".to_string()
                                                 },
                                             ));
                                             u.set_update_progress_detail(SharedString::from(
@@ -3288,9 +2877,9 @@ fn main() {
                                     u.set_update_indeterminate(false);
                                     u.set_update_progress(1.0);
                                     u.set_update_progress_phase(SharedString::from(if en {
-                                        "Phase 3/3 · Ready to restart"
+                                        "Phase 3/3 Â· Ready to restart"
                                     } else {
-                                        "Fase 3/3 · Pronto al riavvio"
+                                        "Fase 3/3 Â· Pronto al riavvio"
                                     }));
                                     u.set_update_status_text(SharedString::from(if en {
                                         format!("v{} downloaded and staged. Click Restart Now to apply.", ver_done)
@@ -3343,11 +2932,10 @@ fn main() {
         }
     });
 
-    // Callback: Riavvia App per applicare aggiornamento già scaricato
+    // Callback: Riavvia App per applicare aggiornamento giÃ  scaricato
     let sd_restart_btn = Arc::clone(&shutting_down);
     ui.on_restart_for_update(move || {
         sd_restart_btn.store(true, Ordering::SeqCst);
-        drop_tray_icon();
         let _ = slint::quit_event_loop();
     });
 
@@ -4730,102 +4318,10 @@ fn main() {
         });
     }
 
-    // Global Hotkey Service & Callbacks
+    // Global Hotkey Service (delegato al daemon via IPC)
     let hotkey_service = {
-        let ddc_hk = Arc::clone(&ddc_engine);
-        let dwc_hk = Arc::clone(&dwc_state);
-        let ov_hk = Arc::clone(&overlay_engine);
-        let tp_hk = Arc::clone(&timer_paused);
-        let sel_hk = Arc::clone(&selected_monitor_atomic);
-        let uw_hk = ui.as_weak();
-        let initial_dwc = dwc_hk.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let svc = Arc::new(GlobalHotkeyService::spawn(move |action| {
-            let mons = ddc_hk.get_cached_monitors();
-            let active_idx = sel_hk.load(Ordering::Relaxed);
-            let mon = mons.get(active_idx).or_else(|| mons.first()).cloned();
-            let Some(mut mon) = mon else { return; };
-            let mid = mon.id;
-            match action.as_str() {
-                "brightness_up" => {
-                    let next = mon.brightness.current.saturating_add(10).min(mon.brightness.max.max(100));
-                    apply_gamevisual_setting_key(&ddc_hk, mid, "brightness", next as i32, false, &uw_hk);
-                }
-                "brightness_down" => {
-                    let next = mon.brightness.current.saturating_sub(10);
-                    apply_gamevisual_setting_key(&ddc_hk, mid, "brightness", next as i32, false, &uw_hk);
-                }
-                "cycle_gamevisual" => {
-                    if mon.asus.is_asus {
-                        let next = (mon.asus.gamevisual_mode.max(0) % 9) + 1;
-                        apply_gamevisual_mode(&ddc_hk, mid, next, false, &dwc_hk, &uw_hk);
-                    }
-                }
-                "toggle_crosshair" => {
-                    let dwc = dwc_hk.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                    let next = if mon.asus.crosshair_style == 0 {
-                        dwc.clamped_preferred_crosshair()
-                    } else {
-                        0
-                    };
-                    mon.asus.crosshair_style = next;
-                    if dwc.gameplus_delivery_mode != "overlay" && mon.asus.is_asus && mon.ddc_supported {
-                        let vcp_val = mon.asus.crosshair_ui_to_vcp(next);
-                        ddc_hk.send_discrete_vcp(mid, avcp::GAMEPLUS_CROSSHAIR, vcp_val);
-                    }
-                    sync_gameplus_overlay(&ov_hk, &dwc, tp_hk.load(Ordering::Relaxed), &mon);
-                    let uw_c = uw_hk.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(u) = uw_c.upgrade() {
-                            let rc = u.get_monitors();
-                            for i in 0..rc.row_count() {
-                                if let Some(mut r) = rc.row_data(i) {
-                                    if r.id as usize == mid {
-                                        r.crosshair_style = next as i32;
-                                        rc.set_row_data(i, r);
-                                    }
-                                }
-                            }
-                        }
-                    });
-                }
-                "toggle_hdr" => {
-                    let next = !mon.os_info.hdr_enabled;
-                    if let Ok(list) = ddc_hk.set_monitor_hdr(mid, next) {
-                        let uw_c = uw_hk.clone();
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(u) = uw_c.upgrade() {
-                                push_monitors_to_ui(&u, &list, false);
-                            }
-                        });
-                    }
-                }
-                "cycle_input" => {
-                    let opts = [15u32, 17, 18];
-                    let pos = opts.iter().position(|&v| v == mon.input_source.current).unwrap_or(0);
-                    let next = opts[(pos + 1) % opts.len()];
-                    ddc_hk.send_discrete_vcp(mid, avcp::INPUT_SOURCE, next);
-                    let uw_c = uw_hk.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(u) = uw_c.upgrade() {
-                            let rc = u.get_monitors();
-                            for i in 0..rc.row_count() {
-                                if let Some(mut r) = rc.row_data(i) {
-                                    if r.id as usize == mid {
-                                        r.input_source = next as i32;
-                                        rc.set_row_data(i, r);
-                                    }
-                                }
-                            }
-                        }
-                    });
-                }
-                "night_care" => {
-                    let next = if mon.asus.blue_light_filter == 0 { 3 } else { 0 };
-                    apply_gamevisual_setting_key(&ddc_hk, mid, "blue_light", next, false, &uw_hk);
-                }
-                _ => {}
-            }
-        }));
+        let initial_dwc = dwc_state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let svc = Arc::new(IpcHotkeyProxy);
         svc.update_bindings(initial_dwc.hotkeys_enabled, initial_dwc.hotkeys);
         svc
     };
@@ -4981,6 +4477,31 @@ fn main() {
     }
 
     {
+        let ddc_topo = Arc::clone(&ddc_engine);
+        let s_topo = Arc::clone(&settings_state);
+        let uw_topo = ui.as_weak();
+        ui.on_set_display_topology(move |mode| {
+            let ddc_c = Arc::clone(&ddc_topo);
+            let s_c = Arc::clone(&s_topo);
+            let uw_c = uw_topo.clone();
+            let mode_s = mode.to_string();
+            thread::spawn(move || {
+                if win_display::set_display_topology(&mode_s).is_ok() {
+                    std::thread::sleep(std::time::Duration::from_millis(450));
+                    let topo = win_display::query_display_topology();
+                    let order = s_c.lock().unwrap().monitor_order.clone();
+                    run_two_phase_scan(&ddc_c, &order, &uw_c, std::time::Duration::ZERO);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(u) = uw_c.upgrade() {
+                            u.set_win_display_topology(SharedString::from(topo));
+                        }
+                    });
+                }
+            });
+        });
+    }
+
+    {
         let uw_od = ui.as_weak();
         ui.on_set_asus_panel_overdrive(move |enabled| {
             if let Some(u) = uw_od.upgrade() {
@@ -5117,7 +4638,7 @@ fn main() {
                     }
                 }
 
-                // 3. Profilo di Luminosità Esteso AOC (applicato SOLO ai monitor AOC!)
+                // 3. Profilo di LuminositÃ  Esteso AOC (applicato SOLO ai monitor AOC!)
                 let aoc_cfg = aoc_auto.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 if aoc_cfg.extended_brightness_enabled {
                     let h = automation::current_local_hour() as u32;
@@ -5172,9 +4693,8 @@ fn main() {
         });
     }
 
-    // Callback: Quit App
+    // Callback: Quit App (chiude sia UI che daemon)
     let sd_quit_btn = Arc::clone(&shutting_down);
-    let ov_quit = Arc::clone(&overlay_engine);
     let ddc_quit = Arc::clone(&ddc_engine);
     let aoc_quit = Arc::clone(&aoc_state);
     let pe_quit = Arc::clone(&pending_edits);
@@ -5185,19 +4705,7 @@ fn main() {
             apply_param_value_hw_and_ui(&ddc_quit, &aoc_quit, &uw_quit, mid as i32, &key, baseline, false);
         }
         sd_quit_btn.store(true, Ordering::SeqCst);
-        ov_quit.update_config(OverlayConfig {
-            enabled: false,
-            target_rect: [0, 0, 1920, 1080],
-            crosshair_style: 0,
-            timer_mode: 0,
-            timer_paused: false,
-            fps_counter: false,
-            fps_corner: 0,
-            alignment_grid: false,
-            offset_x: 0,
-            offset_y: 0,
-        });
-        drop_tray_icon();
+        let _ = ipc::send_daemon_command(&ipc::DaemonCommand::ShutdownDaemon);
         let _ = slint::quit_event_loop();
     });
 
@@ -5218,7 +4726,12 @@ fn main() {
         let chk_init = Arc::clone(&update_checking);
 
         thread::spawn(move || {
-            run_two_phase_scan(&ddc_init, &order, &uw_init);
+            run_two_phase_scan(
+                &ddc_init,
+                &order,
+                &uw_init,
+                std::time::Duration::from_millis(650),
+            );
 
             if auto_upd && !chk_init.swap(true, Ordering::SeqCst) {
                 let res = updater::check_for_updates();
@@ -5248,7 +4761,6 @@ fn main() {
     let _ = slint::run_event_loop_until_quit();
 
     shutting_down.store(true, Ordering::SeqCst);
-    drop_tray_icon();
     unsafe {
         use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::Threading::SetEvent;

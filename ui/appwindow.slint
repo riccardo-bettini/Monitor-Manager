@@ -9,7 +9,6 @@ import {
     UiPendingFlags,
 } from "types.slint";
 import {
-    GameVisualView,
     GamePlusView,
     HotkeysView,
 } from "dwc_views.slint";
@@ -24,7 +23,7 @@ import { WindowsSettingsView } from "windows_view.slint";
 import { ParamActionBar } from "param_action_bar.slint";
 import { UnifiedDashboardView } from "dashboard_view.slint";
 import { MonitorAdvancedView } from "advanced_view.slint";
-import { TrayPopupWindow } from "tray_popup.slint";
+import { PerfOverlayView } from "perf_overlay_view.slint";
 
 export {
     UiVcpOption,
@@ -34,7 +33,6 @@ export {
     UiDisplayMode,
     UiAocProfileItem,
     UiPendingFlags,
-    TrayPopupWindow,
 }
 
 // ============================================================================
@@ -49,18 +47,18 @@ export global SpringTheme {
 // ============================================================================
 component HomeGlyph inherits Rectangle {
     in property <color> icon-color: #9da5b4;
-    width: 16px;
-    height: 16px;
+    width: 20px;
+    height: 20px;
     background: transparent;
 
     Path {
-        width: 16px;
-        height: 16px;
+        width: 20px;
+        height: 20px;
         viewbox-width: 24;
         viewbox-height: 24;
         fill: transparent;
         stroke: root.icon-color;
-        stroke-width: 1.8px;
+        stroke-width: 1.9px;
         stroke-line-cap: round;
         MoveTo { x: 3; y: 10.5; }
         LineTo { x: 12; y: 3.5; }
@@ -188,23 +186,72 @@ component SettingsGlyph inherits Rectangle {
     Path {
         width: 16px;
         height: 16px;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: 1.5px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        MoveTo { x: 21.4; y: 10.0; }
+        LineTo { x: 21.4; y: 14.0; }
+        LineTo { x: 18.2; y: 15.6; }
+        LineTo { x: 18.4; y: 19.3; }
+        LineTo { x: 15.0; y: 21.3; }
+        LineTo { x: 12.0; y: 19.2; }
+        LineTo { x: 9.0; y: 21.3; }
+        LineTo { x: 5.6; y: 19.3; }
+        LineTo { x: 5.8; y: 15.6; }
+        LineTo { x: 2.6; y: 14.0; }
+        LineTo { x: 2.6; y: 10.0; }
+        LineTo { x: 5.8; y: 8.4; }
+        LineTo { x: 5.6; y: 4.7; }
+        LineTo { x: 9.0; y: 2.7; }
+        LineTo { x: 12.0; y: 4.8; }
+        LineTo { x: 15.0; y: 2.7; }
+        LineTo { x: 18.4; y: 4.7; }
+        LineTo { x: 18.2; y: 8.4; }
+        Close {}
+    }
+
+    Rectangle {
+        x: 5.3px;
+        y: 5.3px;
+        width: 5.4px;
+        height: 5.4px;
+        border-radius: 2.7px;
+        border-width: 1.5px;
+        border-color: root.icon-color;
+        background: transparent;
+    }
+}
+
+component RefreshGlyph inherits Rectangle {
+    in property <color> icon-color: #b8c0cf;
+    width: 15px;
+    height: 15px;
+    background: transparent;
+
+    Path {
+        width: 15px;
+        height: 15px;
+        viewbox-x: 0;
+        viewbox-y: 0;
         viewbox-width: 24;
         viewbox-height: 24;
         fill: transparent;
         stroke: root.icon-color;
         stroke-width: 1.8px;
         stroke-line-cap: round;
-        // 3 slider orizzontali minimal moderni
-        MoveTo { x: 4; y: 6.5; }
-        LineTo { x: 20; y: 6.5; }
-        MoveTo { x: 4; y: 12; }
-        LineTo { x: 20; y: 12; }
-        MoveTo { x: 4; y: 17.5; }
-        LineTo { x: 20; y: 17.5; }
+        stroke-line-join: round;
+        MoveTo { x: 19.5; y: 12; }
+        ArcTo { radius-x: 7.5; radius-y: 7.5; large-arc: true; sweep: true; x: 17.3; y: 6.7; }
+        MoveTo { x: 18.0; y: 3.0; }
+        LineTo { x: 18.0; y: 7.4; }
+        LineTo { x: 13.6; y: 7.4; }
     }
-    Rectangle { x: 9px; y: 2.3px; width: 4px; height: 4px; border-radius: 2px; background: root.icon-color; }
-    Rectangle { x: 4px; y: 6px; width: 4px; height: 4px; border-radius: 2px; background: root.icon-color; }
-    Rectangle { x: 10px; y: 9.7px; width: 4px; height: 4px; border-radius: 2px; background: root.icon-color; }
 }
 
 component GamePlusGlyph inherits Rectangle {
@@ -294,6 +341,26 @@ component CategoryBadge inherits Rectangle {
 // ============================================================================
 // SLIDER DARK MATTE TITANIUM CON THUMB GLOW, TRACK COLORATA, WHEEL E FRECCE TASTIERA
 // ============================================================================
+component OverlayGlyph inherits Rectangle {
+    in property <color> icon-color: #9da5b4;
+    width: 14px;
+    height: 14px;
+    background: transparent;
+
+    Rectangle {
+        x: 1px;
+        y: 2px;
+        width: 12px;
+        height: 10px;
+        border-radius: 2.5px;
+        border-width: 1.5px;
+        border-color: root.icon-color;
+        background: transparent;
+    }
+    Rectangle { x: 3.5px; y: 5px; width: 2.5px; height: 4px; border-radius: 0.8px; background: root.icon-color; }
+    Rectangle { x: 8px; y: 5px; width: 3px; height: 2px; border-radius: 0.8px; background: root.icon-color; }
+}
+
 component NeonSlider inherits Rectangle {
     in property <int> value: 50;
     in property <int> minimum: 0;
@@ -618,9 +685,13 @@ component HomeMonitorCard inherits Rectangle {
     in property <bool> is-en: false;
     in property <bool> hide-unsupported: false;
     in property <color> accent-fg: #ffffff;
+    in property <int> preset-1: 100;
+    in property <int> preset-2: 65;
+    in property <int> preset-3: 35;
     callback set-vcp(int, int, int);
     callback open-details(int);
 
+    height: 272px;
     border-radius: 12px;
     background: card-hover.has-hover ? #252a35 : #21252e;
     border-width: 1px;
@@ -634,11 +705,14 @@ component HomeMonitorCard inherits Rectangle {
     card-hover := TouchArea {
         width: 100%;
         height: 100%;
+        mouse-cursor: pointer;
+        clicked => { root.open-details(root.mon-index); }
     }
 
     VerticalLayout {
         padding: 18px;
         spacing: 14px;
+        alignment: start;
 
         // Intestazione card monitor
         HorizontalLayout {
@@ -726,6 +800,7 @@ component HomeMonitorCard inherits Rectangle {
         // Controllo Luminosità + Preset rapidi
         if !root.hide-unsupported || root.mon.brightness-sup : VerticalLayout {
             spacing: 6px;
+            opacity: root.mon.brightness-sup ? 1.0 : 0.45;
             HorizontalLayout {
                 alignment: space-between;
                 Text {
@@ -760,29 +835,29 @@ component HomeMonitorCard inherits Rectangle {
                 TitaniumChip {
                     horizontal-stretch: 1;
                     height: 26px;
-                    text: "100%";
-                    active: root.mon.brightness == 100;
+                    text: "\{root.preset-1}%";
+                    active: root.mon.brightness == root.preset-1;
                     accent: root.accent-main;
                     glow-style: root.glow-style;
-                    clicked => { root.set-vcp(root.mon.id, 16, 100); }
+                    clicked => { root.set-vcp(root.mon.id, 16, root.preset-1); }
                 }
                 TitaniumChip {
                     horizontal-stretch: 1;
                     height: 26px;
-                    text: "65%";
-                    active: root.mon.brightness == 65;
+                    text: "\{root.preset-2}%";
+                    active: root.mon.brightness == root.preset-2;
                     accent: root.accent-main;
                     glow-style: root.glow-style;
-                    clicked => { root.set-vcp(root.mon.id, 16, 65); }
+                    clicked => { root.set-vcp(root.mon.id, 16, root.preset-2); }
                 }
                 TitaniumChip {
                     horizontal-stretch: 1;
                     height: 26px;
-                    text: "35%";
-                    active: root.mon.brightness == 35;
+                    text: "\{root.preset-3}%";
+                    active: root.mon.brightness == root.preset-3;
                     accent: root.accent-main;
                     glow-style: root.glow-style;
-                    clicked => { root.set-vcp(root.mon.id, 16, 35); }
+                    clicked => { root.set-vcp(root.mon.id, 16, root.preset-3); }
                 }
             }
         }
@@ -790,6 +865,7 @@ component HomeMonitorCard inherits Rectangle {
         // Controllo Contrasto (nascosto automaticamente se non supportato con filtro attivo)
         if !root.hide-unsupported || root.mon.contrast-sup : VerticalLayout {
             spacing: 6px;
+            opacity: root.mon.contrast-sup ? 1.0 : 0.45;
             HorizontalLayout {
                 alignment: space-between;
                 Text {
@@ -837,38 +913,6 @@ component HomeMonitorCard inherits Rectangle {
             }
         }
 
-        // Pulsante Azione: Apri Dashboard & RGB
-        Rectangle {
-            height: 34px;
-            border-radius: 8px;
-            background: btn-ta.has-hover ? root.accent-main : #2a303d;
-            border-width: 1px;
-            border-color: btn-ta.has-hover ? root.accent-main : #384050;
-
-            animate background, border-color {
-                duration: SpringTheme.animations-enabled ? 160ms : 0ms;
-                easing: cubic-bezier(0.34, 1.4, 0.64, 1);
-            }
-
-            HorizontalLayout {
-                alignment: center;
-                spacing: 6px;
-                Text {
-                    text: root.mon.is-internal-wmi
-                        ? (root.is-en ? "Display Controls" : "Controlli Display")
-                        : (root.is-en ? "Monitor Details & RGB" : "Dettagli Monitor & RGB");
-                    color: btn-ta.has-hover ? root.accent-fg : #ffffff;
-                    font-size: 12px;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                }
-            }
-
-            btn-ta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.open-details(root.mon-index); }
-            }
-        }
     }
 }
 
@@ -902,7 +946,7 @@ component ReorderCardRow inherits Rectangle {
         alignment: space-between;
 
         HorizontalLayout {
-            spacing: 16px;
+            spacing: 14px;
             alignment: start;
 
             // Badge posizione numerica (#1, #2...)
@@ -913,23 +957,40 @@ component ReorderCardRow inherits Rectangle {
                 border-radius: 8px;
                 background: (root.is-dragged || root.is-hovered)
                     ? root.accent-main.with-alpha(0.30)
-                    : root.accent-main.with-alpha(0.18);
+                    : root.accent-main.with-alpha(0.16);
                 border-width: 1px;
-                border-color: root.accent-main;
+                border-color: root.accent-main.with-alpha(0.75);
 
                 Text {
                     text: "#\{root.rank}";
                     color: root.accent-main;
                     font-size: 13px;
-                    font-weight: 700;
+                    font-weight: 800;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
             }
 
+            Rectangle {
+                width: 34px;
+                height: 34px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 8px;
+                background: #1a1e26;
+                border-width: 1px;
+                border-color: #2c3240;
+
+                DisplayGlyph {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    is-laptop: root.mon.is-internal-wmi;
+                    icon-color: root.is-dragged ? root.accent-main : #dce1ec;
+                }
+            }
+
             VerticalLayout {
                 alignment: center;
-                spacing: 4px;
+                spacing: 3px;
 
                 Text {
                     text: root.mon.name;
@@ -937,14 +998,25 @@ component ReorderCardRow inherits Rectangle {
                     font-size: 15px;
                     font-weight: 700;
                 }
-                Text {
-                    text: root.mon.ddc-supported
-                        ? (root.is-en ? "\{root.mon.brand} · \{root.mon.resolution} · DDC/CI Active" : "\{root.mon.brand} · \{root.mon.resolution} · DDC/CI Attivo")
-                        : (root.mon.is-internal-wmi
-                            ? (root.is-en ? "\{root.mon.brand} · \{root.mon.resolution} · Built-in WMI" : "\{root.mon.brand} · \{root.mon.resolution} · WMI Integrato")
-                            : (root.is-en ? "\{root.mon.brand} · \{root.mon.resolution} · Read-Only" : "\{root.mon.brand} · \{root.mon.resolution} · Solo Lettura"));
-                    color: #9da5b4;
-                    font-size: 11px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Rectangle {
+                        width: 7px;
+                        height: 7px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 3.5px;
+                        background: root.mon.ddc-supported ? #39d353 : (root.mon.is-internal-wmi ? #38bdf8 : #f59e0b);
+                    }
+                    Text {
+                        text: root.mon.ddc-supported
+                            ? (root.is-en ? "\{root.mon.brand} · \{root.mon.resolution} · DDC/CI Active" : "\{root.mon.brand} · \{root.mon.resolution} · DDC/CI Attivo")
+                            : (root.mon.is-internal-wmi
+                                ? (root.is-en ? "\{root.mon.brand} · \{root.mon.resolution} · Built-in WMI" : "\{root.mon.brand} · \{root.mon.resolution} · WMI Integrato")
+                                : (root.is-en ? "\{root.mon.brand} · \{root.mon.resolution} · Read-Only" : "\{root.mon.brand} · \{root.mon.resolution} · Solo Lettura"));
+                        color: #9da5b4;
+                        font-size: 11.5px;
+                    }
                 }
             }
         }
@@ -1005,8 +1077,8 @@ component WindowsGlyph inherits Rectangle {
 export component AppWindow inherits Window {
     title: "Monitor Manager";
     no-frame: true;
-    preferred-width: 1220px;
-    preferred-height: 760px;
+    preferred-width: 1240px;
+    preferred-height: 796px;
     min-width: 960px;
     min-height: 580px;
     background: #171a21;
@@ -1135,6 +1207,9 @@ export component AppWindow inherits Window {
             uniform-brightness: false,
             uniform-brightness-sup: false,
             input-options: [],
+            bright-preset-1: 100,
+            bright-preset-2: 65,
+            bright-preset-3: 35,
         }
     ];
     in-out property <int> selected-monitor-index: 0;
@@ -1194,18 +1269,12 @@ export component AppWindow inherits Window {
     in-out property <bool> close-to-tray: true;
     in-out property <bool> start-with-windows: false;
     in-out property <bool> auto-check-updates: true;
-
-    // Personalizzazione Mini-Menu System Tray
-    in-out property <string> tray-left-click-action: "popup";
-    in-out property <bool> tray-show-brightness: true;
-    in-out property <bool> tray-show-night-light: true;
-    in-out property <bool> tray-show-quick-presets: true;
-    in-out property <bool> tray-show-crosshair: true;
-    in-out property <bool> tray-show-hdr: false;
-    in-out property <bool> tray-show-volume: false;
+    in-out property <int> bright-preset-1: 100;
+    in-out property <int> bright-preset-2: 65;
+    in-out property <int> bright-preset-3: 35;
 
     // Stato Auto-Updater GitHub
-    in-out property <string> app-version: "1.30";
+    in-out property <string> app-version: "2.00";
     in-out property <string> update-status-text: "Monitor Manager v\{root.app-version} (Universal Monitor Suite, ASUS TUF/ROG, AOC G-Menu & Native Laptop)";
     in-out property <bool> update-available: false;
     in-out property <string> latest-version: "1.30";
@@ -1259,8 +1328,30 @@ export component AppWindow inherits Window {
     in-out property <string> confirm-vcp-title: "";
     in-out property <string> confirm-vcp-desc: "";
 
+    // Stato HUD Overlay Prestazioni (stile NVIDIA) & Daemon Zero-Impatto
+    in-out property <bool> daemon-connected: false;
+    in-out property <int> daemon-pid: 0;
+    in-out property <bool> perf-overlay-enabled: false;
+    in-out property <string> perf-overlay-layout: "horizontal";
+    in-out property <string> perf-overlay-position: "top_right";
+    in-out property <int> perf-overlay-offset-x: 16;
+    in-out property <int> perf-overlay-offset-y: 16;
+    in-out property <int> perf-overlay-opacity: 78;
+    in-out property <int> perf-overlay-scale: 100;
+    in-out property <int> perf-overlay-refresh-ms: 1000;
+    in-out property <string> perf-overlay-accent-color: "nvidia_green";
+    in-out property <bool> perf-overlay-show-fps: true;
+    in-out property <bool> perf-overlay-show-cpu-usage: true;
+    in-out property <bool> perf-overlay-show-cpu-temp: false;
+    in-out property <bool> perf-overlay-show-gpu-usage: true;
+    in-out property <bool> perf-overlay-show-gpu-temp: true;
+    in-out property <bool> perf-overlay-show-gpu-vram: true;
+    in-out property <bool> perf-overlay-show-ram: true;
+
     // --- Callbacks verso Rust ---
+    callback perf-overlay-changed();
     callback set-vcp(int /* monitor_id */, int /* vcp_code */, int /* value */);
+    callback set-monitor-brightness-presets(int /* monitor_id */, int /* p1 */, int /* p2 */, int /* p3 */);
     callback apply-preset(int /* monitor_id */, int /* lum */, int /* con */);
     callback reset-rgb(int /* monitor_id */);
     callback rescan-monitors();
@@ -1334,9 +1425,10 @@ export component AppWindow inherits Window {
     callback set-display-mode(int, int, int, int);
     callback set-orientation(int, int);
     callback set-windows-night-light(bool, int);
+    in-out property <string> win-display-topology: "extend";
+    callback set-display-topology(string);
     callback set-dpi-scale(int, int);
     callback set-asus-panel-overdrive(bool);
-    callback preview-tray-popup();
 
     // --- Palette Colori Reattive ---
     property <bool> is-en: root.lang == "en";
@@ -1405,36 +1497,18 @@ export component AppWindow inherits Window {
             aoc-dsub-avail: false, aoc-usb-charge-sup: false, aoc-light-fx-sup: false,
             dpi-scale-pct: 100, available-dpi-scales: [100, 125, 150, 175],
             uniform-brightness: false, uniform-brightness-sup: false, input-options: [],
+            bright-preset-1: 100, bright-preset-2: 65, bright-preset-3: 35,
         };
 
     public function normalize-view-for-selected-monitor() {
-        if ((root.active-view == "aoc_gamemode"
+        if (root.active-view == "aoc_gamemode"
             || root.active-view == "aoc_lowblue" || root.active-view == "aoc_eco"
-            || root.active-view == "aoc_display") && !root.current-monitor.is-aoc) {
-            if (root.current-monitor.is-asus) {
-                root.active-view = "gamevisual";
-            } else if (root.current-monitor.is-internal-wmi) {
-                root.active-view = "native_display";
-            } else {
-                root.active-view = "dashboard";
-            }
-        } else if (root.active-view == "advanced"
-            && !(root.current-monitor.sharpness-sup || root.current-monitor.saturation-sup
-                || root.current-monitor.rgb-sup || root.current-monitor.color-temp-sup
-                || root.current-monitor.discovered-vcps.length > 0
-                || root.current-monitor.is-asus || root.current-monitor.is-aoc
-                || root.current-monitor.sw-lut-enabled)) {
+            || root.active-view == "aoc_display"
+            || root.active-view == "native_display" || root.active-view == "gamevisual") {
             root.active-view = "dashboard";
-        } else if ((root.active-view == "gamevisual" || root.active-view == "gameplus") && !root.current-monitor.is-asus) {
-            if (root.current-monitor.is-aoc) {
-                root.active-view = "aoc_gamemode";
-            } else if (root.current-monitor.is-internal-wmi) {
-                root.active-view = "native_display";
-            } else {
-                root.active-view = "dashboard";
-            }
-        } else if (root.active-view == "native_display" && !root.current-monitor.is-internal-wmi && (root.current-monitor.is-aoc || root.current-monitor.is-asus)) {
-            root.active-view = root.current-monitor.is-aoc ? "aoc_gamemode" : "gamevisual";
+        }
+        if (root.active-view == "gameplus" && !root.current-monitor.is-asus) {
+            root.active-view = "dashboard";
         }
     }
 
@@ -1499,10 +1573,10 @@ export component AppWindow inherits Window {
                             spacing: 10px;
                             alignment: start;
 
-                            // Icona monitor vettoriale fedele al mockup (schermo + piedistallo)
+                            // Icona monitor vettoriale bianca
                             Rectangle {
-                                width: 22px;
-                                height: 22px;
+                                width: 24px;
+                                height: 24px;
                                 y: (parent.height - self.height) / 2;
                                 background: transparent;
 
@@ -1510,50 +1584,50 @@ export component AppWindow inherits Window {
                                 Rectangle {
                                     x: 1px;
                                     y: 1px;
-                                    width: 20px;
-                                    height: 14px;
+                                    width: 22px;
+                                    height: 15px;
                                     border-radius: 3px;
-                                    border-width: 1.5px;
-                                    border-color: #4aa3df;
-                                    background: #151b26;
+                                    border-width: 1.8px;
+                                    border-color: #ffffff;
+                                    background: #1a202c;
 
                                     // Display interno attivo
                                     Rectangle {
-                                        x: 2px;
-                                        y: 2px;
-                                        width: 13px;
-                                        height: 7px;
+                                        x: 2.5px;
+                                        y: 2.5px;
+                                        width: 14px;
+                                        height: 7.5px;
                                         border-radius: 1px;
-                                        background: @linear-gradient(135deg, #3ea8ff 0%, #1565c0 100%);
+                                        background: #ffffff40;
                                     }
                                 }
 
                                 // Gambo piedistallo
                                 Rectangle {
-                                    x: 9.5px;
-                                    y: 15px;
+                                    x: 10.5px;
+                                    y: 16px;
                                     width: 3px;
-                                    height: 3px;
-                                    background: #4aa3df;
+                                    height: 3.5px;
+                                    background: #ffffff;
                                 }
 
                                 // Base piedistallo
                                 Rectangle {
-                                    x: 5px;
-                                    y: 18px;
-                                    width: 12px;
+                                    x: 5.5px;
+                                    y: 19.5px;
+                                    width: 13px;
                                     height: 2px;
                                     border-radius: 1px;
-                                    background: #4aa3df;
+                                    background: #ffffff;
                                 }
                             }
 
-                            // Titolo tipografico pulito (senza badge ingombranti)
+                            // Titolo tipografico pulito ingrandito
                             Text {
                                 text: "Monitor Manager";
                                 color: #ffffff;
-                                font-size: 15px;
-                                font-weight: 700;
+                                font-size: 17.5px;
+                                font-weight: 800;
                                 vertical-alignment: center;
                             }
                         }
@@ -1605,9 +1679,9 @@ export component AppWindow inherits Window {
                                 icon-color: root.active-view == "home" ? root.accent-main : #9da5b4;
                             }
                             Text {
-                                text: root.is-en ? "Home · Overview" : "Home · Panoramica";
+                                text: "Home";
                                 color: root.active-view == "home" ? #ffffff : #c3c9d5;
-                                font-size: 13px;
+                                font-size: 14.5px;
                                 font-weight: root.active-view == "home" ? 700 : 500;
                                 vertical-alignment: center;
                             }
@@ -1645,12 +1719,9 @@ export component AppWindow inherits Window {
                                     && root.active-view != "settings"
                                     && root.active-view != "reorder"
                                     && root.active-view != "hotkeys"
-                            && root.active-view != "windows";
-                                property <bool> has-advanced: mon.sharpness-sup || mon.saturation-sup
-                                    || mon.rgb-sup || mon.color-temp-sup
-                                    || mon.discovered-vcps.length > 0
-                                    || mon.is-asus || mon.is-aoc || mon.sw-lut-enabled;
-                                property <int> sub-item-count: 1 + (mon.is-aoc ? 1 : (mon.is-asus ? 1 : 0)) + (has-advanced ? 1 : 0);
+                                    && root.active-view != "perf_overlay"
+                                    && root.active-view != "windows";
+                                property <int> sub-item-count: 2 + (mon.is-asus ? 1 : 0);
                                 property <length> sub-item-h: root.is-compact ? 32px : 36px;
 
                                 mon-card := Rectangle {
@@ -1664,15 +1735,9 @@ export component AppWindow inherits Window {
                                         mouse-cursor: pointer;
                                         clicked => {
                                             root.revert-all-pending();
-                                            let same = root.selected-monitor-index == idx;
                                             root.selected-monitor-index = idx;
                                             root.sync-current-values();
-                                            if (same && root.active-view != "dashboard") {
-                                                root.active-view = "dashboard";
-                                            } else if (root.active-view == "home" || root.active-view == "settings" || root.active-view == "reorder" || root.active-view == "hotkeys" || root.active-view == "windows") {
-                                                root.active-view = "dashboard";
-                                            }
-                                            root.normalize-view-for-selected-monitor();
+                                            root.active-view = "dashboard";
                                         }
                                     }
 
@@ -1711,7 +1776,7 @@ export component AppWindow inherits Window {
                                                     horizontal-stretch: 1;
                                                     text: mon.name;
                                                     color: mon-entry.is-mon-active ? #ffffff : #c3c9d5;
-                                                    font-size: 12.5px;
+                                                    font-size: 13.5px;
                                                     font-weight: mon-entry.is-mon-active ? 600 : 500;
                                                     overflow: elide;
                                                     vertical-alignment: center;
@@ -1791,8 +1856,8 @@ export component AppWindow inherits Window {
                                             }
                                         }
 
-                                        // Sotto-voce specifica ASUS: solo GamePlus (GameVisual è integrato nella Dashboard)
-                                        if !mon.is-aoc && mon.is-asus : Rectangle {
+                                        // Sotto-voce: GamePlus (solo monitor ASUS)
+                                        if mon.is-asus : Rectangle {
                                             height: root.is-compact ? 32px : 36px;
                                             border-radius: 7px;
                                             background: root.active-view == "gameplus" ? root.accent-main.with-alpha(0.20) : (gp-sub-ta.has-hover ? #282d38 : #21252e);
@@ -1832,50 +1897,8 @@ export component AppWindow inherits Window {
                                             }
                                         }
 
-                                        // Sotto-voce specifica AOC: solo Profili & Display (Game Mode / Low Blue / Eco sono nella Dashboard)
-                                        if mon.is-aoc : Rectangle {
-                                            height: root.is-compact ? 32px : 36px;
-                                            border-radius: 7px;
-                                            background: root.active-view == "aoc_display" ? root.accent-main.with-alpha(0.20) : (aoc-sub-ta.has-hover ? #282d38 : #21252e);
-                                            border-width: 1px;
-                                            border-color: root.active-view == "aoc_display" ? root.accent-main : (aoc-sub-ta.has-hover ? root.accent-main.with-alpha(0.3) : #2d323e);
-
-                                            animate background, border-color {
-                                                duration: SpringTheme.animations-enabled ? 160ms : 0ms;
-                                                easing: cubic-bezier(0.34, 1.4, 0.64, 1);
-                                            }
-
-                                            HorizontalLayout {
-                                                padding-left: 12px;
-                                                padding-right: 12px;
-                                                spacing: 10px;
-                                                alignment: start;
-
-                                                Rectangle {
-                                                    width: 22px; height: 18px; y: (parent.height - self.height) / 2; border-radius: 4px;
-                                                    background: root.active-view == "aoc_display" ? root.accent-main.with-alpha(0.24) : #2a303d;
-                                                    Text { text: "DP"; color: root.active-view == "aoc_display" ? root.accent-main : #9da5b4; font-size: 9px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
-                                                }
-                                                Text {
-                                                    text: root.is-en ? "Profiles & Display" : "Profili & Display";
-                                                    color: root.active-view == "aoc_display" ? #ffffff : #c3c9d5;
-                                                    font-size: 13.5px;
-                                                    font-weight: root.active-view == "aoc_display" ? 600 : 500;
-                                                    vertical-alignment: center;
-                                                }
-                                            }
-
-                                            aoc-sub-ta := TouchArea {
-                                                mouse-cursor: pointer;
-                                                clicked => {
-                                                    root.revert-all-pending();
-                                                    root.active-view = "aoc_display";
-                                                }
-                                            }
-                                        }
-
-                                        // Sotto-voce: Impostazioni avanzate dedicate per monitor (solo se presenti)
-                                        if mon-entry.has-advanced : Rectangle {
+                                        // Sotto-voce: Impostazioni avanzate dedicate per monitor
+                                        Rectangle {
                                             height: root.is-compact ? 32px : 36px;
                                             border-radius: 7px;
                                             background: root.active-view == "advanced" ? root.accent-main.with-alpha(0.20) : (adv-sub-ta.has-hover ? #282d38 : #21252e);
@@ -1900,7 +1923,7 @@ export component AppWindow inherits Window {
                                                 Text {
                                                     text: root.is-en ? "Advanced Settings" : "Impostazioni avanzate";
                                                     color: root.active-view == "advanced" ? #ffffff : #c3c9d5;
-                                                    font-size: 13px;
+                                                    font-size: 13.5px;
                                                     font-weight: root.active-view == "advanced" ? 600 : 500;
                                                     vertical-alignment: center;
                                                     overflow: elide;
@@ -1993,7 +2016,7 @@ export component AppWindow inherits Window {
                                     Text {
                                         text: "Windows";
                                         color: root.active-view == "windows" ? #ffffff : #c3c9d5;
-                                        font-size: 14px;
+                                        font-size: 14.5px;
                                         font-weight: root.active-view == "windows" ? 600 : 500;
                                         vertical-alignment: center;
                                     }
@@ -2045,41 +2068,41 @@ export component AppWindow inherits Window {
                                     Text {
                                         text: root.is-en ? "Hotkeys" : "Tasti Rapidi";
                                         color: root.active-view == "hotkeys" ? #ffffff : #c3c9d5;
-                                        font-size: 14px;
+                                        font-size: 14.5px;
                                         font-weight: root.active-view == "hotkeys" ? 600 : 500;
                                         vertical-alignment: center;
                                     }
                                 }
                             }
 
-                            // Voce rapida: Ordina Monitor (Gestione Ordine)
+                            // Voce globale: HUD Overlay Prestazioni (NVIDIA-style)
                             Rectangle {
-                                height: 38px;
+                                height: 42px;
                                 border-radius: 8px;
-                                background: root.active-view == "reorder" ? #2f3441 : (reorder-ta.has-hover ? #242833 : transparent);
-                                border-width: root.active-view == "reorder" ? 1px : (reorder-ta.has-hover ? 1px : 0px);
-                                border-color: root.active-view == "reorder" ? root.accent-main : (reorder-ta.has-hover ? root.accent-main.with-alpha(0.3) : transparent);
+                                background: root.active-view == "perf_overlay" ? #2f3441 : (perf-ov-ta.has-hover ? #242833 : transparent);
+                                border-width: root.active-view == "perf_overlay" ? 1px : (perf-ov-ta.has-hover ? 1px : 0px);
+                                border-color: root.active-view == "perf_overlay" ? root.accent-main : (perf-ov-ta.has-hover ? root.accent-main.with-alpha(0.3) : transparent);
 
                                 animate background, border-color {
                                     duration: SpringTheme.animations-enabled ? 180ms : 0ms;
                                     easing: cubic-bezier(0.34, 1.4, 0.64, 1);
                                 }
 
-                                reorder-ta := TouchArea {
+                                perf-ov-ta := TouchArea {
                                     width: 100%;
                                     height: 100%;
                                     mouse-cursor: pointer;
                                     clicked => {
                                         root.revert-all-pending();
-                                        root.active-view = "reorder";
+                                        root.active-view = "perf_overlay";
                                     }
                                 }
 
-                                if root.active-view == "reorder" : Rectangle {
+                                if root.active-view == "perf_overlay" : Rectangle {
                                     x: 0px;
-                                    y: 9px;
+                                    y: 10px;
                                     width: 3px;
-                                    height: 20px;
+                                    height: 22px;
                                     border-radius: 1.5px;
                                     background: root.accent-main;
                                 }
@@ -2087,18 +2110,18 @@ export component AppWindow inherits Window {
                                 HorizontalLayout {
                                     padding-left: 12px;
                                     padding-right: 12px;
-                                    spacing: 10px;
+                                    spacing: 11px;
                                     alignment: start;
 
-                                    ReorderGlyph {
+                                    OverlayGlyph {
                                         y: (parent.height - self.height) / 2;
-                                        icon-color: root.active-view == "reorder" ? root.accent-main : #9da5b4;
+                                        icon-color: root.active-view == "perf_overlay" ? root.accent-main : #9da5b4;
                                     }
                                     Text {
-                                        text: root.is-en ? "Reorder Displays" : "Ordina Monitor";
-                                        color: root.active-view == "reorder" ? #ffffff : #c3c9d5;
-                                        font-size: 12.5px;
-                                        font-weight: root.active-view == "reorder" ? 600 : 500;
+                                        text: root.is-en ? "HUD Overlay" : "HUD Overlay";
+                                        color: root.active-view == "perf_overlay" ? #ffffff : #c3c9d5;
+                                        font-size: 14.5px;
+                                        font-weight: root.active-view == "perf_overlay" ? 600 : 500;
                                         vertical-alignment: center;
                                     }
                                 }
@@ -2112,53 +2135,108 @@ export component AppWindow inherits Window {
                         background: #323744;
                     }
 
-                    // --- MENU INFERIORE (Solo Impostazioni) ---
-                    Rectangle {
-                        height: 40px;
-                        border-radius: 8px;
-                        background: root.active-view == "settings" ? #313643 : (settings-ta.has-hover ? #252a36 : transparent);
-                        border-width: root.active-view == "settings" ? 1px : (settings-ta.has-hover ? 1px : 0px);
-                        border-color: root.active-view == "settings" ? root.accent-main.with-alpha(0.5) : (settings-ta.has-hover ? root.accent-main.with-alpha(0.3) : transparent);
+                    // --- MENU INFERIORE (Ordina Monitor + Impostazioni) ---
+                    VerticalLayout {
+                        spacing: 4px;
 
-                        animate background, border-color {
-                            duration: SpringTheme.animations-enabled ? 180ms : 0ms;
-                            easing: cubic-bezier(0.34, 1.4, 0.64, 1);
-                        }
+                        Rectangle {
+                            height: 40px;
+                            border-radius: 8px;
+                            background: root.active-view == "reorder" ? #2f3441 : (reorder-ta.has-hover ? #242833 : transparent);
+                            border-width: root.active-view == "reorder" ? 1px : (reorder-ta.has-hover ? 1px : 0px);
+                            border-color: root.active-view == "reorder" ? root.accent-main : (reorder-ta.has-hover ? root.accent-main.with-alpha(0.3) : transparent);
 
-                        settings-ta := TouchArea {
-                            width: 100%;
-                            height: 100%;
-                            mouse-cursor: pointer;
-                            clicked => {
-                                root.revert-all-pending();
-                                root.active-view = "settings";
+                            animate background, border-color {
+                                duration: SpringTheme.animations-enabled ? 180ms : 0ms;
+                                easing: cubic-bezier(0.34, 1.4, 0.64, 1);
+                            }
+
+                            reorder-ta := TouchArea {
+                                width: 100%;
+                                height: 100%;
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.revert-all-pending();
+                                    root.active-view = "reorder";
+                                }
+                            }
+
+                            if root.active-view == "reorder" : Rectangle {
+                                x: 0px;
+                                y: 10px;
+                                width: 3px;
+                                height: 20px;
+                                border-radius: 1.5px;
+                                background: root.accent-main;
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 10px;
+                                alignment: start;
+
+                                ReorderGlyph {
+                                    y: (parent.height - self.height) / 2;
+                                    icon-color: root.active-view == "reorder" ? root.accent-main : #9da5b4;
+                                }
+                                Text {
+                                    text: root.is-en ? "Reorder Displays" : "Ordina Monitor";
+                                    color: root.active-view == "reorder" ? #ffffff : #c3c9d5;
+                                    font-size: 14px;
+                                    font-weight: root.active-view == "reorder" ? 600 : 500;
+                                    vertical-alignment: center;
+                                }
                             }
                         }
 
-                        if root.active-view == "settings" : Rectangle {
-                            x: 0px;
-                            y: 10px;
-                            width: 3px;
-                            height: 20px;
-                            border-radius: 1.5px;
-                            background: root.accent-main;
-                        }
+                        Rectangle {
+                            height: 40px;
+                            border-radius: 8px;
+                            background: root.active-view == "settings" ? #313643 : (settings-ta.has-hover ? #252a36 : transparent);
+                            border-width: root.active-view == "settings" ? 1px : (settings-ta.has-hover ? 1px : 0px);
+                            border-color: root.active-view == "settings" ? root.accent-main.with-alpha(0.5) : (settings-ta.has-hover ? root.accent-main.with-alpha(0.3) : transparent);
 
-                        HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            spacing: 10px;
-                            alignment: start;
-                            SettingsGlyph {
-                                y: (parent.height - self.height) / 2;
-                                icon-color: root.active-view == "settings" ? root.accent-main : #9da5b4;
+                            animate background, border-color {
+                                duration: SpringTheme.animations-enabled ? 180ms : 0ms;
+                                easing: cubic-bezier(0.34, 1.4, 0.64, 1);
                             }
-                            Text {
-                                text: root.is-en ? "Settings" : "Impostazioni";
-                                color: root.active-view == "settings" ? #ffffff : #c3c9d5;
-                                font-size: 13px;
-                                font-weight: root.active-view == "settings" ? 600 : 500;
-                                vertical-alignment: center;
+
+                            settings-ta := TouchArea {
+                                width: 100%;
+                                height: 100%;
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.revert-all-pending();
+                                    root.active-view = "settings";
+                                }
+                            }
+
+                            if root.active-view == "settings" : Rectangle {
+                                x: 0px;
+                                y: 10px;
+                                width: 3px;
+                                height: 20px;
+                                border-radius: 1.5px;
+                                background: root.accent-main;
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 10px;
+                                alignment: start;
+                                SettingsGlyph {
+                                    y: (parent.height - self.height) / 2;
+                                    icon-color: root.active-view == "settings" ? root.accent-main : #9da5b4;
+                                }
+                                Text {
+                                    text: root.is-en ? "Settings" : "Impostazioni";
+                                    color: root.active-view == "settings" ? #ffffff : #c3c9d5;
+                                    font-size: 14px;
+                                    font-weight: root.active-view == "settings" ? 600 : 500;
+                                    vertical-alignment: center;
+                                }
                             }
                         }
                     }
@@ -2250,6 +2328,69 @@ export component AppWindow inherits Window {
                                 }
                             }
 
+                            // Toggle "Sincronizza schermi" affiancato ai tasti finestra (base allineata a y=34px)
+                            Rectangle {
+                                height: 30px;
+                                y: 4px;
+                                horizontal-stretch: 0;
+                                border-radius: 8px;
+                                background: sync-hdr-ta.has-hover ? #232833 : #1b1f27;
+                                border-width: 1px;
+                                border-color: root.sync-monitors ? root.accent-main.with-alpha(0.6) : #2c3240;
+
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 10px;
+                                    spacing: 10px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: root.is-en ? "Sync Displays" : "Sincronizza schermi";
+                                        color: root.sync-monitors ? #ffffff : #b8c0cf;
+                                        font-size: 12.5px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+
+                                    Rectangle {
+                                        width: 36px;
+                                        height: 20px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 10px;
+                                        background: root.sync-monitors ? root.accent-main : #2e3442;
+                                        border-width: 1px;
+                                        border-color: root.sync-monitors ? root.accent-main : #3f4758;
+
+                                        Rectangle {
+                                            width: 14px;
+                                            height: 14px;
+                                            border-radius: 7px;
+                                            y: 3px;
+                                            x: root.sync-monitors ? 19px : 3px;
+                                            background: #ffffff;
+                                            animate x {
+                                                duration: SpringTheme.animations-enabled ? 140ms : 0ms;
+                                                easing: ease-out;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                sync-hdr-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.sync-monitors = !root.sync-monitors;
+                                        root.save-settings();
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                width: 8px;
+                                horizontal-stretch: 0;
+                                background: transparent;
+                            }
+
                             // Blocco Tasti Finestra integrato a filo nell'angolo in alto a destra (solo Riduci e Chiudi)
                             Rectangle {
                                 width: 82px;
@@ -2337,7 +2478,7 @@ export component AppWindow inherits Window {
                                     padding-left: 22px;
                                     padding-right: 22px;
                                     padding-top: root.is-compact ? 10px : 14px;
-                                    padding-bottom: 24px;
+                                    padding-bottom: 16px;
                                     spacing: root.is-compact ? 12px : 16px;
                                     alignment: start;
 
@@ -2347,63 +2488,8 @@ export component AppWindow inherits Window {
                             if root.active-view == "home" : VerticalLayout {
                                 spacing: 16px;
 
-                                // Header Sezione Home
-                                Rectangle {
-                                    min-height: 58px;
-                                    border-radius: 12px;
-                                    background: #21252e;
-                                    border-width: 1px;
-                                    border-color: #2d323e;
-
-                                    HorizontalLayout {
-                                        padding-left: 20px;
-                                        padding-right: 20px;
-                                        padding-top: 10px;
-                                        padding-bottom: 10px;
-                                        spacing: 12px;
-                                        alignment: space-between;
-
-                                        VerticalLayout {
-                                            horizontal-stretch: 1;
-                                            alignment: center;
-                                            spacing: 3px;
-                                            Text {
-                                                text: root.is-en ? "Displays Overview · Quick Controls" : "Panoramica Display · Controlli Rapidi";
-                                                color: #ffffff;
-                                                font-size: 16px;
-                                                font-weight: 700;
-                                                wrap: word-wrap;
-                                            }
-                                            Text {
-                                                text: root.is-en
-                                                    ? "Adjust brightness & contrast instantly across desktop DDC/CI and laptop WMI screens."
-                                                    : "Regola al volo luminosità e contrasto di monitor DDC/CI esterni e schermi laptop WMI.";
-                                                color: #9da5b4;
-                                                font-size: 11px;
-                                                wrap: word-wrap;
-                                            }
-                                        }
-
-                                        VerticalLayout {
-                                            alignment: center;
-                                            TitaniumChip {
-                                                text: root.sync-monitors
-                                                    ? (root.is-en ? "Sync Active" : "Sync Attivo")
-                                                    : (root.is-en ? "Sync All" : "Sincronizza Tutti");
-                                                active: root.sync-monitors;
-                                                accent: root.accent-main;
-                                                glow-style: root.glow-style;
-                                                clicked => {
-                                                    root.sync-monitors = !root.sync-monitors;
-                                                    root.save-settings();
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
                                 // Griglia adattiva a coppie (2 colonne per riga, zero overflow con 1..10 schermi)
-                                VerticalLayout {
+                                home-grid := VerticalLayout {
                                     spacing: 0px;
 
                                     for row-idx in [0, 1, 2, 3, 4] : VerticalLayout {
@@ -2411,9 +2497,10 @@ export component AppWindow inherits Window {
 
                                         if (row-idx * 2) < root.monitors.length : HorizontalLayout {
                                             spacing: 14px;
+                                            alignment: start;
 
                                             HomeMonitorCard {
-                                                horizontal-stretch: 1;
+                                                width: Math.max(220px, (home-grid.width - 14px) / 2);
                                                 mon: root.monitors[row-idx * 2];
                                                 mon-index: row-idx * 2;
                                                 accent-main: root.accent-main;
@@ -2421,6 +2508,9 @@ export component AppWindow inherits Window {
                                                 glow-style: root.glow-style;
                                                 is-en: root.is-en;
                                                 hide-unsupported: root.hide-unsupported;
+                                                preset-1: root.monitors[row-idx * 2].bright-preset-1;
+                                                preset-2: root.monitors[row-idx * 2].bright-preset-2;
+                                                preset-3: root.monitors[row-idx * 2].bright-preset-3;
                                                 set-vcp(id, code, val) => { root.set-vcp(id, code, val); }
                                                 open-details(idx) => {
                                                     root.selected-monitor-index = idx;
@@ -2430,7 +2520,7 @@ export component AppWindow inherits Window {
                                             }
 
                                             if (row-idx * 2 + 1) < root.monitors.length : HomeMonitorCard {
-                                                horizontal-stretch: 1;
+                                                width: Math.max(220px, (home-grid.width - 14px) / 2);
                                                 mon: root.monitors[row-idx * 2 + 1];
                                                 mon-index: row-idx * 2 + 1;
                                                 accent-main: root.accent-main;
@@ -2438,17 +2528,15 @@ export component AppWindow inherits Window {
                                                 glow-style: root.glow-style;
                                                 is-en: root.is-en;
                                                 hide-unsupported: root.hide-unsupported;
+                                                preset-1: root.monitors[row-idx * 2 + 1].bright-preset-1;
+                                                preset-2: root.monitors[row-idx * 2 + 1].bright-preset-2;
+                                                preset-3: root.monitors[row-idx * 2 + 1].bright-preset-3;
                                                 set-vcp(id, code, val) => { root.set-vcp(id, code, val); }
                                                 open-details(idx) => {
                                                     root.selected-monitor-index = idx;
                                                     root.sync-current-values();
                                                     root.active-view = "dashboard";
                                                 }
-                                            }
-
-                                            if root.monitors.length > 1 && (row-idx * 2 + 1) >= root.monitors.length : Rectangle {
-                                                horizontal-stretch: 1;
-                                                background: transparent;
                                             }
                                         }
                                     }
@@ -2500,7 +2588,15 @@ export component AppWindow inherits Window {
                                 asus-panel-od-en: root.asus-panel-od-en;
                                 current-brightness: root.current-brightness;
                                 current-contrast: root.current-contrast;
+                                current-saturation: root.current-saturation;
                                 current-volume: root.current-volume;
+                                current-red-gain: root.current-red-gain;
+                                current-green-gain: root.current-green-gain;
+                                current-blue-gain: root.current-blue-gain;
+                                preset-1: root.current-monitor.bright-preset-1;
+                                preset-2: root.current-monitor.bright-preset-2;
+                                preset-3: root.current-monitor.bright-preset-3;
+                                save-brightness-presets(id, p1, p2, p3) => { root.set-monitor-brightness-presets(id, p1, p2, p3); }
                                 set-vcp(id, code, val) => { root.set-vcp(id, code, val); }
                                 set-vcp-preview(id, code, val) => { root.set-vcp-preview(id, code, val); }
                                 set-hdr(id, en) => { root.set-hdr-enabled(id, en); }
@@ -2510,6 +2606,8 @@ export component AppWindow inherits Window {
                                 set-asus-panel-overdrive(en) => { root.set-asus-panel-overdrive(en); }
                                 rescan-monitors => { root.rescan-monitors(); }
                                 apply-preset(id, lum, con) => { root.apply-preset(id, lum, con); }
+                                reset-rgb(id) => { root.reset-rgb(id); }
+                                set-gamevisual-setting(id, k, v) => { root.set-gamevisual-setting(id, k, v); }
                                 select-gamevisual-mode(id, m) => { root.select-gamevisual-mode(id, m); }
                                 reset-gamevisual-mode(id) => { root.reset-gamevisual-mode(id); }
                                 toggle-compare(id) => { root.toggle-compare(id); }
@@ -2749,39 +2847,47 @@ export component AppWindow inherits Window {
                             if root.active-view == "reorder" : VerticalLayout {
                                 spacing: 14px;
 
-                                Rectangle {
-                                    min-height: 58px;
-                                    border-radius: 12px;
-                                    background: #21252e;
-                                    border-width: 1px;
-                                    border-color: #2d323e;
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    spacing: 12px;
 
-                                    HorizontalLayout {
-                                        padding-left: 20px;
-                                        padding-right: 20px;
-                                        padding-top: 10px;
-                                        padding-bottom: 10px;
-                                        alignment: space-between;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 4px;
+                                        Text {
+                                            text: root.is-en ? "Reorder Displays" : "Ordina Monitor";
+                                            color: #ffffff;
+                                            font-size: 22px;
+                                            font-weight: 800;
+                                        }
+                                        Text {
+                                            text: root.is-en
+                                                ? "Drag any display card up or down to set its priority in the sidebar and Home."
+                                                : "Trascina una card su o giù per aggiornare subito la priorità in sidebar e Home.";
+                                            color: #9da5b4;
+                                            font-size: 13px;
+                                            wrap: word-wrap;
+                                        }
+                                    }
 
-                                        VerticalLayout {
-                                            horizontal-stretch: 1;
-                                            alignment: center;
-                                            spacing: 3px;
-                                            Text {
-                                                text: root.is-en ? "Displays Order · Priority Setup" : "Ordinamento & Priorità Monitor";
-                                                color: #ffffff;
-                                                font-size: 16px;
-                                                font-weight: 700;
-                                                wrap: word-wrap;
-                                            }
-                                            Text {
-                                                text: root.is-en
-                                                    ? "Press and drag any display card up or down to set priority across the sidebar and Home."
-                                                    : "Tieni premuta una card display e trascinala su o giù per aggiornare subito sidebar e Home.";
-                                                color: #9da5b4;
-                                                font-size: 11px;
-                                                wrap: word-wrap;
-                                            }
+                                    Rectangle {
+                                        width: 34px;
+                                        height: 34px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 8px;
+                                        background: reorder-refresh-ta.has-hover ? #2a303d : #21252e;
+                                        border-width: 1px;
+                                        border-color: reorder-refresh-ta.has-hover ? root.accent-main.with-alpha(0.55) : #343a49;
+
+                                        RefreshGlyph {
+                                            x: (parent.width - self.width) / 2;
+                                            y: (parent.height - self.height) / 2;
+                                            icon-color: reorder-refresh-ta.has-hover ? root.accent-main : #c5cbd6;
+                                        }
+
+                                        reorder-refresh-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.rescan-monitors(); }
                                         }
                                     }
                                 }
@@ -3072,25 +3178,8 @@ export component AppWindow inherits Window {
                             }
 
                             // ========================================================
-                            // VISTE DISPLAYWIDGET CENTER SUITE (ASUS TUF GAMING PARITY)
+                            // VISTE DISPLAYWIDGET CENTER SUITE
                             // ========================================================
-                            if root.active-view == "gamevisual" : GameVisualView {
-                                mon: root.current-monitor;
-                                is-it: !root.is-en;
-                                compare-active: root.compare-active;
-                                power-saving-mode: root.power-saving-mode;
-                                hide-unsupported: root.hide-unsupported;
-                                glow-style: root.glow-style;
-                                is-compact: root.is-compact;
-                                accent: root.accent-main;
-                                select-mode(m) => { root.select-gamevisual-mode(root.current-monitor.id, m); }
-                                reset-mode => { root.reset-gamevisual-mode(root.current-monitor.id); }
-                                toggle-compare => { root.toggle-compare(root.current-monitor.id); }
-                                import-profile => { root.import-display-profile(root.current-monitor.id); }
-                                export-profile => { root.export-display-profile(root.current-monitor.id); }
-                                set-setting(k, v) => { root.set-gamevisual-setting(root.current-monitor.id, k, v); }
-                            }
-
                             if root.active-view == "gameplus" : GamePlusView {
                                 mon: root.current-monitor;
                                 is-it: !root.is-en;
@@ -3134,6 +3223,8 @@ export component AppWindow inherits Window {
                                 set-display-mode(id, w, h, hz) => { root.set-display-mode(id, w, h, hz); }
                                 set-orientation(id, deg) => { root.set-orientation(id, deg); }
                                 set-dpi-scale(id, pct) => { root.set-dpi-scale(id, pct); }
+                                display-topology: root.win-display-topology;
+                                set-display-topology(m) => { root.set-display-topology(m); }
                                 refresh-monitors => { root.rescan-monitors(); }
                             }
 
@@ -3147,6 +3238,30 @@ export component AppWindow inherits Window {
                                 toggle-global(en) => { root.toggle-hotkeys-global(en); }
                                 toggle-item(id, en) => { root.toggle-hotkey-item(id, en); }
                                 update-shortcut(id, sc) => { root.update-hotkey-shortcut(id, sc); }
+                            }
+
+                            if root.active-view == "perf_overlay" : PerfOverlayView {
+                                is-en: root.is-en;
+                                accent: root.accent-main;
+                                daemon-connected: root.daemon-connected;
+                                daemon-pid: root.daemon-pid;
+                                enabled <=> root.perf-overlay-enabled;
+                                layout <=> root.perf-overlay-layout;
+                                position <=> root.perf-overlay-position;
+                                offset-x <=> root.perf-overlay-offset-x;
+                                offset-y <=> root.perf-overlay-offset-y;
+                                opacity-pct <=> root.perf-overlay-opacity;
+                                scale-pct <=> root.perf-overlay-scale;
+                                refresh-ms <=> root.perf-overlay-refresh-ms;
+                                accent-color <=> root.perf-overlay-accent-color;
+                                show-fps <=> root.perf-overlay-show-fps;
+                                show-cpu-usage <=> root.perf-overlay-show-cpu-usage;
+                                show-cpu-temp <=> root.perf-overlay-show-cpu-temp;
+                                show-gpu-usage <=> root.perf-overlay-show-gpu-usage;
+                                show-gpu-temp <=> root.perf-overlay-show-gpu-temp;
+                                show-gpu-vram <=> root.perf-overlay-show-gpu-vram;
+                                show-ram <=> root.perf-overlay-show-ram;
+                                changed => { root.perf-overlay-changed(); }
                             }
                                 }
                             }
@@ -3168,10 +3283,24 @@ export component AppWindow inherits Window {
                         current-red-gain: root.current-red-gain;
                         current-green-gain: root.current-green-gain;
                         current-blue-gain: root.current-blue-gain;
+                        asus-panel-od-sup: root.asus-panel-od-sup;
+                        asus-panel-od-en: root.asus-panel-od-en;
                         pending-flags: root.pending-flags;
+                        compare-active: root.compare-active;
+                        power-saving-mode: root.power-saving-mode;
+                        select-gamevisual-mode(id, m) => { root.select-gamevisual-mode(id, m); }
+                        reset-gamevisual-mode(id) => { root.reset-gamevisual-mode(id); }
+                        toggle-compare(id) => { root.toggle-compare(id); }
+                        import-display-profile(id) => { root.import-display-profile(id); }
+                        export-display-profile(id) => { root.export-display-profile(id); }
+                        aoc-set-game-mode(id, m) => { root.aoc-set-game-mode(id, m); }
                         set-vcp-preview(id, code, val) => { root.set-vcp-preview(id, code, val); }
+                        set-hdr(id, en) => { root.set-hdr-enabled(id, en); }
+                        set-asus-panel-overdrive(en) => { root.set-asus-panel-overdrive(en); }
                         set-gamevisual-setting(id, k, v) => { root.set-gamevisual-setting(id, k, v); }
                         aoc-set-setting(id, k, v) => { root.aoc-set-setting(id, k, v); }
+                        aoc-set-eco-mode(id, m) => { root.aoc-set-eco-mode(id, m); }
+                        aoc-set-audio-mute(id, en) => { root.aoc-set-audio-mute(id, en); }
                         aoc-set-dcr(id, en) => { root.aoc-set-dcr(id, en); }
                         set-sw-lut(id, en, g, w, c, r, gr, b) => { root.set-software-lut(id, en, g, w, c, r, gr, b); }
                         reset-sw-lut(id) => { root.reset-software-lut(id); }
@@ -3189,277 +3318,39 @@ export component AppWindow inherits Window {
                     }
 
                     // ========================================================
-                    // VISTA 4: IMPOSTAZIONI (Elenco Unico + Indice Sinistro Sticky)
+                    // VISTA 4: IMPOSTAZIONI (Elenco Unico Ordinato)
                     // ========================================================
-                    if root.active-view == "settings" : settings-root := Rectangle {
+                    if root.active-view == "settings" : settings-sv := ScrollView {
                         vertical-stretch: 1;
-                        background: transparent;
 
-                        property <string> active-sec: "general";
+                        VerticalLayout {
+                            width: Math.max(self.min-width, settings-sv.visible-width);
+                            alignment: start;
 
-                        function update-active-from-scroll() {
-                            let scroll-top = -settings-sv.content-y + 32px;
-                            let max-s = Math.max(0px, settings-sv.content-height - settings-sv.visible-height);
-                            let at-bottom = settings-sv.content-height > settings-sv.visible-height
-                                && (-settings-sv.content-y >= max-s - 10px);
-                            if (at-bottom || scroll-top >= sec-updates.y) {
-                                settings-root.active-sec = "updates";
-                            } else if (scroll-top >= sec-hardware.y) {
-                                settings-root.active-sec = "hardware";
-                            } else if (scroll-top >= sec-appearance.y) {
-                                settings-root.active-sec = "appearance";
-                            } else if (scroll-top >= sec-tray.y) {
-                                settings-root.active-sec = "tray";
-                            } else {
-                                settings-root.active-sec = "general";
-                            }
-                        }
-
-                        function scroll-to-sec(sec-id: string, target-y: length) {
-                            let max-s = Math.max(0px, settings-sv.content-height - settings-sv.visible-height);
-                            settings-sv.content-y = -Math.min(Math.max(0px, target-y), max-s);
-                            settings-root.active-sec = sec-id;
-                        }
-
-                        HorizontalLayout {
-                            padding: root.is-compact ? 16px : 24px;
-                            spacing: root.is-compact ? 14px : 18px;
-                            alignment: stretch;
-
-                            // INDICE VERTICALE SINISTRO FISSO (215px)
-                            Rectangle {
-                                width: 215px;
-                                border-radius: 12px;
-                                background: #21252e;
-                                border-width: 1px;
-                                border-color: #2d323e;
+                            HorizontalLayout {
+                                alignment: center;
 
                                 VerticalLayout {
-                                    padding: 14px;
-                                    spacing: 6px;
+                                    width: Math.min(980px, Math.max(520px, settings-sv.visible-width));
+                                    padding-left: 22px;
+                                    padding-right: 22px;
+                                    padding-top: root.is-compact ? 10px : 14px;
+                                    padding-bottom: 24px;
+                                    spacing: root.is-compact ? 12px : 14px;
                                     alignment: start;
 
-                                    Text {
-                                        text: root.is-en ? "SETTINGS INDEX" : "INDICE IMPOSTAZIONI";
-                                        color: #7c8498;
-                                        font-size: 11px;
-                                        font-weight: 800;
-                                        letter-spacing: 0.8px;
-                                        horizontal-alignment: left;
-                                    }
+                                    // ------------------------------------------------
+                                    // SCHEDA 1: PREFERENZE GENERALI
+                                    // ------------------------------------------------
+                                    sec-general := Rectangle {
+                                        border-radius: 12px;
+                                        background: #21252e;
+                                        border-width: 1px;
+                                        border-color: #2d323e;
 
-                                    Rectangle { height: 6px; }
-
-                                    for tab in [
-                                        { id: "general", it: "Generale", en: "General" },
-                                        { id: "tray", it: "Mini-Menu Tray", en: "Tray Mini-Menu" },
-                                        { id: "appearance", it: "Aspetto", en: "Appearance" },
-                                        { id: "hardware", it: "Monitor & Hardware", en: "Monitor & Hardware" },
-                                        { id: "updates", it: "Aggiornamenti", en: "Updates" },
-                                    ] : Rectangle {
-                                        height: root.is-compact ? 36px : 40px;
-                                        border-radius: 8px;
-                                        background: settings-root.active-sec == tab.id ? root.accent-main.with-alpha(0.18) : (stab-ta.has-hover ? #282e3b : transparent);
-                                        border-width: settings-root.active-sec == tab.id ? 1px : 0px;
-                                        border-color: root.accent-main.with-alpha(0.55);
-
-                                        if settings-root.active-sec == tab.id : Rectangle {
-                                            x: 0px;
-                                            y: 9px;
-                                            width: 3px;
-                                            height: parent.height - 18px;
-                                            border-radius: 1.5px;
-                                            background: root.accent-main;
-                                        }
-
-                                        HorizontalLayout {
-                                            padding-left: 14px;
-                                            padding-right: 12px;
-                                            alignment: start;
-                                            Text {
-                                                text: root.is-en ? tab.en : tab.it;
-                                                color: settings-root.active-sec == tab.id ? #ffffff : #c3c9d5;
-                                                font-size: 14px;
-                                                font-weight: 600;
-                                                vertical-alignment: center;
-                                                overflow: elide;
-                                            }
-                                        }
-
-                                        stab-ta := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => {
-                                                if (tab.id == "general") { settings-root.scroll-to-sec("general", sec-general.y); }
-                                                else if (tab.id == "tray") { settings-root.scroll-to-sec("tray", sec-tray.y); }
-                                                else if (tab.id == "appearance") { settings-root.scroll-to-sec("appearance", sec-appearance.y); }
-                                                else if (tab.id == "hardware") { settings-root.scroll-to-sec("hardware", sec-hardware.y); }
-                                                else if (tab.id == "updates") { settings-root.scroll-to-sec("updates", sec-updates.y); }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // ELENCO UNICO SCORREVOLE A DESTRA
-                            settings-sv := ScrollView {
-                                horizontal-stretch: 1;
-                                scrolled => { settings-root.update-active-from-scroll(); }
-
-                                VerticalLayout {
-                                    padding-right: 8px;
-                                    spacing: root.is-compact ? 14px : 18px;
-                                    alignment: start;
-
-                                // ----------------------------------------------------
-                                // SCHEDA 1: GENERALE
-                                // ----------------------------------------------------
-                                sec-general := Rectangle {
-                                    border-radius: 12px;
-                                    background: #21252e;
-                                    border-width: 1px;
-                                    border-color: #2d323e;
-
-                                    VerticalLayout {
-                                        padding: 20px;
-                                        spacing: 14px;
-
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            alignment: start;
-                                            CategoryBadge {
-                                                accent: root.accent-main;
-                                                kind: "system";
-                                            }
-                                            Text {
-                                                text: root.is-en ? "General Preferences" : "Preferenze Generali";
-                                                color: #ffffff;
-                                                font-size: 15px;
-                                                font-weight: 700;
-                                                vertical-alignment: center;
-                                            }
-                                        }
-
-                                        // Lingua Interfaccia
-                                        HorizontalLayout {
-                                            spacing: 16px;
-                                            VerticalLayout {
-                                                horizontal-stretch: 1;
-                                                spacing: 3px;
-                                                Text {
-                                                    text: root.is-en ? "Interface Language" : "Lingua dell'Interfaccia";
-                                                    color: #eef1f7;
-                                                    font-size: 13px;
-                                                    font-weight: 600;
-                                                }
-                                                Text {
-                                                    text: root.is-en
-                                                        ? "Switch menus, labels, and descriptions between Italian and English."
-                                                        : "Cambia la lingua dei menu, delle etichette e delle descrizioni.";
-                                                    color: #8f98ab;
-                                                    font-size: 11.5px;
-                                                    wrap: word-wrap;
-                                                }
-                                            }
-                                            HorizontalLayout {
-                                                spacing: 8px;
-                                                y: (parent.height - self.height) / 2;
-                                                TitaniumChip {
-                                                    text: "IT · Italiano";
-                                                    active: root.lang == "it";
-                                                    accent: root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    clicked => { root.lang = "it"; root.save-settings(); }
-                                                }
-                                                TitaniumChip {
-                                                    text: "EN · English";
-                                                    active: root.lang == "en";
-                                                    accent: root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    clicked => { root.lang = "en"; root.save-settings(); }
-                                                }
-                                            }
-                                        }
-
-                                        Rectangle { height: 1px; background: #2d323e; }
-
-                                        // Avvio con Windows
-                                        HorizontalLayout {
-                                            spacing: 16px;
-                                            VerticalLayout {
-                                                horizontal-stretch: 1;
-                                                spacing: 3px;
-                                                Text {
-                                                    text: root.is-en ? "Start with Windows" : "Avvio automatico con Windows";
-                                                    color: #eef1f7;
-                                                    font-size: 13px;
-                                                    font-weight: 600;
-                                                }
-                                                Text {
-                                                    text: root.is-en
-                                                        ? "Launch Monitor Manager minimized to the System Tray at Windows sign-in."
-                                                        : "Avvia Monitor Manager in background nella System Tray all'accesso di Windows.";
-                                                    color: #8f98ab;
-                                                    font-size: 11.5px;
-                                                    wrap: word-wrap;
-                                                }
-                                            }
-                                            TitaniumToggle {
-                                                y: (parent.height - self.height) / 2;
-                                                checked: root.start-with-windows;
-                                                accent: root.accent-main;
-                                                toggled(v) => { root.start-with-windows = v; root.save-settings(); }
-                                            }
-                                        }
-
-                                        Rectangle { height: 1px; background: #2d323e; }
-
-                                        // Chiusura nella System Tray
-                                        HorizontalLayout {
-                                            spacing: 16px;
-                                            VerticalLayout {
-                                                horizontal-stretch: 1;
-                                                spacing: 3px;
-                                                Text {
-                                                    text: root.is-en ? "Minimize to System Tray on Close (X)" : "Riduci nella System Tray alla chiusura (X)";
-                                                    color: #eef1f7;
-                                                    font-size: 13px;
-                                                    font-weight: 600;
-                                                }
-                                                Text {
-                                                    text: root.is-en
-                                                        ? "Keeps global hotkeys and night care schedules active using ~2-6 MB RAM."
-                                                        : "Mantiene attivi tasti rapidi e pianificazione notturna consumando solo ~2-6 MB di RAM.";
-                                                    color: #8f98ab;
-                                                    font-size: 11.5px;
-                                                    wrap: word-wrap;
-                                                }
-                                            }
-                                            TitaniumToggle {
-                                                y: (parent.height - self.height) / 2;
-                                                checked: root.close-to-tray;
-                                                accent: root.accent-main;
-                                                toggled(v) => { root.close-to-tray = v; root.save-settings(); }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // ----------------------------------------------------
-                                // SCHEDA 1B: MINI-MENU SYSTEM TRAY
-                                // ----------------------------------------------------
-                                sec-tray := Rectangle {
-                                    border-radius: 12px;
-                                    background: #21252e;
-                                    border-width: 1px;
-                                    border-color: #2d323e;
-
-                                    VerticalLayout {
-                                        padding: 20px;
-                                        spacing: 14px;
-
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            alignment: space-between;
+                                        VerticalLayout {
+                                            padding: 16px;
+                                            spacing: 11px;
 
                                             HorizontalLayout {
                                                 spacing: 10px;
@@ -3469,318 +3360,180 @@ export component AppWindow inherits Window {
                                                     kind: "system";
                                                 }
                                                 Text {
-                                                    text: root.is-en ? "System Tray Mini-Menu" : "Mini-Menu System Tray";
+                                                    text: root.is-en ? "General Preferences" : "Preferenze Generali";
                                                     color: #ffffff;
-                                                    font-size: 15px;
+                                                    font-size: 14.5px;
                                                     font-weight: 700;
                                                     vertical-alignment: center;
                                                 }
                                             }
 
-                                            Rectangle {
-                                                height: 30px;
-                                                border-radius: 7px;
-                                                background: prev-tray-ta.has-hover ? root.accent-main : root.accent-main.with-alpha(0.18);
-                                                border-width: 1px;
-                                                border-color: root.accent-main.with-alpha(0.65);
-
-                                                HorizontalLayout {
-                                                    padding-left: 12px;
-                                                    padding-right: 12px;
+                                            // Lingua Interfaccia
+                                            HorizontalLayout {
+                                                spacing: 16px;
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    spacing: 2px;
                                                     Text {
-                                                        text: root.is-en ? "Preview Mini-Menu" : "Anteprima Mini-Menu";
-                                                        color: #ffffff;
-                                                        font-size: 12px;
-                                                        font-weight: 700;
-                                                        vertical-alignment: center;
+                                                        text: root.is-en ? "Interface Language" : "Lingua dell'Interfaccia";
+                                                        color: #eef1f7;
+                                                        font-size: 13px;
+                                                        font-weight: 600;
+                                                    }
+                                                    Text {
+                                                        text: root.is-en
+                                                            ? "Switch menus, labels, and descriptions between Italian and English."
+                                                            : "Cambia la lingua dei menu, delle etichette e delle descrizioni.";
+                                                        color: #8f98ab;
+                                                        font-size: 11.5px;
+                                                        wrap: word-wrap;
                                                     }
                                                 }
-
-                                                prev-tray-ta := TouchArea {
-                                                    mouse-cursor: pointer;
-                                                    clicked => { root.preview-tray-popup(); }
+                                                HorizontalLayout {
+                                                    width: 240px;
+                                                    spacing: 8px;
+                                                    y: (parent.height - self.height) / 2;
+                                                    TitaniumChip {
+                                                        preferred-width: 0px;
+                                                        min-width: 0px;
+                                                        horizontal-stretch: 1;
+                                                        text: "IT · Italiano";
+                                                        active: root.lang == "it";
+                                                        accent: root.accent-main;
+                                                        glow-style: root.glow-style;
+                                                        clicked => { root.lang = "it"; root.save-settings(); }
+                                                    }
+                                                    TitaniumChip {
+                                                        preferred-width: 0px;
+                                                        min-width: 0px;
+                                                        horizontal-stretch: 1;
+                                                        text: "EN · English";
+                                                        active: root.lang == "en";
+                                                        accent: root.accent-main;
+                                                        glow-style: root.glow-style;
+                                                        clicked => { root.lang = "en"; root.save-settings(); }
+                                                    }
                                                 }
                                             }
-                                        }
 
-                                        // Azione click sinistro sull'icona della Tray
-                                        HorizontalLayout {
-                                            spacing: 16px;
-                                            VerticalLayout {
-                                                horizontal-stretch: 1;
-                                                spacing: 2px;
-                                                Text {
-                                                    text: root.is-en ? "Left-Click Tray Icon Action" : "Azione Click Sinistro sull'Icona Tray";
-                                                    color: #eef1f7;
-                                                    font-size: 13px;
-                                                    font-weight: 600;
-                                                }
-                                                Text {
-                                                    text: root.is-en
-                                                        ? "Open the compact quick-controls flyout or jump straight to the full app window."
-                                                        : "Apre il mini-menu rapido sopra la barra delle applicazioni oppure la finestra completa.";
-                                                    color: #8f98ab;
-                                                    font-size: 11.5px;
-                                                    wrap: word-wrap;
-                                                }
-                                            }
+                                            Rectangle { height: 1px; background: #2d323e; }
+
+                                            // Avvio con Windows
                                             HorizontalLayout {
-                                                spacing: 8px;
-                                                alignment: end;
-                                                TitaniumChip {
-                                                    text: root.is-en ? "Quick Mini-Menu" : "Mini-Menu Rapido";
-                                                    active: root.tray-left-click-action == "popup";
+                                                spacing: 16px;
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    spacing: 2px;
+                                                    Text {
+                                                        text: root.is-en ? "Start with Windows" : "Avvio automatico con Windows";
+                                                        color: #eef1f7;
+                                                        font-size: 13px;
+                                                        font-weight: 600;
+                                                    }
+                                                    Text {
+                                                        text: root.is-en
+                                                            ? "Launch Monitor Manager minimized to the System Tray at Windows sign-in."
+                                                            : "Avvia Monitor Manager in background nella System Tray all'accesso di Windows.";
+                                                        color: #8f98ab;
+                                                        font-size: 11.5px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                }
+                                                TitaniumToggle {
+                                                    y: (parent.height - self.height) / 2;
+                                                    checked: root.start-with-windows;
                                                     accent: root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    clicked => { root.tray-left-click-action = "popup"; root.save-settings(); }
+                                                    toggled(v) => { root.start-with-windows = v; root.save-settings(); }
                                                 }
-                                                TitaniumChip {
-                                                    text: root.is-en ? "Open Full App" : "Apri Finestra";
-                                                    active: root.tray-left-click-action == "open";
+                                            }
+
+                                            Rectangle { height: 1px; background: #2d323e; }
+
+                                            // Chiusura nella System Tray
+                                            HorizontalLayout {
+                                                spacing: 16px;
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    spacing: 2px;
+                                                    Text {
+                                                        text: root.is-en ? "Minimize to System Tray on Close (X)" : "Riduci nella System Tray alla chiusura (X)";
+                                                        color: #eef1f7;
+                                                        font-size: 13px;
+                                                        font-weight: 600;
+                                                    }
+                                                    Text {
+                                                        text: root.is-en
+                                                            ? "Keeps global hotkeys and night schedules active using ~2-6 MB RAM."
+                                                            : "Mantiene attivi tasti rapidi e pianificazione notturna consumando ~2-6 MB di RAM.";
+                                                        color: #8f98ab;
+                                                        font-size: 11.5px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                }
+                                                TitaniumToggle {
+                                                    y: (parent.height - self.height) / 2;
+                                                    checked: root.close-to-tray;
                                                     accent: root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    clicked => { root.tray-left-click-action = "open"; root.save-settings(); }
+                                                    toggled(v) => { root.close-to-tray = v; root.save-settings(); }
                                                 }
-                                            }
-                                        }
-
-                                        Rectangle { height: 1px; background: #2d323e; }
-
-                                        Text {
-                                            text: root.is-en ? "VISIBLE CONTROLS IN MINI-MENU" : "CONTROLLI VISIBILI NEL MINI-MENU";
-                                            color: #8f98ab;
-                                            font-size: 11px;
-                                            font-weight: 800;
-                                            letter-spacing: 0.7px;
-                                        }
-
-                                        // 1. Luminosità monitor
-                                        HorizontalLayout {
-                                            spacing: 16px;
-                                            VerticalLayout {
-                                                horizontal-stretch: 1;
-                                                spacing: 2px;
-                                                Text {
-                                                    text: root.is-en ? "Monitor Brightness Sliders" : "Slider Luminosità Monitor";
-                                                    color: #eef1f7;
-                                                    font-size: 13px;
-                                                    font-weight: 600;
-                                                }
-                                                Text {
-                                                    text: root.is-en
-                                                        ? "Adjust brightness for each display (WMI & DDC/CI) with mouse wheel support and Sync All."
-                                                        : "Regola la luminosità di ogni schermo (WMI e DDC/CI) con supporto rotella mouse e Sincronizza.";
-                                                    color: #8f98ab;
-                                                    font-size: 11.5px;
-                                                    wrap: word-wrap;
-                                                }
-                                            }
-                                            TitaniumToggle {
-                                                y: (parent.height - self.height) / 2;
-                                                checked: root.tray-show-brightness;
-                                                accent: root.accent-main;
-                                                toggled(v) => { root.tray-show-brightness = v; root.save-settings(); }
-                                            }
-                                        }
-
-                                        // 2. Luce Notturna Windows
-                                        HorizontalLayout {
-                                            spacing: 16px;
-                                            VerticalLayout {
-                                                horizontal-stretch: 1;
-                                                spacing: 2px;
-                                                Text {
-                                                    text: root.is-en ? "Windows Night Light" : "Luce Notturna Windows";
-                                                    color: #eef1f7;
-                                                    font-size: 13px;
-                                                    font-weight: 600;
-                                                }
-                                                Text {
-                                                    text: root.is-en
-                                                        ? "Quick toggle and warmth strength slider for native Windows Night Light."
-                                                        : "Toggle rapido e slider intensità per la Luce Notturna nativa di Windows.";
-                                                    color: #8f98ab;
-                                                    font-size: 11.5px;
-                                                    wrap: word-wrap;
-                                                }
-                                            }
-                                            TitaniumToggle {
-                                                y: (parent.height - self.height) / 2;
-                                                checked: root.tray-show-night-light;
-                                                accent: root.accent-main;
-                                                toggled(v) => { root.tray-show-night-light = v; root.save-settings(); }
-                                            }
-                                        }
-
-                                        // 3. Preset Rapidi & GameVisual
-                                        HorizontalLayout {
-                                            spacing: 16px;
-                                            VerticalLayout {
-                                                horizontal-stretch: 1;
-                                                spacing: 2px;
-                                                Text {
-                                                    text: root.is-en ? "Quick Presets & ASUS GameVisual" : "Preset Rapidi & ASUS GameVisual";
-                                                    color: #eef1f7;
-                                                    font-size: 13px;
-                                                    font-weight: 600;
-                                                }
-                                                Text {
-                                                    text: root.is-en
-                                                        ? "One-click Day / Evening / Night presets plus ASUS GameVisual modes when available."
-                                                        : "Preset rapidi Giorno / Sera / Notte in un click e modalità ASUS GameVisual se supportate.";
-                                                    color: #8f98ab;
-                                                    font-size: 11.5px;
-                                                    wrap: word-wrap;
-                                                }
-                                            }
-                                            TitaniumToggle {
-                                                y: (parent.height - self.height) / 2;
-                                                checked: root.tray-show-quick-presets;
-                                                accent: root.accent-main;
-                                                toggled(v) => { root.tray-show-quick-presets = v; root.save-settings(); }
-                                            }
-                                        }
-
-                                        // 4. Mirino GamePlus
-                                        HorizontalLayout {
-                                            spacing: 16px;
-                                            VerticalLayout {
-                                                horizontal-stretch: 1;
-                                                spacing: 2px;
-                                                Text {
-                                                    text: root.is-en ? "GamePlus Crosshair Toggle" : "Toggle Rapido Mirino GamePlus";
-                                                    color: #eef1f7;
-                                                    font-size: 13px;
-                                                    font-weight: 600;
-                                                }
-                                                Text {
-                                                    text: root.is-en
-                                                        ? "Instantly enable or disable your preferred crosshair style."
-                                                        : "Attiva o disattiva istantaneamente il mirino con il tuo stile preferito.";
-                                                    color: #8f98ab;
-                                                    font-size: 11.5px;
-                                                    wrap: word-wrap;
-                                                }
-                                            }
-                                            TitaniumToggle {
-                                                y: (parent.height - self.height) / 2;
-                                                checked: root.tray-show-crosshair;
-                                                accent: root.accent-main;
-                                                toggled(v) => { root.tray-show-crosshair = v; root.save-settings(); }
-                                            }
-                                        }
-
-                                        // 5. HDR Rapido
-                                        HorizontalLayout {
-                                            spacing: 16px;
-                                            VerticalLayout {
-                                                horizontal-stretch: 1;
-                                                spacing: 2px;
-                                                Text {
-                                                    text: root.is-en ? "Windows HDR Toggles" : "Toggle Rapido HDR Windows";
-                                                    color: #eef1f7;
-                                                    font-size: 13px;
-                                                    font-weight: 600;
-                                                }
-                                                Text {
-                                                    text: root.is-en
-                                                        ? "Show HDR switches for displays that support Windows HDR."
-                                                        : "Mostra l'interruttore HDR per i monitor compatibili con HDR Windows.";
-                                                    color: #8f98ab;
-                                                    font-size: 11.5px;
-                                                    wrap: word-wrap;
-                                                }
-                                            }
-                                            TitaniumToggle {
-                                                y: (parent.height - self.height) / 2;
-                                                checked: root.tray-show-hdr;
-                                                accent: root.accent-main;
-                                                toggled(v) => { root.tray-show-hdr = v; root.save-settings(); }
-                                            }
-                                        }
-
-                                        // 6. Volume DDC/CI
-                                        HorizontalLayout {
-                                            spacing: 16px;
-                                            VerticalLayout {
-                                                horizontal-stretch: 1;
-                                                spacing: 2px;
-                                                Text {
-                                                    text: root.is-en ? "Monitor Volume (DDC/CI)" : "Volume Monitor (DDC/CI)";
-                                                    color: #eef1f7;
-                                                    font-size: 13px;
-                                                    font-weight: 600;
-                                                }
-                                                Text {
-                                                    text: root.is-en
-                                                        ? "Show volume sliders for monitors with built-in DDC/CI speaker control."
-                                                        : "Mostra gli slider volume per i monitor con audio DDC/CI supportato.";
-                                                    color: #8f98ab;
-                                                    font-size: 11.5px;
-                                                    wrap: word-wrap;
-                                                }
-                                            }
-                                            TitaniumToggle {
-                                                y: (parent.height - self.height) / 2;
-                                                checked: root.tray-show-volume;
-                                                accent: root.accent-main;
-                                                toggled(v) => { root.tray-show-volume = v; root.save-settings(); }
                                             }
                                         }
                                     }
-                                }
 
-                                // ----------------------------------------------------
-                                // SCHEDA 2: ASPETTO & TEMA
-                                // ----------------------------------------------------
-                                sec-appearance := Rectangle {
-                                    border-radius: 12px;
-                                    background: #21252e;
-                                    border-width: 1px;
-                                    border-color: #2d323e;
+                                    // ------------------------------------------------
+                                    // SCHEDA 2: ASPETTO & TEMA VISIVO
+                                    // ------------------------------------------------
+                                    sec-appearance := Rectangle {
+                                        border-radius: 12px;
+                                        background: #21252e;
+                                        border-width: 1px;
+                                        border-color: #2d323e;
 
-                                    VerticalLayout {
-                                        padding: 20px;
-                                        spacing: 14px;
-
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            alignment: start;
-                                            CategoryBadge {
-                                                accent: root.accent-main;
-                                                kind: "style";
-                                            }
-                                            Text {
-                                                text: root.is-en ? "Appearance & Theme" : "Aspetto & Tema Visivo";
-                                                color: #ffffff;
-                                                font-size: 15px;
-                                                font-weight: 700;
-                                                vertical-alignment: center;
-                                            }
-                                        }
-
-                                        // Palette Colore d'Accento
                                         VerticalLayout {
-                                            spacing: 8px;
-                                            Text {
-                                                text: root.is-en ? "Accent Color Palette" : "Palette Colore d'Accento";
-                                                color: #eef1f7;
-                                                font-size: 13px;
-                                                font-weight: 600;
+                                            padding: 16px;
+                                            spacing: 11px;
+
+                                            HorizontalLayout {
+                                                spacing: 10px;
+                                                alignment: start;
+                                                CategoryBadge {
+                                                    accent: root.accent-main;
+                                                    kind: "style";
+                                                }
+                                                Text {
+                                                    text: root.is-en ? "Appearance & Theme" : "Aspetto & Tema Visivo";
+                                                    color: #ffffff;
+                                                    font-size: 14.5px;
+                                                    font-weight: 700;
+                                                    vertical-alignment: center;
+                                                }
                                             }
-                                            Text {
-                                                text: root.is-en
-                                                    ? "Choose the primary highlight color across buttons, sliders, and active tabs."
-                                                    : "Scegli il colore principale per pulsanti, slider e schede attive.";
-                                                color: #8f98ab;
-                                                font-size: 11.5px;
-                                            }
-                                            Flickable {
-                                                height: 36px;
-                                                content-width: swatches-row.preferred-width;
-                                                swatches-row := HorizontalLayout {
+
+                                            // Palette Colore d'Accento
+                                            VerticalLayout {
+                                                spacing: 8px;
+                                                VerticalLayout {
+                                                    spacing: 2px;
+                                                    Text {
+                                                        text: root.is-en ? "Accent Color Palette" : "Palette Colore d'Accento";
+                                                        color: #eef1f7;
+                                                        font-size: 13px;
+                                                        font-weight: 600;
+                                                    }
+                                                    Text {
+                                                        text: root.is-en
+                                                            ? "Choose the primary highlight color across buttons, sliders, and active tabs."
+                                                            : "Scegli il colore principale per pulsanti, slider e schede attive.";
+                                                        color: #8f98ab;
+                                                        font-size: 11.5px;
+                                                    }
+                                                }
+                                                HorizontalLayout {
                                                     spacing: 8px;
                                                     AccentSwatchChip {
+                                                        preferred-width: 0px;
+                                                        min-width: 0px;
+                                                        horizontal-stretch: 1;
                                                         text: "Coral Neon";
                                                         active: root.accent-palette == "coral";
                                                         swatch-color: #f05a46;
@@ -3788,6 +3541,9 @@ export component AppWindow inherits Window {
                                                         clicked => { root.accent-palette = "coral"; root.save-settings(); }
                                                     }
                                                     AccentSwatchChip {
+                                                        preferred-width: 0px;
+                                                        min-width: 0px;
+                                                        horizontal-stretch: 1;
                                                         text: "Cyber Cyan";
                                                         active: root.accent-palette == "cyan";
                                                         swatch-color: #00d8ff;
@@ -3795,6 +3551,9 @@ export component AppWindow inherits Window {
                                                         clicked => { root.accent-palette = "cyan"; root.save-settings(); }
                                                     }
                                                     AccentSwatchChip {
+                                                        preferred-width: 0px;
+                                                        min-width: 0px;
+                                                        horizontal-stretch: 1;
                                                         text: "Emerald";
                                                         active: root.accent-palette == "emerald";
                                                         swatch-color: #00e676;
@@ -3802,6 +3561,9 @@ export component AppWindow inherits Window {
                                                         clicked => { root.accent-palette = "emerald"; root.save-settings(); }
                                                     }
                                                     AccentSwatchChip {
+                                                        preferred-width: 0px;
+                                                        min-width: 0px;
+                                                        horizontal-stretch: 1;
                                                         text: "Electric Violet";
                                                         active: root.accent-palette == "violet";
                                                         swatch-color: #b356ff;
@@ -3809,6 +3571,9 @@ export component AppWindow inherits Window {
                                                         clicked => { root.accent-palette = "violet"; root.save-settings(); }
                                                     }
                                                     AccentSwatchChip {
+                                                        preferred-width: 0px;
+                                                        min-width: 0px;
+                                                        horizontal-stretch: 1;
                                                         text: "Amber Gold";
                                                         active: root.accent-palette == "amber";
                                                         swatch-color: #ffab00;
@@ -3817,129 +3582,162 @@ export component AppWindow inherits Window {
                                                     }
                                                 }
                                             }
-                                        }
 
-                                        Rectangle { height: 1px; background: #2d323e; }
+                                            Rectangle { height: 1px; background: #2d323e; }
 
-                                        // Stile Glow Bordi
-                                        VerticalLayout {
-                                            spacing: 8px;
-                                            Text {
-                                                text: root.is-en ? "Border Glow Style" : "Stile Glow Bordi";
-                                                color: #eef1f7;
-                                                font-size: 13px;
-                                                font-weight: 600;
-                                            }
+                                            // Stile Glow Bordi
                                             HorizontalLayout {
-                                                spacing: 10px;
-                                                TitaniumChip {
+                                                spacing: 16px;
+                                                VerticalLayout {
                                                     horizontal-stretch: 1;
-                                                    text: root.is-en ? "Minimal (Off)" : "Minimale (Spento)";
-                                                    active: root.glow-style == "none";
-                                                    accent: root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    clicked => { root.glow-style = "none"; root.save-settings(); }
+                                                    spacing: 2px;
+                                                    Text {
+                                                        text: root.is-en ? "Border Glow Style" : "Stile Glow Bordi";
+                                                        color: #eef1f7;
+                                                        font-size: 13px;
+                                                        font-weight: 600;
+                                                    }
+                                                    Text {
+                                                        text: root.is-en
+                                                            ? "Controls the luminous border intensity on active cards and buttons."
+                                                            : "Regola l'intensità del bordo luminoso su schede e pulsanti attivi.";
+                                                        color: #8f98ab;
+                                                        font-size: 11.5px;
+                                                        wrap: word-wrap;
+                                                    }
                                                 }
-                                                TitaniumChip {
-                                                    horizontal-stretch: 1;
-                                                    text: root.is-en ? "Subtle" : "Sottile";
-                                                    active: root.glow-style == "subtle";
-                                                    accent: root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    clicked => { root.glow-style = "subtle"; root.save-settings(); }
-                                                }
-                                                TitaniumChip {
-                                                    horizontal-stretch: 1;
-                                                    text: root.is-en ? "Intense (Gaming)" : "Marcato (Gaming)";
-                                                    active: root.glow-style == "intense";
-                                                    accent: root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    clicked => { root.glow-style = "intense"; root.save-settings(); }
+                                                HorizontalLayout {
+                                                    width: 340px;
+                                                    spacing: 8px;
+                                                    y: (parent.height - self.height) / 2;
+                                                    TitaniumChip {
+                                                        preferred-width: 0px;
+                                                        min-width: 0px;
+                                                        horizontal-stretch: 1;
+                                                        text: root.is-en ? "Minimal" : "Minimale";
+                                                        active: root.glow-style == "none";
+                                                        accent: root.accent-main;
+                                                        glow-style: root.glow-style;
+                                                        clicked => { root.glow-style = "none"; root.save-settings(); }
+                                                    }
+                                                    TitaniumChip {
+                                                        preferred-width: 0px;
+                                                        min-width: 0px;
+                                                        horizontal-stretch: 1;
+                                                        text: root.is-en ? "Subtle" : "Sottile";
+                                                        active: root.glow-style == "subtle";
+                                                        accent: root.accent-main;
+                                                        glow-style: root.glow-style;
+                                                        clicked => { root.glow-style = "subtle"; root.save-settings(); }
+                                                    }
+                                                    TitaniumChip {
+                                                        preferred-width: 0px;
+                                                        min-width: 0px;
+                                                        horizontal-stretch: 1;
+                                                        text: root.is-en ? "Gaming" : "Marcato";
+                                                        active: root.glow-style == "intense";
+                                                        accent: root.accent-main;
+                                                        glow-style: root.glow-style;
+                                                        clicked => { root.glow-style = "intense"; root.save-settings(); }
+                                                    }
                                                 }
                                             }
-                                        }
 
-                                        Rectangle { height: 1px; background: #2d323e; }
+                                            Rectangle { height: 1px; background: #2d323e; }
 
-                                        // Densità Layout
-                                        VerticalLayout {
-                                            spacing: 8px;
-                                            Text {
-                                                text: root.is-en ? "Layout Density" : "Densità Spaziatura Layout";
-                                                color: #eef1f7;
-                                                font-size: 13px;
-                                                font-weight: 600;
-                                            }
+                                            // Densità Layout
                                             HorizontalLayout {
-                                                spacing: 10px;
-                                                TitaniumChip {
+                                                spacing: 16px;
+                                                VerticalLayout {
                                                     horizontal-stretch: 1;
-                                                    text: root.is-en ? "Comfort (Standard)" : "Comodo (Standard)";
-                                                    active: root.layout-density == "standard";
-                                                    accent: root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    clicked => { root.layout-density = "standard"; root.save-settings(); }
+                                                    spacing: 2px;
+                                                    Text {
+                                                        text: root.is-en ? "Layout Density" : "Densità Spaziatura Layout";
+                                                        color: #eef1f7;
+                                                        font-size: 13px;
+                                                        font-weight: 600;
+                                                    }
+                                                    Text {
+                                                        text: root.is-en
+                                                            ? "Adjust spacing between sections and cards across the app."
+                                                            : "Regola la spaziatura tra sezioni e riquadri dell'interfaccia.";
+                                                        color: #8f98ab;
+                                                        font-size: 11.5px;
+                                                        wrap: word-wrap;
+                                                    }
                                                 }
-                                                TitaniumChip {
-                                                    horizontal-stretch: 1;
-                                                    text: root.is-en ? "Compact" : "Compatto";
-                                                    active: root.layout-density == "compact";
-                                                    accent: root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    clicked => { root.layout-density = "compact"; root.save-settings(); }
+                                                HorizontalLayout {
+                                                    width: 240px;
+                                                    spacing: 8px;
+                                                    y: (parent.height - self.height) / 2;
+                                                    TitaniumChip {
+                                                        preferred-width: 0px;
+                                                        min-width: 0px;
+                                                        horizontal-stretch: 1;
+                                                        text: root.is-en ? "Standard" : "Comodo";
+                                                        active: root.layout-density == "standard";
+                                                        accent: root.accent-main;
+                                                        glow-style: root.glow-style;
+                                                        clicked => { root.layout-density = "standard"; root.save-settings(); }
+                                                    }
+                                                    TitaniumChip {
+                                                        preferred-width: 0px;
+                                                        min-width: 0px;
+                                                        horizontal-stretch: 1;
+                                                        text: root.is-en ? "Compact" : "Compatto";
+                                                        active: root.layout-density == "compact";
+                                                        accent: root.accent-main;
+                                                        glow-style: root.glow-style;
+                                                        clicked => { root.layout-density = "compact"; root.save-settings(); }
+                                                    }
                                                 }
                                             }
-                                        }
 
-                                        Rectangle { height: 1px; background: #2d323e; }
+                                            Rectangle { height: 1px; background: #2d323e; }
 
-                                        // Animazioni Fluide a Molla
-                                        HorizontalLayout {
-                                            spacing: 16px;
-                                            VerticalLayout {
-                                                horizontal-stretch: 1;
-                                                spacing: 3px;
-                                                Text {
-                                                    text: root.is-en ? "Fluid Spring Animations" : "Animazioni Fluide a Molla";
-                                                    color: #eef1f7;
-                                                    font-size: 13px;
-                                                    font-weight: 600;
+                                            // Animazioni Fluide a Molla
+                                            HorizontalLayout {
+                                                spacing: 16px;
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    spacing: 2px;
+                                                    Text {
+                                                        text: root.is-en ? "Fluid Spring Animations" : "Animazioni Fluide a Molla";
+                                                        color: #eef1f7;
+                                                        font-size: 13px;
+                                                        font-weight: 600;
+                                                    }
+                                                    Text {
+                                                        text: root.is-en
+                                                            ? "Reactive spring transitions on sliders and cards (disable for minimal CPU/RAM overhead)."
+                                                            : "Transizioni elastiche reattive su slider e schede (disattiva per zero overhead).";
+                                                        color: #8f98ab;
+                                                        font-size: 11.5px;
+                                                        wrap: word-wrap;
+                                                    }
                                                 }
-                                                Text {
-                                                    text: root.is-en
-                                                        ? "Reactive spring transitions on sliders and cards (disable for minimal CPU/RAM overhead)."
-                                                        : "Transizioni elastiche reattive su slider e schede (disattiva per zero overhead).";
-                                                    color: #8f98ab;
-                                                    font-size: 11.5px;
-                                                    wrap: word-wrap;
+                                                TitaniumToggle {
+                                                    y: (parent.height - self.height) / 2;
+                                                    checked: root.animations-enabled;
+                                                    accent: root.accent-main;
+                                                    toggled(v) => { root.animations-enabled = v; root.save-settings(); }
                                                 }
-                                            }
-                                            TitaniumToggle {
-                                                y: (parent.height - self.height) / 2;
-                                                checked: root.animations-enabled;
-                                                accent: root.accent-main;
-                                                toggled(v) => { root.animations-enabled = v; root.save-settings(); }
                                             }
                                         }
                                     }
-                                }
 
-                                // ----------------------------------------------------
-                                // SCHEDA 3: MONITOR & HARDWARE (Night Light & HDR sono in Windows)
-                                // ----------------------------------------------------
-                                sec-hardware := VerticalLayout {
-                                    spacing: root.is-compact ? 12px : 16px;
-
-                                    // CARD: GESTIONE MONITOR & HARDWARE
-                                    Rectangle {
+                                    // ------------------------------------------------
+                                    // SCHEDA 3: GESTIONE MONITOR & HARDWARE
+                                    // ------------------------------------------------
+                                    sec-hardware := Rectangle {
                                         border-radius: 12px;
                                         background: #21252e;
                                         border-width: 1px;
                                         border-color: #2d323e;
 
                                         VerticalLayout {
-                                            padding: 20px;
-                                            spacing: 14px;
+                                            padding: 16px;
+                                            spacing: 11px;
 
                                             HorizontalLayout {
                                                 spacing: 10px;
@@ -3951,7 +3749,7 @@ export component AppWindow inherits Window {
                                                 Text {
                                                     text: root.is-en ? "Monitor & Hardware Controls" : "Gestione Monitor & Hardware";
                                                     color: #ffffff;
-                                                    font-size: 15px;
+                                                    font-size: 14.5px;
                                                     font-weight: 700;
                                                     vertical-alignment: center;
                                                 }
@@ -3962,7 +3760,7 @@ export component AppWindow inherits Window {
                                                 spacing: 16px;
                                                 VerticalLayout {
                                                     horizontal-stretch: 1;
-                                                    spacing: 3px;
+                                                    spacing: 2px;
                                                     Text {
                                                         text: root.is-en ? "Synchronize All Monitors (Sync All)" : "Sincronizza tutti i monitor (Sync All)";
                                                         color: #eef1f7;
@@ -3993,7 +3791,7 @@ export component AppWindow inherits Window {
                                                 spacing: 16px;
                                                 VerticalLayout {
                                                     horizontal-stretch: 1;
-                                                    spacing: 3px;
+                                                    spacing: 2px;
                                                     Text {
                                                         text: root.is-en ? "Hide Unsupported Hardware Controls" : "Nascondi controlli non supportati";
                                                         color: #eef1f7;
@@ -4002,8 +3800,8 @@ export component AppWindow inherits Window {
                                                     }
                                                     Text {
                                                         text: root.is-en
-                                                            ? "Shows only features exposed by your display hardware in Dashboard, Home, and GameVisual."
-                                                            : "Mostra solo i controlli realmente esposti dal monitor (Dashboard, Home e GameVisual).";
+                                                            ? "Shows only features exposed by your display hardware in Home and Dashboard."
+                                                            : "Mostra solo i controlli realmente esposti dal monitor (Home e Dashboard).";
                                                         color: #8f98ab;
                                                         font-size: 11.5px;
                                                         wrap: word-wrap;
@@ -4019,36 +3817,46 @@ export component AppWindow inherits Window {
 
                                             Rectangle { height: 1px; background: #2d323e; }
 
-                                            // Modalità Alimentazione GameVisual
-                                            VerticalLayout {
-                                                spacing: 8px;
-                                                Text {
-                                                    text: root.is-en ? "GameVisual Power Mode" : "Modalità Alimentazione GameVisual";
-                                                    color: #eef1f7;
-                                                    font-size: 13px;
-                                                    font-weight: 600;
-                                                }
-                                                Text {
-                                                    text: root.is-en
-                                                        ? "Power Saving locks advanced GameVisual controls and keeps only Brightness adjustable."
-                                                        : "In modalità risparmio blocca le regolazioni avanzate GameVisual lasciando attiva solo la luminosità.";
-                                                    color: #8f98ab;
-                                                    font-size: 11.5px;
-                                                    wrap: word-wrap;
+                                            // Modalità Alimentazione
+                                            HorizontalLayout {
+                                                spacing: 16px;
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    spacing: 2px;
+                                                    Text {
+                                                        text: root.is-en ? "Hardware Power Mode" : "Modalità Alimentazione Controlli";
+                                                        color: #eef1f7;
+                                                        font-size: 13px;
+                                                        font-weight: 600;
+                                                    }
+                                                    Text {
+                                                        text: root.is-en
+                                                            ? "Power Saving locks advanced picture controls and keeps only Brightness adjustable."
+                                                            : "In modalità risparmio blocca le regolazioni avanzate lasciando attiva solo la luminosità.";
+                                                        color: #8f98ab;
+                                                        font-size: 11.5px;
+                                                        wrap: word-wrap;
+                                                    }
                                                 }
                                                 HorizontalLayout {
-                                                    spacing: 10px;
+                                                    width: 240px;
+                                                    spacing: 8px;
+                                                    y: (parent.height - self.height) / 2;
                                                     TitaniumChip {
+                                                        preferred-width: 0px;
+                                                        min-width: 0px;
                                                         horizontal-stretch: 1;
-                                                        text: root.is-en ? "Standard Mode (Full)" : "Modalità Standard (Completa)";
+                                                        text: root.is-en ? "Standard" : "Standard";
                                                         active: !root.power-saving-mode;
                                                         accent: root.accent-main;
                                                         glow-style: root.glow-style;
                                                         clicked => { root.set-power-saving-mode(false); }
                                                     }
                                                     TitaniumChip {
+                                                        preferred-width: 0px;
+                                                        min-width: 0px;
                                                         horizontal-stretch: 1;
-                                                        text: root.is-en ? "Power Saving (Brightness)" : "Risparmio Energetico (Solo Lum.)";
+                                                        text: root.is-en ? "Power Saving" : "Risparmio";
                                                         active: root.power-saving-mode;
                                                         accent: root.accent-main;
                                                         glow-style: root.glow-style;
@@ -4057,12 +3865,14 @@ export component AppWindow inherits Window {
                                                 }
                                             }
 
+                                            Rectangle { height: 1px; background: #2d323e; }
+
                                             // Scansione Hardware DDC/CI & WMI
                                             HorizontalLayout {
                                                 spacing: 16px;
                                                 VerticalLayout {
                                                     horizontal-stretch: 1;
-                                                    spacing: 3px;
+                                                    spacing: 2px;
                                                     Text {
                                                         text: root.is-en ? "Hardware Display Discovery" : "Scansione Hardware DDC/CI & WMI";
                                                         color: #eef1f7;
@@ -4088,194 +3898,195 @@ export component AppWindow inherits Window {
                                             }
                                         }
                                     }
-                                }
 
-                                // ----------------------------------------------------
-                                // SCHEDA 4: AGGIORNAMENTI & APPLICAZIONE
-                                // ----------------------------------------------------
-                                sec-updates := Rectangle {
-                                    border-radius: 12px;
-                                    background: #21252e;
-                                    border-width: 1px;
-                                    border-color: #2d323e;
-
-                                    VerticalLayout {
-                                        padding: 20px;
-                                        spacing: 14px;
-
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            alignment: start;
-                                            CategoryBadge {
-                                                accent: root.accent-main;
-                                                kind: "updates";
-                                            }
-                                            Text {
-                                                text: root.is-en ? "Software Updates & Application" : "Aggiornamenti Software & Applicazione";
-                                                color: #ffffff;
-                                                font-size: 15px;
-                                                font-weight: 700;
-                                                vertical-alignment: center;
-                                            }
-                                        }
-
-                                        HorizontalLayout {
-                                            spacing: 16px;
-                                            VerticalLayout {
-                                                horizontal-stretch: 1;
-                                                spacing: 3px;
-                                                Text {
-                                                    text: root.is-en ? "Check for updates at startup" : "Controlla aggiornamenti all'avvio";
-                                                    color: #eef1f7;
-                                                    font-size: 14px;
-                                                    font-weight: 600;
-                                                }
-                                                Text {
-                                                    text: root.is-en
-                                                        ? "Checks GitHub releases silently when the app starts and shows only a subtle badge if a newer version is available."
-                                                        : "Verifica nuove versioni su GitHub in background all'avvio e mostra solo un badge discreto nell'intestazione.";
-                                                    color: #8f98ab;
-                                                    font-size: 12.5px;
-                                                    wrap: word-wrap;
-                                                }
-                                            }
-                                            TitaniumToggle {
-                                                y: (parent.height - self.height) / 2;
-                                                checked: root.auto-check-updates;
-                                                accent: root.accent-main;
-                                                toggled(val) => {
-                                                    root.auto-check-updates = val;
-                                                    root.set-update-policy(val ? "auto" : "manual");
-                                                    root.save-settings();
-                                                }
-                                            }
-                                        }
-
-                                        Rectangle { height: 1px; background: #2d323e; }
+                                    // ------------------------------------------------
+                                    // SCHEDA 4: AGGIORNAMENTI & APPLICAZIONE
+                                    // ------------------------------------------------
+                                    sec-updates := Rectangle {
+                                        border-radius: 12px;
+                                        background: #21252e;
+                                        border-width: 1px;
+                                        border-color: #2d323e;
 
                                         VerticalLayout {
-                                            spacing: 10px;
-                                            VerticalLayout {
-                                                spacing: 3px;
-                                                Text {
-                                                    text: root.update-status-text;
-                                                    color: root.update-failed ? #ffb4a8 : #eef1f7;
-                                                    font-size: 13px;
-                                                    font-weight: 600;
-                                                    wrap: word-wrap;
-                                                }
-                                                Text {
-                                                    text: root.is-en
-                                                        ? "Ultra-Lightweight Rust Engine · Slint Native UI · v\{root.app-version}"
-                                                        : "Motore Rust Ultra-Leggero · UI Nativa Slint · v\{root.app-version}";
-                                                    color: #8f98ab;
-                                                    font-size: 11.5px;
-                                                }
-                                            }
+                                            padding: 16px;
+                                            spacing: 11px;
 
                                             HorizontalLayout {
-                                                spacing: 8px;
+                                                spacing: 10px;
                                                 alignment: start;
-
-                                                TitaniumChip {
-                                                    text: root.update-downloading
-                                                        ? (root.is-en ? "Cancel" : "Annulla")
-                                                        : (root.update-checking
-                                                            ? (root.is-en ? "Checking..." : "Verifica...")
-                                                            : (root.is-en ? "Check Updates" : "Verifica Aggiornamenti"));
+                                                CategoryBadge {
                                                     accent: root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    subtle-danger: root.update-downloading;
-                                                    enabled: root.update-downloading || (!root.update-checking && !root.update-installing);
-                                                    clicked => {
-                                                        if root.update-downloading {
-                                                            root.cancel-update();
-                                                        } else {
-                                                            root.check-updates();
-                                                        }
-                                                    }
+                                                    kind: "updates";
                                                 }
-                                                if root.update-available || root.update-downloading || root.update-installing || root.update-ready-to-restart : TitaniumChip {
-                                                    text: root.update-ready-to-restart
-                                                        ? (root.is-en ? "Restart Now" : "Riavvia Ora")
-                                                        : (root.update-installing
-                                                            ? (root.is-en ? "Installing..." : "Installazione...")
-                                                            : (root.update-downloading
-                                                                ? (root.update-indeterminate
-                                                                    ? (root.is-en ? "Downloading..." : "Download...")
-                                                                    : (root.is-en ? "Downloading \{Math.round(root.update-progress * 100)}%..." : "Download \{Math.round(root.update-progress * 100)}%..."))
-                                                                : (root.update-failed
-                                                                    ? (root.is-en ? "Retry Update" : "Riprova Aggiornamento")
-                                                                    : (root.is-en ? "Update Now" : "Aggiorna Ora"))));
-                                                    active: true;
-                                                    enabled: root.update-ready-to-restart || (!root.update-downloading && !root.update-installing);
-                                                    accent: root.update-ready-to-restart ? #39d353 : root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    clicked => {
-                                                        if (root.update-ready-to-restart) {
-                                                            root.restart-for-update();
-                                                        } else {
-                                                            root.show-update-modal = true;
-                                                            root.install-update();
-                                                        }
-                                                    }
-                                                }
-                                                TitaniumChip {
-                                                    text: root.is-en ? "Quit App" : "Esci Completamente";
-                                                    enabled: !root.update-installing;
-                                                    accent: root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    clicked => { root.quit-app(); }
+                                                Text {
+                                                    text: root.is-en ? "Software Updates & Application" : "Aggiornamenti Software & Applicazione";
+                                                    color: #ffffff;
+                                                    font-size: 14.5px;
+                                                    font-weight: 700;
+                                                    vertical-alignment: center;
                                                 }
                                             }
-                                        }
 
-                                        if root.update-downloading || root.update-installing || root.update-ready-to-restart : VerticalLayout {
-                                            spacing: 6px;
                                             HorizontalLayout {
-                                                alignment: space-between;
-                                                Text {
-                                                    text: root.update-progress-phase;
-                                                    color: #dce1eb;
-                                                    font-size: 11px;
-                                                    font-weight: 600;
+                                                spacing: 16px;
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    spacing: 2px;
+                                                    Text {
+                                                        text: root.is-en ? "Check for updates at startup" : "Controlla aggiornamenti all'avvio";
+                                                        color: #eef1f7;
+                                                        font-size: 13px;
+                                                        font-weight: 600;
+                                                    }
+                                                    Text {
+                                                        text: root.is-en
+                                                            ? "Checks GitHub releases silently when the app starts and shows only a subtle badge if available."
+                                                            : "Verifica nuove versioni su GitHub in background all'avvio e mostra un badge discreto se disponibile.";
+                                                        color: #8f98ab;
+                                                        font-size: 11.5px;
+                                                        wrap: word-wrap;
+                                                    }
                                                 }
-                                                Text {
-                                                    text: root.update-progress-detail;
-                                                    color: #9da5b4;
-                                                    font-size: 11px;
+                                                TitaniumToggle {
+                                                    y: (parent.height - self.height) / 2;
+                                                    checked: root.auto-check-updates;
+                                                    accent: root.accent-main;
+                                                    toggled(val) => {
+                                                        root.auto-check-updates = val;
+                                                        root.set-update-policy(val ? "auto" : "manual");
+                                                        root.save-settings();
+                                                    }
                                                 }
                                             }
-                                            Rectangle {
-                                                height: 8px;
-                                                border-radius: 4px;
-                                                background: #1a1e26;
-                                                border-width: 1px;
-                                                border-color: #2e3442;
-                                                clip: true;
 
+                                            Rectangle { height: 1px; background: #2d323e; }
+
+                                            HorizontalLayout {
+                                                spacing: 16px;
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    spacing: 2px;
+                                                    Text {
+                                                        text: root.update-status-text;
+                                                        color: root.update-failed ? #ffb4a8 : #eef1f7;
+                                                        font-size: 13px;
+                                                        font-weight: 600;
+                                                        wrap: word-wrap;
+                                                    }
+                                                    Text {
+                                                        text: root.is-en
+                                                            ? "Ultra-Lightweight Rust Engine · Slint Native UI · v\{root.app-version}"
+                                                            : "Motore Rust Ultra-Leggero · UI Nativa Slint · v\{root.app-version}";
+                                                        color: #8f98ab;
+                                                        font-size: 11.5px;
+                                                    }
+                                                }
+
+                                                HorizontalLayout {
+                                                    spacing: 8px;
+                                                    alignment: end;
+                                                    y: (parent.height - self.height) / 2;
+
+                                                    TitaniumChip {
+                                                        text: root.update-downloading
+                                                            ? (root.is-en ? "Cancel" : "Annulla")
+                                                            : (root.update-checking
+                                                                ? (root.is-en ? "Checking..." : "Verifica...")
+                                                                : (root.is-en ? "Check Updates" : "Verifica Aggiornamenti"));
+                                                        accent: root.accent-main;
+                                                        glow-style: root.glow-style;
+                                                        subtle-danger: root.update-downloading;
+                                                        enabled: root.update-downloading || (!root.update-checking && !root.update-installing);
+                                                        clicked => {
+                                                            if root.update-downloading {
+                                                                root.cancel-update();
+                                                            } else {
+                                                                root.check-updates();
+                                                            }
+                                                        }
+                                                    }
+                                                    if root.update-available || root.update-downloading || root.update-installing || root.update-ready-to-restart : TitaniumChip {
+                                                        text: root.update-ready-to-restart
+                                                            ? (root.is-en ? "Restart Now" : "Riavvia Ora")
+                                                            : (root.update-installing
+                                                                ? (root.is-en ? "Installing..." : "Installazione...")
+                                                                : (root.update-downloading
+                                                                    ? (root.update-indeterminate
+                                                                        ? (root.is-en ? "Downloading..." : "Download...")
+                                                                        : (root.is-en ? "Downloading \{Math.round(root.update-progress * 100)}%..." : "Download \{Math.round(root.update-progress * 100)}%..."))
+                                                                    : (root.update-failed
+                                                                        ? (root.is-en ? "Retry Update" : "Riprova Aggiornamento")
+                                                                        : (root.is-en ? "Update Now" : "Aggiorna Ora"))));
+                                                        active: true;
+                                                        enabled: root.update-ready-to-restart || (!root.update-downloading && !root.update-installing);
+                                                        accent: root.update-ready-to-restart ? #39d353 : root.accent-main;
+                                                        glow-style: root.glow-style;
+                                                        clicked => {
+                                                            if (root.update-ready-to-restart) {
+                                                                root.restart-for-update();
+                                                            } else {
+                                                                root.show-update-modal = true;
+                                                                root.install-update();
+                                                            }
+                                                        }
+                                                    }
+                                                    TitaniumChip {
+                                                        text: root.is-en ? "Quit App" : "Esci Completamente";
+                                                        enabled: !root.update-installing;
+                                                        accent: root.accent-main;
+                                                        glow-style: root.glow-style;
+                                                        clicked => { root.quit-app(); }
+                                                    }
+                                                }
+                                            }
+
+                                            if root.update-downloading || root.update-installing || root.update-ready-to-restart : VerticalLayout {
+                                                spacing: 6px;
+                                                HorizontalLayout {
+                                                    alignment: space-between;
+                                                    Text {
+                                                        text: root.update-progress-phase;
+                                                        color: #dce1eb;
+                                                        font-size: 11px;
+                                                        font-weight: 600;
+                                                    }
+                                                    Text {
+                                                        text: root.update-progress-detail;
+                                                        color: #9da5b4;
+                                                        font-size: 11px;
+                                                    }
+                                                }
                                                 Rectangle {
-                                                    y: 0px;
-                                                    height: parent.height;
+                                                    height: 8px;
                                                     border-radius: 4px;
-                                                    x: (root.update-installing || root.update-ready-to-restart)
-                                                        ? 0px
-                                                        : (root.update-indeterminate ? parent.width * 0.275 : 0px);
-                                                    width: (root.update-installing || root.update-ready-to-restart)
-                                                        ? parent.width
-                                                        : (root.update-indeterminate
-                                                            ? parent.width * 0.45
-                                                            : parent.width * Math.clamp(root.update-progress, 0.0, 1.0));
-                                                    background: root.update-ready-to-restart ? #39d353 : root.accent-main;
-                                                    animate width {
-                                                        duration: SpringTheme.animations-enabled ? 160ms : 0ms;
-                                                        easing: ease-out;
+                                                    background: #1a1e26;
+                                                    border-width: 1px;
+                                                    border-color: #2e3442;
+                                                    clip: true;
+
+                                                    Rectangle {
+                                                        y: 0px;
+                                                        height: parent.height;
+                                                        border-radius: 4px;
+                                                        x: (root.update-installing || root.update-ready-to-restart)
+                                                            ? 0px
+                                                            : (root.update-indeterminate ? parent.width * 0.275 : 0px);
+                                                        width: (root.update-installing || root.update-ready-to-restart)
+                                                            ? parent.width
+                                                            : (root.update-indeterminate
+                                                                ? parent.width * 0.45
+                                                                : parent.width * Math.clamp(root.update-progress, 0.0, 1.0));
+                                                        background: root.update-ready-to-restart ? #39d353 : root.accent-main;
+                                                        animate width {
+                                                            duration: SpringTheme.animations-enabled ? 160ms : 0ms;
+                                                            easing: ease-out;
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                     }
-                                }
                                 }
                             }
                         }
@@ -4523,7 +4334,7 @@ export component AppWindow inherits Window {
 // FINESTRA INSTALLER SETUP v1.19 (DARK MATTE TITANIUM & SPRING ANIMATIONS)
 // ============================================================================
 export component SetupWindow inherits Window {
-    in-out property <string> app-version: "1.30";
+    in-out property <string> app-version: "2.00";
     title: "Installazione Monitor Manager v\{root.app-version}";
     preferred-width: 520px;
     preferred-height: 450px;

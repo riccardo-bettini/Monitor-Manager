@@ -25,86 +25,161 @@ fn parse_version_quad(pkg_ver: &str) -> (u16, u16, u16, u16) {
     )
 }
 
-fn build_ico_bytes() -> Vec<u8> {
-    let w = 32u32;
-    let h = 32u32;
-    let mut rgba = vec![0u8; (w * h * 4) as usize];
+fn sd_rounded_box(px: f32, py: f32, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> f32 {
+    let cx = (x0 + x1) * 0.5;
+    let cy = (y0 + y1) * 0.5;
+    let hx = (x1 - x0) * 0.5 - r;
+    let hy = (y1 - y0) * 0.5 - r;
+    let qx = (px - cx).abs() - hx;
+    let qy = (py - cy).abs() - hy;
+    let out_dist = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+    let in_dist = qx.max(qy).min(0.0);
+    out_dist + in_dist - r
+}
 
-    for y in 0..h {
-        for x in 0..w {
-            let idx = ((y * w + x) * 4) as usize;
-            let dx = (x as f32 - 15.5).abs();
-            let dy = (y as f32 - 15.5).abs();
-            if dx <= 14.5
-                && dy <= 14.5
-                && (dx < 11.5
-                    || dy < 11.5
-                    || ((dx - 11.5).powi(2) + (dy - 11.5).powi(2)).sqrt() <= 3.2)
-            {
-                let t = (x + y) as f32 / 64.0;
-                // Sfondo Dark Matte Titanium con monitor Coral Neon
-                rgba[idx] = (36.0 * (1.0 - t) + 24.0 * t) as u8;
-                rgba[idx + 1] = (41.0 * (1.0 - t) + 27.0 * t) as u8;
-                rgba[idx + 2] = (52.0 * (1.0 - t) + 35.0 * t) as u8;
-                rgba[idx + 3] = 255;
+fn blend_over(dst: [f32; 4], src: [f32; 4]) -> [f32; 4] {
+    let sa = src[3];
+    let da = dst[3];
+    let out_a = sa + da * (1.0 - sa);
+    if out_a <= 1e-6 {
+        return [0.0; 4];
+    }
+    [
+        (src[0] * sa + dst[0] * da * (1.0 - sa)) / out_a,
+        (src[1] * sa + dst[1] * da * (1.0 - sa)) / out_a,
+        (src[2] * sa + dst[2] * da * (1.0 - sa)) / out_a,
+        out_a,
+    ]
+}
 
-                let in_screen_border = (x >= 6 && x <= 25 && (y == 7 || y == 19))
-                    || (y >= 7 && y <= 19 && (x == 6 || x == 25));
-                let in_stand_neck = (x == 15 || x == 16) && (y >= 20 && y <= 23);
-                let in_stand_base = y == 24 && (x >= 11 && x <= 20);
+fn sample_vector_monitor(u: f32, v: f32, outline_pad: f32) -> [f32; 4] {
+    // Geometria esatta del logo vettoriale in appwindow.slint (24x24)
+    let d_frame = sd_rounded_box(u, v, 1.0, 2.0, 23.0, 17.0, 3.0);
+    let d_screen = sd_rounded_box(u, v, 2.8, 3.8, 21.2, 15.2, 1.4);
+    let d_gloss = sd_rounded_box(u, v, 4.3, 5.1, 18.2, 12.4, 1.0);
+    let d_stem = sd_rounded_box(u, v, 10.5, 16.5, 13.5, 20.8, 0.3);
+    let d_base = sd_rounded_box(u, v, 5.5, 20.3, 18.5, 22.5, 1.0);
 
-                if in_screen_border || in_stand_neck || in_stand_base {
-                    rgba[idx] = 240;
-                    rgba[idx + 1] = 90;
-                    rgba[idx + 2] = 70;
-                    rgba[idx + 3] = 255;
+    let d_union_white = d_frame.min(d_stem).min(d_base);
+    let mut px = [0.0f32; 4];
+
+    // Sottile contorno scuro esterno (1px visivo) per contrasto su barra/sfondi chiari
+    if d_union_white <= outline_pad && d_screen > 0.0 {
+        px = blend_over(px, [17.0 / 255.0, 20.0 / 255.0, 26.0 / 255.0, 0.88]);
+    }
+
+    // Sagoma bianca del monitor (cornice, gambo, base)
+    if d_union_white <= 0.0 {
+        px = blend_over(px, [1.0, 1.0, 1.0, 1.0]);
+    }
+
+    // Schermo interno scuro (#1a202c) con riflesso tenue in alto a sinistra (#ffffff40)
+    if d_screen <= 0.0 {
+        px = blend_over(px, [26.0 / 255.0, 32.0 / 255.0, 44.0 / 255.0, 1.0]);
+        if d_gloss <= 0.0 {
+            px = blend_over(px, [1.0, 1.0, 1.0, 0.25]);
+        }
+    }
+
+    px
+}
+
+fn render_vector_monitor_rgba(size: u32) -> Vec<u8> {
+    let mut rgba = vec![0u8; (size * size * 4) as usize];
+    let ss = 4u32;
+    let inv_samples = 1.0 / ((ss * ss) as f32);
+    let outline_pad = (24.0 / size as f32).clamp(0.45, 1.25);
+
+    for y in 0..size {
+        for x in 0..size {
+            let mut acc = [0.0f32; 4];
+            for sy in 0..ss {
+                for sx in 0..ss {
+                    let u = ((x as f32) + (sx as f32 + 0.5) / (ss as f32)) / (size as f32) * 24.0;
+                    let v = ((y as f32) + (sy as f32 + 0.5) / (ss as f32)) / (size as f32) * 24.0;
+                    let s = sample_vector_monitor(u, v, outline_pad);
+                    acc[0] += s[0] * s[3];
+                    acc[1] += s[1] * s[3];
+                    acc[2] += s[2] * s[3];
+                    acc[3] += s[3];
                 }
+            }
+            let a = (acc[3] * inv_samples).clamp(0.0, 1.0);
+            let idx = ((y * size + x) * 4) as usize;
+            if a > 1e-4 {
+                let inv_a = inv_samples / a;
+                rgba[idx] = ((acc[0] * inv_a) * 255.0).round().clamp(0.0, 255.0) as u8;
+                rgba[idx + 1] = ((acc[1] * inv_a) * 255.0).round().clamp(0.0, 255.0) as u8;
+                rgba[idx + 2] = ((acc[2] * inv_a) * 255.0).round().clamp(0.0, 255.0) as u8;
+                rgba[idx + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
             }
         }
     }
+    rgba
+}
 
-    let xor_size = w * h * 4;
-    let and_row_bytes = ((w + 31) / 32) * 4;
-    let and_size = and_row_bytes * h;
-    let bmp_size = 40 + xor_size + and_size;
+fn build_ico_bytes() -> Vec<u8> {
+    let sizes: [u32; 5] = [16, 24, 32, 48, 64];
+    let mut entries: Vec<(u32, Vec<u8>)> = Vec::with_capacity(sizes.len());
 
-    let mut ico = Vec::with_capacity((6 + 16 + bmp_size) as usize);
-    ico.extend_from_slice(&0u16.to_le_bytes());
-    ico.extend_from_slice(&1u16.to_le_bytes());
-    ico.extend_from_slice(&1u16.to_le_bytes());
+    for &size in &sizes {
+        let rgba = render_vector_monitor_rgba(size);
+        let xor_size = size * size * 4;
+        let and_row_bytes = ((size + 31) / 32) * 4;
+        let and_size = and_row_bytes * size;
+        let bmp_size = 40 + xor_size + and_size;
 
-    ico.push(w as u8);
-    ico.push(h as u8);
-    ico.push(0);
-    ico.push(0);
-    ico.extend_from_slice(&1u16.to_le_bytes());
-    ico.extend_from_slice(&32u16.to_le_bytes());
-    ico.extend_from_slice(&bmp_size.to_le_bytes());
-    ico.extend_from_slice(&22u32.to_le_bytes());
+        let mut bmp = Vec::with_capacity(bmp_size as usize);
+        bmp.extend_from_slice(&40u32.to_le_bytes());
+        bmp.extend_from_slice(&(size as i32).to_le_bytes());
+        bmp.extend_from_slice(&((size * 2) as i32).to_le_bytes());
+        bmp.extend_from_slice(&1u16.to_le_bytes());
+        bmp.extend_from_slice(&32u16.to_le_bytes());
+        bmp.extend_from_slice(&0u32.to_le_bytes());
+        bmp.extend_from_slice(&(xor_size + and_size).to_le_bytes());
+        bmp.extend_from_slice(&0i32.to_le_bytes());
+        bmp.extend_from_slice(&0i32.to_le_bytes());
+        bmp.extend_from_slice(&0u32.to_le_bytes());
+        bmp.extend_from_slice(&0u32.to_le_bytes());
 
-    ico.extend_from_slice(&40u32.to_le_bytes());
-    ico.extend_from_slice(&(w as i32).to_le_bytes());
-    ico.extend_from_slice(&((h * 2) as i32).to_le_bytes());
-    ico.extend_from_slice(&1u16.to_le_bytes());
-    ico.extend_from_slice(&32u16.to_le_bytes());
-    ico.extend_from_slice(&0u32.to_le_bytes());
-    ico.extend_from_slice(&(xor_size + and_size).to_le_bytes());
-    ico.extend_from_slice(&0i32.to_le_bytes());
-    ico.extend_from_slice(&0i32.to_le_bytes());
-    ico.extend_from_slice(&0u32.to_le_bytes());
-    ico.extend_from_slice(&0u32.to_le_bytes());
-
-    for y in (0..h).rev() {
-        for x in 0..w {
-            let idx = ((y * w + x) * 4) as usize;
-            ico.push(rgba[idx + 2]);
-            ico.push(rgba[idx + 1]);
-            ico.push(rgba[idx]);
-            ico.push(rgba[idx + 3]);
+        for y in (0..size).rev() {
+            for x in 0..size {
+                let idx = ((y * size + x) * 4) as usize;
+                bmp.push(rgba[idx + 2]);
+                bmp.push(rgba[idx + 1]);
+                bmp.push(rgba[idx]);
+                bmp.push(rgba[idx + 3]);
+            }
         }
+
+        bmp.extend(std::iter::repeat(0u8).take(and_size as usize));
+        entries.push((size, bmp));
     }
 
-    ico.extend(std::iter::repeat(0u8).take(and_size as usize));
+    let count = entries.len() as u16;
+    let mut offset = 6u32 + (entries.len() as u32) * 16;
+    let total_bytes: usize = offset as usize + entries.iter().map(|(_, b)| b.len()).sum::<usize>();
+    let mut ico = Vec::with_capacity(total_bytes);
+
+    ico.extend_from_slice(&0u16.to_le_bytes());
+    ico.extend_from_slice(&1u16.to_le_bytes());
+    ico.extend_from_slice(&count.to_le_bytes());
+
+    for (size, bmp) in &entries {
+        ico.push(if *size >= 256 { 0 } else { *size as u8 });
+        ico.push(if *size >= 256 { 0 } else { *size as u8 });
+        ico.push(0);
+        ico.push(0);
+        ico.extend_from_slice(&1u16.to_le_bytes());
+        ico.extend_from_slice(&32u16.to_le_bytes());
+        ico.extend_from_slice(&(bmp.len() as u32).to_le_bytes());
+        ico.extend_from_slice(&offset.to_le_bytes());
+        offset += bmp.len() as u32;
+    }
+
+    for (_, bmp) in entries {
+        ico.extend_from_slice(&bmp);
+    }
     ico
 }
 

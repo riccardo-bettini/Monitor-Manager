@@ -1,11 +1,85 @@
 import { UiMonitor, UiPendingFlags, UiVcpOption, UiDiscoveredVcp } from "types.slint";
-import { ParamActionBar } from "param_action_bar.slint";
 
 component DashCard inherits Rectangle {
+    in property <bool> dimmed: false;
     background: #21252e;
     border-radius: 12px;
     border-width: 1px;
     border-color: #2d323e;
+    opacity: dimmed ? 0.45 : 1.0;
+}
+
+component DashRefreshGlyph inherits Rectangle {
+    in property <color> icon-color: #c5cbd6;
+    width: 15px;
+    height: 15px;
+    background: transparent;
+
+    Path {
+        width: 15px;
+        height: 15px;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: 1.8px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        MoveTo { x: 19.5; y: 12; }
+        ArcTo { radius-x: 7.5; radius-y: 7.5; large-arc: true; sweep: true; x: 17.3; y: 6.7; }
+        MoveTo { x: 18.0; y: 3.0; }
+        LineTo { x: 18.0; y: 7.4; }
+        LineTo { x: 13.6; y: 7.4; }
+    }
+}
+
+component DashEditGlyph inherits Rectangle {
+    in property <color> icon-color: #c5cbd6;
+    width: 15px;
+    height: 15px;
+    background: transparent;
+
+    Path {
+        width: 15px;
+        height: 15px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: 2px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        MoveTo { x: 16.5; y: 3.5; }
+        LineTo { x: 20.5; y: 7.5; }
+        LineTo { x: 8; y: 20; }
+        LineTo { x: 4; y: 20; }
+        LineTo { x: 4; y: 16; }
+        Close {}
+    }
+}
+
+component DashCheckGlyph inherits Rectangle {
+    in property <color> icon-color: #ffffff;
+    width: 15px;
+    height: 15px;
+    background: transparent;
+
+    Path {
+        width: 15px;
+        height: 15px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: 2.4px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        MoveTo { x: 5; y: 12.5; }
+        LineTo { x: 10; y: 17.5; }
+        LineTo { x: 19; y: 7; }
+    }
 }
 
 component DashChip inherits Rectangle {
@@ -14,27 +88,31 @@ component DashChip inherits Rectangle {
     in property <bool> enabled: true;
     in property <color> accent: #f05a46;
     in property <string> glow-style: "subtle";
+    in property <length> font-sz: 12.5px;
+    in property <bool> wheel-enabled: false;
     callback clicked;
+    callback wheel-step(int);
 
-    height: 36px;
-    min-width: 60px;
+    height: 32px;
+    min-width: 44px;
     border-radius: 8px;
-    opacity: enabled ? 1.0 : 0.48;
+    opacity: enabled ? 1.0 : 0.45;
     background: !enabled ? #1a1e26 : (active ? accent.with-alpha(0.22) : (ta.has-hover ? #2f3644 : #191d25));
     border-width: active ? (glow-style == "intense" ? 2px : 1.5px) : 1px;
     border-color: !enabled ? #272c38 : (active ? accent : (ta.has-hover ? accent.with-alpha(0.42) : #343a49));
     animate background, border-color { duration: 120ms; }
 
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
+        padding-left: 8px;
+        padding-right: 8px;
         alignment: center;
         Text {
             text: root.text;
             color: active ? #ffffff : #dce1eb;
-            font-size: 13px;
+            font-size: root.font-sz;
             font-weight: active ? 700 : 600;
             vertical-alignment: center;
+            horizontal-alignment: center;
             overflow: elide;
         }
     }
@@ -43,36 +121,14 @@ component DashChip inherits Rectangle {
         enabled: root.enabled;
         mouse-cursor: enabled ? pointer : default;
         clicked => { root.clicked(); }
-    }
-}
-
-component DashToggle inherits Rectangle {
-    in property <bool> checked: false;
-    in property <bool> enabled: true;
-    in property <color> accent: #f05a46;
-    callback toggled(bool);
-
-    width: 50px;
-    height: 28px;
-    border-radius: 14px;
-    background: checked ? accent : #323846;
-    opacity: enabled ? 1.0 : 0.45;
-    animate background { duration: 150ms; }
-
-    Rectangle {
-        width: 22px;
-        height: 22px;
-        y: 3px;
-        x: checked ? 25px : 3px;
-        border-radius: 11px;
-        background: #ffffff;
-        animate x { duration: 150ms; }
-    }
-
-    TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: pointer;
-        clicked => { root.toggled(!root.checked); }
+        scroll-event(ev) => {
+            if (root.enabled && root.wheel-enabled) {
+                let d = ev.delta-y != 0px ? (ev.delta-y > 0px ? 1 : -1) : (ev.delta-x > 0px ? 1 : (ev.delta-x < 0px ? -1 : 0));
+                if (d != 0) { root.wheel-step(d); }
+                return accept;
+            }
+            reject
+        }
     }
 }
 
@@ -91,7 +147,7 @@ component DashSlider inherits Rectangle {
     property <bool> instant-track: is-dragging || wheel-stepping;
     property <int> effective-val: instant-track ? drag-val : value;
 
-    height: 36px;
+    height: 28px;
     background: transparent;
 
     Timer {
@@ -117,9 +173,9 @@ component DashSlider inherits Rectangle {
 
     Rectangle {
         y: (parent.height - self.height) / 2;
-        height: 8px;
+        height: 7px;
         width: 100%;
-        border-radius: 4px;
+        border-radius: 3.5px;
         background: #3a404e;
 
         Rectangle {
@@ -127,30 +183,30 @@ component DashSlider inherits Rectangle {
             y: 0px;
             height: 100%;
             width: parent.width * root.ratio;
-            border-radius: 4px;
+            border-radius: 3.5px;
             background: root.enabled ? root.track-color : #555b69;
             animate width { duration: root.instant-track ? 0ms : 150ms; }
         }
     }
 
     if root.enabled && root.glow-style != "none" : Rectangle {
-        width: (root.glow-style == "intense" ? 28px : 24px) + (ta.has-hover ? 4px : 0px);
+        width: (root.glow-style == "intense" ? 24px : 20px) + (ta.has-hover ? 3px : 0px);
         height: self.width;
         border-radius: self.width / 2;
-        x: (parent.width - 20px) * root.ratio + 10px - self.width / 2;
+        x: (parent.width - 18px) * root.ratio + 9px - self.width / 2;
         y: (parent.height - self.height) / 2;
-        background: root.track-color.with-alpha(root.glow-style == "intense" ? 0.32 : 0.18);
+        background: root.track-color.with-alpha(root.glow-style == "intense" ? 0.30 : 0.16);
         animate x { duration: root.instant-track ? 0ms : 150ms; }
     }
 
     Rectangle {
-        width: ta.pressed ? 23px : (ta.has-hover ? 22px : 20px);
+        width: ta.pressed ? 20px : (ta.has-hover ? 19px : 18px);
         height: self.width;
         border-radius: self.width / 2;
         x: (parent.width - self.width) * root.ratio;
         y: (parent.height - self.height) / 2;
         background: root.enabled ? root.track-color : #6c7382;
-        border-width: 2.5px;
+        border-width: 2px;
         border-color: #21252e;
         animate x { duration: root.instant-track ? 0ms : 150ms; }
     }
@@ -202,45 +258,87 @@ component DashSlider inherits Rectangle {
 }
 
 component DashArcGauge inherits Rectangle {
-    in property <int> percentage: 75;
-    in property <string> label: "Luminosità";
+    in property <int> value: 75;
+    in property <int> minimum: 0;
+    in property <int> maximum: 100;
+    in property <string> value-text: "";
+    in property <string> label: "";
     in property <color> accent: #f05a46;
     in property <string> glow-style: "subtle";
+    in property <length> gauge-size: 138px;
+    in property <length> value-font-size: 26px;
     in property <bool> enabled: true;
     callback adjusted(int);
 
+    property <int> safe-span: Math.max(1, root.maximum - root.minimum);
+    property <float> ratio: Math.clamp((root.value - root.minimum) / root.safe-span, 0.0, 1.0);
     property <angle> start-ang: 140deg;
-    property <angle> sweep-ang: Math.max(0.5, Math.clamp(percentage, 0, 100) * 2.6) * 1deg;
+    property <angle> sweep-ang: Math.max(0.5, root.ratio * 260.0) * 1deg;
     property <angle> end-ang: start-ang + sweep-ang;
 
-    width: 138px;
-    height: 138px;
+    property <length> drag-start-x: 0px;
+    property <length> drag-start-y: 0px;
+    property <int> drag-start-val: 0;
+    property <bool> is-dragging: false;
+
+    width: root.gauge-size;
+    height: root.gauge-size;
     background: transparent;
 
-    TouchArea {
+    ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: enabled ? pointer : default;
+
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                root.is-dragging = true;
+                root.drag-start-x = self.mouse-x;
+                root.drag-start-y = self.mouse-y;
+                root.drag-start-val = root.value;
+            } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                root.is-dragging = false;
+            }
+        }
+
+        moved => {
+            if (self.enabled && self.pressed && root.is-dragging) {
+                let delta-px = (self.mouse-x - root.drag-start-x) - (self.mouse-y - root.drag-start-y);
+                let delta-val = Math.round((delta-px / 110px) * root.safe-span);
+                let nv = Math.clamp(root.drag-start-val + delta-val, root.minimum, root.maximum);
+                if (nv != root.value) {
+                    root.adjusted(nv);
+                }
+            }
+        }
+
         scroll-event(ev) => {
             if (root.enabled) {
-                let d = ev.delta-y != 0px ? (ev.delta-y > 0px ? 2 : -2) : 0;
+                let step = root.safe-span >= 20 ? 2 : 1;
+                let d = ev.delta-y != 0px ? (ev.delta-y > 0px ? step : -step) : (ev.delta-x > 0px ? step : (ev.delta-x < 0px ? -step : 0));
                 if (d != 0) {
-                    root.adjusted(Math.clamp(root.percentage + d, 0, 100));
+                    root.adjusted(Math.clamp(root.value + d, root.minimum, root.maximum));
                 }
             }
             accept
         }
     }
 
-    if root.glow-style != "none" : Rectangle {
-        width: 122px; height: 122px; border-radius: 61px;
+    if root.enabled && root.glow-style != "none" : Rectangle {
+        width: root.gauge-size * 0.88;
+        height: self.width;
+        border-radius: self.width / 2;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         background: accent.with-alpha(glow-style == "intense" ? 0.14 : 0.06);
     }
 
     Rectangle {
-        width: 96px; height: 96px; border-radius: 48px;
-        background: #171b23; border-width: 1px; border-color: #262c38;
+        width: root.gauge-size * 0.70;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: #171b23;
+        border-width: 1px;
+        border-color: #262c38;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
     }
@@ -252,7 +350,7 @@ component DashArcGauge inherits Rectangle {
         ArcTo { radius-x: 40; radius-y: 40; large-arc: true; sweep: true; x: 50 + 40 * Math.cos(400deg); y: 50 + 40 * Math.sin(400deg); }
     }
 
-    if Math.clamp(percentage, 0, 100) > 0 : Path {
+    if root.enabled && root.ratio > 0.0 : Path {
         width: 100%; height: 100%; viewbox-width: 100; viewbox-height: 100;
         fill: transparent; stroke: accent; stroke-width: 8.5px; stroke-line-cap: round;
         MoveTo { x: 50 + 40 * Math.cos(start-ang); y: 50 + 40 * Math.sin(start-ang); }
@@ -262,8 +360,20 @@ component DashArcGauge inherits Rectangle {
     VerticalLayout {
         alignment: center;
         spacing: 2px;
-        Text { text: "\{Math.clamp(percentage, 0, 100)}%"; color: #ffffff; font-size: 28px; font-weight: 800; horizontal-alignment: center; }
-        Text { text: label; color: #9da5b4; font-size: 12px; font-weight: 600; horizontal-alignment: center; }
+        Text {
+            text: !root.enabled ? "--" : (root.value-text != "" ? root.value-text : "\{root.value}%");
+            color: root.enabled ? #ffffff : #6b7280;
+            font-size: root.value-font-size;
+            font-weight: 800;
+            horizontal-alignment: center;
+        }
+        if root.label != "" : Text {
+            text: root.label;
+            color: root.enabled ? #9da5b4 : #6b7280;
+            font-size: 11px;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
     }
 }
 
@@ -282,7 +392,32 @@ export component UnifiedDashboardView inherits VerticalLayout {
 
     in property <int> current-brightness: 75;
     in property <int> current-contrast: 50;
+    in property <int> current-saturation: 50;
     in property <int> current-volume: 40;
+    in property <int> current-red-gain: 50;
+    in property <int> current-green-gain: 50;
+    in property <int> current-blue-gain: 50;
+
+    in property <int> preset-1: 100;
+    in property <int> preset-2: 65;
+    in property <int> preset-3: 35;
+
+    property <bool> editing-presets: false;
+    property <int> editing-mon-id: -1;
+    property <bool> is-editing-presets: root.editing-presets && root.editing-mon-id == mon.id;
+    property <string> edit-p1: "100";
+    property <string> edit-p2: "65";
+    property <string> edit-p3: "35";
+
+    callback save-brightness-presets(int, int, int, int);
+
+    function commit-presets() {
+        let p1 = root.edit-p1.is-float() ? Math.clamp(Math.round(root.edit-p1.to-float()), 0, 100) : root.preset-1;
+        let p2 = root.edit-p2.is-float() ? Math.clamp(Math.round(root.edit-p2.to-float()), 0, 100) : root.preset-2;
+        let p3 = root.edit-p3.is-float() ? Math.clamp(Math.round(root.edit-p3.to-float()), 0, 100) : root.preset-3;
+        root.save-brightness-presets(mon.id, p1, p2, p3);
+        root.editing-presets = false;
+    }
 
     // Azioni immediate (senza Salva/Indietro/Ripristina)
     callback set-vcp(int, int, int);
@@ -294,6 +429,8 @@ export component UnifiedDashboardView inherits VerticalLayout {
     callback set-asus-panel-overdrive(bool);
     callback rescan-monitors();
     callback apply-preset(int, int, int);
+    callback reset-rgb(int);
+    callback set-gamevisual-setting(int, string, int);
 
     // ASUS GameVisual
     callback select-gamevisual-mode(int, int);
@@ -314,21 +451,22 @@ export component UnifiedDashboardView inherits VerticalLayout {
     callback undo-param(int, string);
     callback save-param(int, string);
 
-    spacing: is-compact ? 14px : 18px;
+    spacing: 14px;
     alignment: start;
 
     // ========================================================================
-    // BLOCCO 1: HERO MONITOR + LUMINOSITÀ (immediata) + CONTRASTO (specifico)
+    // BLOCCO PRINCIPALE IN ALTO: HERO MONITOR + PRESET 2x2 + GAUGE LUMINOSITÀ
     // ========================================================================
     DashCard {
         VerticalLayout {
             padding: is-compact ? 18px : 22px;
-            spacing: 16px;
+            spacing: 14px;
 
             HorizontalLayout {
-                spacing: 20px;
+                spacing: 18px;
                 alignment: space-between;
 
+                // Info monitor a sinistra
                 VerticalLayout {
                     horizontal-stretch: 1;
                     alignment: center;
@@ -337,7 +475,7 @@ export component UnifiedDashboardView inherits VerticalLayout {
                     Text {
                         text: mon.name;
                         color: #f4f6fa;
-                        font-size: is-compact ? 24px : 28px;
+                        font-size: is-compact ? 23px : 26px;
                         font-weight: 800;
                         overflow: elide;
                     }
@@ -362,7 +500,7 @@ export component UnifiedDashboardView inherits VerticalLayout {
                                     text: mon.ddc-supported
                                         ? (is-en ? "DDC/CI Active" : "DDC/CI Attivo")
                                         : (mon.is-internal-wmi ? (is-en ? "Internal WMI" : "WMI Integrato") : (is-en ? "Read-Only" : "Solo Lettura"));
-                                    color: #e4e8f2; font-size: 12.5px; font-weight: 600; vertical-alignment: center;
+                                    color: #e4e8f2; font-size: 12px; font-weight: 600; vertical-alignment: center;
                                 }
                             }
                         }
@@ -375,7 +513,7 @@ export component UnifiedDashboardView inherits VerticalLayout {
                             border-color: #343a49;
                             HorizontalLayout {
                                 padding-left: 10px; padding-right: 10px; alignment: center;
-                                Text { text: mon.resolution; color: #cbd3e2; font-size: 12.5px; font-weight: 600; vertical-alignment: center; }
+                                Text { text: mon.resolution; color: #cbd3e2; font-size: 12px; font-weight: 600; vertical-alignment: center; }
                             }
                         }
 
@@ -383,7 +521,7 @@ export component UnifiedDashboardView inherits VerticalLayout {
                             height: 28px; border-radius: 6px; background: accent.with-alpha(0.18); border-width: 1px; border-color: accent.with-alpha(0.5);
                             HorizontalLayout {
                                 padding-left: 10px; padding-right: 10px; alignment: center;
-                                Text { text: mon.is-oled ? "ASUS OLED" : "ASUS"; color: accent.brighter(0.25); font-size: 12px; font-weight: 800; vertical-alignment: center; }
+                                Text { text: mon.is-oled ? "ASUS OLED" : "ASUS"; color: accent.brighter(0.25); font-size: 11.5px; font-weight: 800; vertical-alignment: center; }
                             }
                         }
 
@@ -391,376 +529,718 @@ export component UnifiedDashboardView inherits VerticalLayout {
                             height: 28px; border-radius: 6px; background: accent.with-alpha(0.18); border-width: 1px; border-color: accent.with-alpha(0.5);
                             HorizontalLayout {
                                 padding-left: 10px; padding-right: 10px; alignment: center;
-                                Text { text: "AOC"; color: accent.brighter(0.25); font-size: 12px; font-weight: 800; vertical-alignment: center; }
+                                Text { text: "AOC"; color: accent.brighter(0.25); font-size: 11.5px; font-weight: 800; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                }
+
+                // Preset rapidi luminosità in griglia 2x2 + Gauge circolare ingrandito + Refresh icon-only
+                HorizontalLayout {
+                    spacing: 16px;
+                    alignment: end;
+
+                    // Griglia 2x2 Preset Luminosità (3 celle preset con modifica inline + 1 cella Modifica/Conferma)
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        opacity: (mon.brightness-sup || mon.is-internal-wmi) ? 1.0 : 0.42;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            if !root.is-editing-presets : DashChip {
+                                width: 64px;
+                                height: 34px;
+                                text: "\{root.preset-1}%";
+                                active: root.current-brightness == root.preset-1;
+                                enabled: mon.brightness-sup || mon.is-internal-wmi;
+                                accent: root.accent;
+                                glow-style: root.glow-style;
+                                clicked => { root.set-vcp(mon.id, 16, root.preset-1); }
+                            }
+                            if root.is-editing-presets : Rectangle {
+                                width: 64px;
+                                height: 34px;
+                                border-radius: 8px;
+                                background: #141820;
+                                border-width: 1.5px;
+                                border-color: root.accent.with-alpha(0.75);
+
+                                TouchArea {
+                                    scroll-event(ev) => {
+                                        let d = ev.delta-y != 0px ? (ev.delta-y > 0px ? 2 : -2) : (ev.delta-x > 0px ? 2 : (ev.delta-x < 0px ? -2 : 0));
+                                        if (d != 0 && root.edit-p1.is-float()) {
+                                            root.edit-p1 = "\{Math.clamp(Math.round(root.edit-p1.to-float()) + d, 0, 100)}";
+                                        }
+                                        accept
+                                    }
+                                }
+                                TextInput {
+                                    x: 6px; y: 4px; width: parent.width - 12px; height: parent.height - 8px;
+                                    text <=> root.edit-p1;
+                                    color: #ffffff;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    input-type: number;
+                                    accepted => { root.commit-presets(); }
+                                }
+                            }
+
+                            if !root.is-editing-presets : DashChip {
+                                width: 64px;
+                                height: 34px;
+                                text: "\{root.preset-2}%";
+                                active: root.current-brightness == root.preset-2;
+                                enabled: mon.brightness-sup || mon.is-internal-wmi;
+                                accent: root.accent;
+                                glow-style: root.glow-style;
+                                clicked => { root.set-vcp(mon.id, 16, root.preset-2); }
+                            }
+                            if root.is-editing-presets : Rectangle {
+                                width: 64px;
+                                height: 34px;
+                                border-radius: 8px;
+                                background: #141820;
+                                border-width: 1.5px;
+                                border-color: root.accent.with-alpha(0.75);
+
+                                TouchArea {
+                                    scroll-event(ev) => {
+                                        let d = ev.delta-y != 0px ? (ev.delta-y > 0px ? 2 : -2) : (ev.delta-x > 0px ? 2 : (ev.delta-x < 0px ? -2 : 0));
+                                        if (d != 0 && root.edit-p2.is-float()) {
+                                            root.edit-p2 = "\{Math.clamp(Math.round(root.edit-p2.to-float()) + d, 0, 100)}";
+                                        }
+                                        accept
+                                    }
+                                }
+                                TextInput {
+                                    x: 6px; y: 4px; width: parent.width - 12px; height: parent.height - 8px;
+                                    text <=> root.edit-p2;
+                                    color: #ffffff;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    input-type: number;
+                                    accepted => { root.commit-presets(); }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            if !root.is-editing-presets : DashChip {
+                                width: 64px;
+                                height: 34px;
+                                text: "\{root.preset-3}%";
+                                active: root.current-brightness == root.preset-3;
+                                enabled: mon.brightness-sup || mon.is-internal-wmi;
+                                accent: root.accent;
+                                glow-style: root.glow-style;
+                                clicked => { root.set-vcp(mon.id, 16, root.preset-3); }
+                            }
+                            if root.is-editing-presets : Rectangle {
+                                width: 64px;
+                                height: 34px;
+                                border-radius: 8px;
+                                background: #141820;
+                                border-width: 1.5px;
+                                border-color: root.accent.with-alpha(0.75);
+
+                                TouchArea {
+                                    scroll-event(ev) => {
+                                        let d = ev.delta-y != 0px ? (ev.delta-y > 0px ? 2 : -2) : (ev.delta-x > 0px ? 2 : (ev.delta-x < 0px ? -2 : 0));
+                                        if (d != 0 && root.edit-p3.is-float()) {
+                                            root.edit-p3 = "\{Math.clamp(Math.round(root.edit-p3.to-float()) + d, 0, 100)}";
+                                        }
+                                        accept
+                                    }
+                                }
+                                TextInput {
+                                    x: 6px; y: 4px; width: parent.width - 12px; height: parent.height - 8px;
+                                    text <=> root.edit-p3;
+                                    color: #ffffff;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    input-type: number;
+                                    accepted => { root.commit-presets(); }
+                                }
+                            }
+
+                            // Cella in basso a destra: tasto Modifica / Conferma (solo icona)
+                            Rectangle {
+                                width: 64px;
+                                height: 34px;
+                                border-radius: 8px;
+                                background: root.is-editing-presets ? root.accent.with-alpha(0.26) : (edit-ta.has-hover ? #2f3644 : #191d25);
+                                border-width: 1px;
+                                border-color: root.is-editing-presets ? root.accent : (edit-ta.has-hover ? root.accent.with-alpha(0.45) : #343a49);
+
+                                if !root.is-editing-presets : DashEditGlyph {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    icon-color: edit-ta.has-hover ? root.accent : #c5cbd6;
+                                }
+                                if root.is-editing-presets : DashCheckGlyph {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    icon-color: #ffffff;
+                                }
+
+                                edit-ta := TouchArea {
+                                    enabled: mon.brightness-sup || mon.is-internal-wmi;
+                                    mouse-cursor: self.enabled ? pointer : default;
+                                    clicked => {
+                                        if (!root.is-editing-presets) {
+                                            root.edit-p1 = "\{root.preset-1}";
+                                            root.edit-p2 = "\{root.preset-2}";
+                                            root.edit-p3 = "\{root.preset-3}";
+                                            root.editing-mon-id = mon.id;
+                                            root.editing-presets = true;
+                                        } else {
+                                            root.commit-presets();
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
 
-                    HorizontalLayout {
-                        spacing: 8px;
+                    // Regolatore circolare di Luminosità (ingrandito)
+                    DashArcGauge {
+                        gauge-size: 156px;
+                        value-font-size: 30px;
+                        value: root.current-brightness;
+                        minimum: 0;
+                        maximum: Math.max(100, mon.brightness-max);
+                        label: is-en ? "Brightness" : "Luminosità";
+                        accent: root.accent;
+                        glow-style: root.glow-style;
+                        enabled: mon.brightness-sup || mon.is-internal-wmi;
+                        adjusted(v) => { root.set-vcp(mon.id, 16, v); }
+                    }
+
+                    // Tasto Aggiorna in alto a destra (solo icona freccia circolare)
+                    VerticalLayout {
                         alignment: start;
-                        DashChip {
-                            text: is-en ? "↻ Refresh" : "↻ Aggiorna";
-                            accent: root.accent;
-                            glow-style: root.glow-style;
-                            clicked => { root.rescan-monitors(); }
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 8px;
+                            background: refresh-ta.has-hover ? #2f3644 : #191d25;
+                            border-width: 1px;
+                            border-color: refresh-ta.has-hover ? root.accent.with-alpha(0.55) : #343a49;
+
+                            DashRefreshGlyph {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                icon-color: refresh-ta.has-hover ? root.accent : #c5cbd6;
+                            }
+
+                            refresh-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.rescan-monitors(); }
+                            }
                         }
                     }
                 }
-
-                DashArcGauge {
-                    percentage: root.current-brightness;
-                    label: is-en ? "Brightness" : "Luminosità";
-                    accent: root.accent;
-                    glow-style: root.glow-style;
-                    enabled: mon.brightness-sup || mon.is-internal-wmi;
-                    adjusted(v) => { root.set-vcp(mon.id, 16, v); }
-                }
             }
+        }
+    }
 
-            Rectangle { height: 1px; background: #2d323e; }
+    // ========================================================================
+    // GRIGLIA A 4 COLONNE SOTTO AL BOX PRINCIPALE
+    // ========================================================================
+    dash-grid := VerticalLayout {
+        spacing: 14px;
 
-            // Luminosità (IMMEDIATA — nessun Salva/Indietro/Ripristina)
-            VerticalLayout {
-                spacing: 8px;
-                HorizontalLayout {
+        property <length> col-w: Math.max(120px, (dash-grid.width - 42px) / 4);
+        property <length> col2-w: col-w * 2 + 14px;
+
+        // --------------------------------------------------------------------
+        // RIGA 1: Contrasto (1) | Filtro Luce Blu (1) | Colore RGB (2)
+        // --------------------------------------------------------------------
+        HorizontalLayout {
+            spacing: 14px;
+            alignment: start;
+
+            // SLOT 1: Contrasto (circolare)
+            DashCard {
+                width: dash-grid.col-w;
+                height: 224px;
+                dimmed: !mon.contrast-sup;
+
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
                     alignment: space-between;
-                    Text {
-                        text: is-en ? "Brightness" : "Luminosità";
-                        color: #ffffff; font-size: 15px; font-weight: 700; vertical-alignment: center;
-                    }
-                    HorizontalLayout {
-                        spacing: 6px;
-                        DashChip { text: "35%"; min-width: 50px; height: 30px; active: root.current-brightness == 35; accent: root.accent; clicked => { root.set-vcp(mon.id, 16, 35); } }
-                        DashChip { text: "65%"; min-width: 50px; height: 30px; active: root.current-brightness == 65; accent: root.accent; clicked => { root.set-vcp(mon.id, 16, 65); } }
-                        DashChip { text: "100%"; min-width: 56px; height: 30px; active: root.current-brightness == 100; accent: root.accent; clicked => { root.set-vcp(mon.id, 16, 100); } }
-                        Text {
-                            text: "\{root.current-brightness}%";
-                            color: root.accent.brighter(0.2);
-                            font-size: 15px; font-weight: 800; width: 46px; horizontal-alignment: right; vertical-alignment: center;
-                        }
-                    }
-                }
-                DashSlider {
-                    value: root.current-brightness;
-                    minimum: 0;
-                    maximum: Math.max(100, mon.brightness-max);
-                    track-color: root.accent;
-                    glow-style: root.glow-style;
-                    enabled: mon.brightness-sup || mon.is-internal-wmi;
-                    changed(v) => { root.set-vcp(mon.id, 16, v); }
-                }
-            }
 
-            // Contrasto (SPECIFICO — con anteprima + Ripristina/Indietro/Salva inline)
-            if mon.contrast-sup || !root.hide-unsupported : VerticalLayout {
-                spacing: 6px;
-                HorizontalLayout {
-                    alignment: space-between;
                     Text {
                         text: is-en ? "Contrast" : "Contrasto";
-                        color: mon.contrast-sup ? #eef1f7 : #737b8c;
-                        font-size: 14.5px; font-weight: 600;
+                        color: #ffffff;
+                        font-size: 15px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
                     }
-                    Text {
-                        text: mon.contrast-sup ? "\{root.current-contrast}" : "N/D";
-                        color: mon.contrast-sup ? #ffffff : #737b8c;
-                        font-size: 14.5px; font-weight: 700;
-                    }
-                }
-                DashSlider {
-                    value: root.current-contrast;
-                    minimum: 0;
-                    maximum: Math.max(1, mon.contrast-max);
-                    track-color: root.accent;
-                    glow-style: root.glow-style;
-                    enabled: mon.contrast-sup;
-                    changed(v) => { root.set-vcp-preview(mon.id, 18, v); }
-                }
-                ParamActionBar {
-                    dirty: pending-flags.contrast;
-                    lang-en: root.is-en;
-                    accent-color: root.accent;
-                    compact: root.is-compact;
-                    reset-clicked => { root.reset-param(mon.id, "contrast"); }
-                    undo-clicked => { root.undo-param(mon.id, "contrast"); }
-                    save-clicked => { root.save-param(mon.id, "contrast"); }
-                }
-            }
-        }
-    }
 
-    // ========================================================================
-    // BLOCCO 2: PERSONALIZZATO PER BRAND
-    // ========================================================================
-
-    // 2A. ASUS — GameVisual unificato direttamente nella Dashboard
-    if mon.is-asus : DashCard {
-        VerticalLayout {
-            padding: is-compact ? 18px : 22px;
-            spacing: 14px;
-
-            HorizontalLayout {
-                alignment: space-between;
-                spacing: 10px;
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text { text: "GameVisual"; color: #ffffff; font-size: 17px; font-weight: 700; }
-                    Text {
-                        text: is-en ? "Quick monitor display modes (applied instantly)" : "Modalità rapide del monitor ASUS (applicazione immediata)";
-                        color: #9aa3b5; font-size: 12.5px;
-                    }
-                }
-                HorizontalLayout {
-                    spacing: 6px;
-                    DashChip { text: is-en ? "Compare" : "Confronta"; active: root.compare-active; accent: root.accent; clicked => { root.toggle-compare(mon.id); } }
-                    DashChip { text: is-en ? "Reset" : "Ripristina"; accent: root.accent; clicked => { root.reset-gamevisual-mode(mon.id); } }
-                    DashChip { text: is-en ? "Import" : "Importa"; accent: root.accent; clicked => { root.import-display-profile(mon.id); } }
-                    DashChip { text: is-en ? "Export" : "Esporta"; accent: root.accent; clicked => { root.export-display-profile(mon.id); } }
-                }
-            }
-
-            for row in [0, 1, 2] : HorizontalLayout {
-                spacing: 10px;
-                for col in [0, 1, 2] : DashChip {
-                    property <int> idx: row * 3 + col;
-                    property <[string]> it-names: ["Scenario", "Corsa", "Cinema", "RTS/RPG", "FPS", "sRGB", "MOBA", "Visione Notturna", "Utente"];
-                    property <[string]> en-names: ["Scenery", "Racing", "Cinema", "RTS/RPG", "FPS", "sRGB", "MOBA", "Night Vision", "User"];
-                    horizontal-stretch: 1;
-                    height: 44px;
-                    text: root.is-en ? en-names[idx] : it-names[idx];
-                    active: mon.gamevisual-mode == idx;
-                    enabled: mon.gamevisual-sup && !root.power-saving-mode;
-                    accent: root.accent;
-                    glow-style: root.glow-style;
-                    clicked => { root.select-gamevisual-mode(mon.id, idx); }
-                }
-            }
-        }
-    }
-
-    // 2B. AOC — Game Mode, Eco Mode e Low Blue direttamente nella Dashboard
-    if mon.is-aoc : DashCard {
-        VerticalLayout {
-            padding: is-compact ? 18px : 22px;
-            spacing: 14px;
-
-            Text {
-                text: is-en ? "AOC Quick Modes" : "Modalità Rapide AOC";
-                color: #ffffff; font-size: 17px; font-weight: 700;
-            }
-
-            VerticalLayout {
-                spacing: 6px;
-                Text { text: is-en ? "Game Mode (instant)" : "Modalità Gioco (immediata)"; color: #c5cbd6; font-size: 13.5px; font-weight: 600; }
-                HorizontalLayout {
-                    spacing: 6px;
-                    for gm[idx] in (is-en ? ["Off", "FPS", "RTS", "Racing", "Gamer 1", "Gamer 2"] : ["Off", "FPS", "RTS", "Corsa", "Gamer 1", "Gamer 2"]) : DashChip {
-                        horizontal-stretch: 1;
-                        text: gm;
-                        active: mon.aoc-game-mode == idx;
-                        accent: root.accent;
-                        glow-style: root.glow-style;
-                        clicked => { root.aoc-set-game-mode(mon.id, idx); }
-                    }
-                }
-            }
-
-            VerticalLayout {
-                spacing: 6px;
-                Text { text: is-en ? "Eco Mode (instant)" : "Modalità Eco (immediata)"; color: #c5cbd6; font-size: 13.5px; font-weight: 600; }
-                HorizontalLayout {
-                    spacing: 6px;
-                    for eco[idx] in (is-en ? ["Standard", "Text", "Internet", "Game", "Movie", "Sports"] : ["Standard", "Testo", "Internet", "Gioco", "Film", "Sport"]) : DashChip {
-                        horizontal-stretch: 1;
-                        text: eco;
-                        active: mon.aoc-eco-mode == idx;
-                        accent: root.accent;
-                        glow-style: root.glow-style;
-                        clicked => { root.aoc-set-eco-mode(mon.id, idx); }
-                    }
-                }
-            }
-
-            VerticalLayout {
-                spacing: 6px;
-                Text { text: is-en ? "Low Blue Mode" : "Luce Blu Bassa"; color: #c5cbd6; font-size: 13.5px; font-weight: 600; }
-                HorizontalLayout {
-                    spacing: 6px;
-                    for lb[idx] in (is-en ? ["Off", "Multimedia", "Internet", "Office", "Reading"] : ["Off", "Multimedia", "Internet", "Ufficio", "Lettura"]) : DashChip {
-                        horizontal-stretch: 1;
-                        text: lb;
-                        active: mon.aoc-low-blue == idx;
-                        accent: root.accent;
-                        glow-style: root.glow-style;
-                        clicked => { root.aoc-set-low-blue(mon.id, idx); }
-                    }
-                }
-                ParamActionBar {
-                    dirty: pending-flags.aoc-low-blue;
-                    lang-en: root.is-en;
-                    accent-color: root.accent;
-                    compact: root.is-compact;
-                    reset-clicked => { root.reset-param(mon.id, "aoc_low_blue"); }
-                    undo-clicked => { root.undo-param(mon.id, "aoc_low_blue"); }
-                    save-clicked => { root.save-param(mon.id, "aoc_low_blue"); }
-                }
-            }
-        }
-    }
-
-    // 2C. Laptop WMI — Display Nativo (SENZA Luce Notturna, ora in Windows)
-    if mon.is-internal-wmi && !mon.is-asus && !mon.is-aoc : DashCard {
-        VerticalLayout {
-            padding: is-compact ? 18px : 22px;
-            spacing: 14px;
-
-            Text {
-                text: is-en ? "Native Display Controls" : "Controlli Display Nativo";
-                color: #ffffff; font-size: 17px; font-weight: 700;
-            }
-
-            if mon.available-hz.length > 0 : HorizontalLayout {
-                spacing: 8px; alignment: start;
-                Text { text: "Hz:"; color: #c5cbd6; font-size: 13.5px; font-weight: 600; width: 92px; vertical-alignment: center; }
-                for hz in mon.available-hz : DashChip {
-                    text: hz + " Hz";
-                    active: mon.current-hz == hz;
-                    accent: root.accent;
-                    clicked => { root.set-refresh-rate(mon.id, hz); }
-                }
-            }
-
-            if mon.available-dpi-scales.length > 0 : HorizontalLayout {
-                spacing: 8px; alignment: start;
-                Text { text: is-en ? "DPI Scale:" : "Scala DPI:"; color: #c5cbd6; font-size: 13.5px; font-weight: 600; width: 92px; vertical-alignment: center; }
-                for pct in mon.available-dpi-scales : DashChip {
-                    text: pct + "%";
-                    active: mon.dpi-scale-pct == pct;
-                    accent: root.accent;
-                    clicked => { root.set-dpi-scale(mon.id, pct); }
-                }
-            }
-
-            HorizontalLayout {
-                spacing: 8px; alignment: start;
-                Text { text: is-en ? "Orientation:" : "Orientamento:"; color: #c5cbd6; font-size: 13.5px; font-weight: 600; width: 92px; vertical-alignment: center; }
-                for deg in [0, 90, 180, 270] : DashChip {
-                    text: deg + "°";
-                    active: mon.orientation-deg == deg;
-                    accent: root.accent;
-                    clicked => { root.set-orientation(mon.id, deg); }
-                }
-            }
-
-            if mon.hdr-supported : HorizontalLayout {
-                alignment: space-between;
-                Text { text: "Windows HDR"; color: #eef1f7; font-size: 14px; font-weight: 600; vertical-alignment: center; }
-                DashToggle { checked: mon.hdr-enabled; accent: root.accent; toggled(v) => { root.set-hdr(mon.id, v); } }
-            }
-
-            if root.asus-panel-od-sup : HorizontalLayout {
-                alignment: space-between;
-                Text { text: "ASUS Panel Overdrive"; color: #eef1f7; font-size: 14px; font-weight: 600; vertical-alignment: center; }
-                DashToggle { checked: root.asus-panel-od-en; accent: root.accent; toggled(v) => { root.set-asus-panel-overdrive(v); } }
-            }
-        }
-    }
-
-    // 2D. Monitor Esterno Generico — Preset rapidi + Hz + HDR
-    if !mon.is-asus && !mon.is-aoc && !mon.is-internal-wmi : DashCard {
-        VerticalLayout {
-            padding: is-compact ? 18px : 22px;
-            spacing: 14px;
-
-            Text {
-                text: is-en ? "Quick Presets & Display" : "Preset Rapidi & Display";
-                color: #ffffff; font-size: 17px; font-weight: 700;
-            }
-
-            HorizontalLayout {
-                spacing: 8px;
-                DashChip { horizontal-stretch: 1; text: "Gaming"; accent: root.accent; clicked => { root.apply-preset(mon.id, 90, 75); } }
-                DashChip { horizontal-stretch: 1; text: "Cinema"; accent: root.accent; clicked => { root.apply-preset(mon.id, 65, 80); } }
-                DashChip { horizontal-stretch: 1; text: is-en ? "Reading" : "Lettura"; accent: root.accent; clicked => { root.apply-preset(mon.id, 40, 50); } }
-                DashChip { horizontal-stretch: 1; text: is-en ? "Work" : "Ufficio"; accent: root.accent; clicked => { root.apply-preset(mon.id, 60, 55); } }
-            }
-
-            if mon.available-hz.length > 0 : HorizontalLayout {
-                spacing: 8px; alignment: start;
-                Text { text: "Refresh:"; color: #c5cbd6; font-size: 13.5px; font-weight: 600; width: 74px; vertical-alignment: center; }
-                for hz in mon.available-hz : DashChip {
-                    text: hz + " Hz";
-                    active: mon.current-hz == hz;
-                    accent: root.accent;
-                    clicked => { root.set-refresh-rate(mon.id, hz); }
-                }
-            }
-
-            if mon.hdr-supported : HorizontalLayout {
-                alignment: space-between;
-                Text { text: "Windows HDR"; color: #eef1f7; font-size: 14px; font-weight: 600; vertical-alignment: center; }
-                DashToggle { checked: mon.hdr-enabled; accent: root.accent; toggled(v) => { root.set-hdr(mon.id, v); } }
-            }
-        }
-    }
-
-    // ========================================================================
-    // BLOCCO 3: AUDIO & SORGENTE INPUT (immediati, solo se supportati)
-    // ========================================================================
-    if mon.volume-sup || mon.input-sup : DashCard {
-        VerticalLayout {
-            padding: is-compact ? 18px : 22px;
-            spacing: 14px;
-
-            Text {
-                text: is-en ? "Audio & Input Source" : "Audio & Sorgente Input";
-                color: #ffffff; font-size: 17px; font-weight: 700;
-            }
-
-            if mon.volume-sup : VerticalLayout {
-                spacing: 6px;
-                HorizontalLayout {
-                    alignment: space-between;
-                    Text { text: is-en ? "Speaker Volume" : "Volume Altoparlanti"; color: #e4e8f2; font-size: 14px; font-weight: 600; }
                     HorizontalLayout {
-                        spacing: 10px;
-                        Text { text: "\{root.current-volume}%"; color: #ffffff; font-size: 14px; font-weight: 700; vertical-alignment: center; }
-                        if mon.is-aoc : DashChip {
-                            text: mon.aoc-audio-mute ? (is-en ? "Unmute" : "Riattiva") : (is-en ? "Mute" : "Muto");
-                            height: 30px;
-                            active: mon.aoc-audio-mute;
+                        alignment: center;
+                        DashArcGauge {
+                            gauge-size: 132px;
+                            value-font-size: 25px;
+                            value: root.current-contrast;
+                            minimum: 0;
+                            maximum: Math.max(1, mon.contrast-max);
+                            value-text: mon.contrast-sup ? "\{root.current-contrast}%" : "--";
+                            label: mon.contrast-sup ? (is-en ? "Contrast" : "Contrasto") : (is-en ? "N/A" : "N/D");
                             accent: root.accent;
-                            clicked => { root.aoc-set-audio-mute(mon.id, !mon.aoc-audio-mute); }
+                            glow-style: root.glow-style;
+                            enabled: mon.contrast-sup;
+                            adjusted(v) => { root.set-vcp(mon.id, 18, v); }
+                        }
+                    }
+
+                    Rectangle { height: 2px; background: transparent; }
+                }
+            }
+
+            // SLOT 2: Filtro Luce Blu (numerico su ASUS, testuale su AOC)
+            DashCard {
+                width: dash-grid.col-w;
+                height: 224px;
+                property <bool> bl-sup: (mon.is-asus && mon.blue-light-sup) || mon.is-aoc;
+                property <[string]> aoc-bl-it: ["Off", "Media", "Web", "Ufficio", "Lettura"];
+                property <[string]> aoc-bl-en: ["Off", "Media", "Web", "Office", "Read"];
+                dimmed: !bl-sup;
+
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    alignment: space-between;
+
+                    Text {
+                        text: is-en ? "Blue Light Filter" : "Filtro Luce Blu";
+                        color: #ffffff;
+                        font-size: 15px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+                        DashArcGauge {
+                            gauge-size: 132px;
+                            value-font-size: mon.is-aoc ? 17px : 25px;
+                            value: mon.is-asus ? mon.blue-light : (mon.is-aoc ? mon.aoc-low-blue : 0);
+                            minimum: 0;
+                            maximum: mon.is-asus ? Math.max(1, mon.blue-light-max) : 4;
+                            value-text: (mon.is-asus && mon.blue-light-sup)
+                                ? "\{mon.blue-light}"
+                                : (mon.is-aoc
+                                    ? (is-en ? aoc-bl-en[Math.clamp(mon.aoc-low-blue, 0, 4)] : aoc-bl-it[Math.clamp(mon.aoc-low-blue, 0, 4)])
+                                    : "--");
+                            label: (mon.is-asus && mon.blue-light-sup)
+                                ? (is-en ? "Level" : "Livello")
+                                : (mon.is-aoc ? "AOC" : (is-en ? "N/A" : "N/D"));
+                            accent: root.accent;
+                            glow-style: root.glow-style;
+                            enabled: bl-sup;
+                            adjusted(v) => {
+                                if (mon.is-asus && mon.blue-light-sup) {
+                                    root.set-gamevisual-setting(mon.id, "blue_light", v);
+                                } else if (mon.is-aoc) {
+                                    root.aoc-set-low-blue(mon.id, v);
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 2px; background: transparent; }
+                }
+            }
+
+            // SLOT 3+4: Box Doppio Colore RGB
+            DashCard {
+                width: dash-grid.col2-w;
+                height: 224px;
+                dimmed: !mon.rgb-sup;
+
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: is-en ? "RGB Color Gain" : "Colore RGB";
+                            color: #ffffff;
+                            font-size: 15px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                        DashChip {
+                            height: 26px;
+                            text: is-en ? "Reset" : "Ripristina";
+                            enabled: mon.rgb-sup;
+                            accent: root.accent;
+                            clicked => { root.reset-rgb(mon.id); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text { text: is-en ? "Red (R)" : "Rosso (R)"; color: #ff8a80; font-size: 12.5px; font-weight: 600; }
+                            Text { text: mon.rgb-sup ? "\{root.current-red-gain}" : "--"; color: #ffffff; font-size: 12.5px; font-weight: 700; }
+                        }
+                        DashSlider {
+                            value: root.current-red-gain;
+                            minimum: 0;
+                            maximum: 100;
+                            track-color: #ff5252;
+                            glow-style: root.glow-style;
+                            enabled: mon.rgb-sup;
+                            changed(v) => { root.set-vcp(mon.id, 22, v); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text { text: is-en ? "Green (G)" : "Verde (G)"; color: #81c784; font-size: 12.5px; font-weight: 600; }
+                            Text { text: mon.rgb-sup ? "\{root.current-green-gain}" : "--"; color: #ffffff; font-size: 12.5px; font-weight: 700; }
+                        }
+                        DashSlider {
+                            value: root.current-green-gain;
+                            minimum: 0;
+                            maximum: 100;
+                            track-color: #4caf50;
+                            glow-style: root.glow-style;
+                            enabled: mon.rgb-sup;
+                            changed(v) => { root.set-vcp(mon.id, 24, v); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text { text: is-en ? "Blue (B)" : "Blu (B)"; color: #64b5f6; font-size: 12.5px; font-weight: 600; }
+                            Text { text: mon.rgb-sup ? "\{root.current-blue-gain}" : "--"; color: #ffffff; font-size: 12.5px; font-weight: 700; }
+                        }
+                        DashSlider {
+                            value: root.current-blue-gain;
+                            minimum: 0;
+                            maximum: 100;
+                            track-color: #2196f3;
+                            glow-style: root.glow-style;
+                            enabled: mon.rgb-sup;
+                            changed(v) => { root.set-vcp(mon.id, 26, v); }
                         }
                     }
                 }
-                DashSlider {
-                    value: root.current-volume;
-                    minimum: 0;
-                    maximum: 100;
-                    track-color: root.accent;
-                    glow-style: root.glow-style;
-                    changed(v) => { root.set-vcp(mon.id, 98, v); }
+            }
+        }
+
+        // --------------------------------------------------------------------
+        // RIGA 2: Volume (1) | Saturazione (1) | Impostazioni Display & Sorgente (2)
+        // --------------------------------------------------------------------
+        HorizontalLayout {
+            spacing: 14px;
+            alignment: start;
+
+            // SLOT 1: Volume (circolare grande come gli altri gauge)
+            DashCard {
+                width: dash-grid.col-w;
+                height: 244px;
+                dimmed: !mon.volume-sup;
+
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    alignment: space-between;
+
+                    Text {
+                        text: "Volume";
+                        color: #ffffff;
+                        font-size: 15px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+                        DashArcGauge {
+                            gauge-size: 132px;
+                            value-font-size: 25px;
+                            value: root.current-volume;
+                            minimum: 0;
+                            maximum: 100;
+                            value-text: mon.volume-sup ? "\{root.current-volume}%" : "--";
+                            label: mon.volume-sup ? "Volume" : (is-en ? "N/A" : "N/D");
+                            accent: root.accent;
+                            glow-style: root.glow-style;
+                            enabled: mon.volume-sup;
+                            adjusted(v) => { root.set-vcp(mon.id, 98, v); }
+                        }
+                    }
+
+                    Rectangle { height: 2px; background: transparent; }
                 }
             }
 
-            if mon.input-sup : VerticalLayout {
-                spacing: 8px;
-                Text { text: is-en ? "Input Source" : "Sorgente Input"; color: #e4e8f2; font-size: 14px; font-weight: 600; }
-                HorizontalLayout {
-                    spacing: 8px; alignment: start;
-                    for opt in mon.input-options : DashChip {
-                        text: opt.label;
-                        active: mon.input-source == opt.value;
-                        accent: root.accent;
-                        glow-style: root.glow-style;
-                        clicked => { root.set-vcp(mon.id, 96, opt.value); }
+            // SLOT 2: Saturazione (circolare)
+            DashCard {
+                width: dash-grid.col-w;
+                height: 244px;
+                dimmed: !mon.saturation-sup;
+
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    alignment: space-between;
+
+                    Text {
+                        text: is-en ? "Saturation" : "Saturazione";
+                        color: #ffffff;
+                        font-size: 15px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+                        DashArcGauge {
+                            gauge-size: 132px;
+                            value-font-size: 25px;
+                            value: root.current-saturation;
+                            minimum: 0;
+                            maximum: Math.max(1, mon.saturation-max);
+                            value-text: mon.saturation-sup ? "\{root.current-saturation}%" : "--";
+                            label: mon.saturation-sup ? (is-en ? "Saturation" : "Saturazione") : (is-en ? "N/A" : "N/D");
+                            accent: root.accent;
+                            glow-style: root.glow-style;
+                            enabled: mon.saturation-sup;
+                            adjusted(v) => { root.set-vcp(mon.id, 138, v); }
+                        }
+                    }
+
+                    Rectangle { height: 2px; background: transparent; }
+                }
+            }
+
+            // SLOT 3+4: Box Doppio Impostazioni Display & Sorgente Video
+            DashCard {
+                width: dash-grid.col2-w;
+                height: 244px;
+
+                property <int> active-input-idx:
+                    (mon.input-options.length > 0 && mon.input-options[0].value == mon.input-source) ? 0 :
+                    (mon.input-options.length > 1 && mon.input-options[1].value == mon.input-source) ? 1 :
+                    (mon.input-options.length > 2 && mon.input-options[2].value == mon.input-source) ? 2 :
+                    (mon.input-options.length > 3 && mon.input-options[3].value == mon.input-source) ? 3 :
+                    (mon.input-options.length > 4 && mon.input-options[4].value == mon.input-source) ? 4 :
+                    (mon.input-options.length > 5 && mon.input-options[5].value == mon.input-source) ? 5 : 0;
+
+                property <int> active-hz-idx:
+                    (mon.available-hz.length > 0 && mon.available-hz[0] == mon.current-hz) ? 0 :
+                    (mon.available-hz.length > 1 && mon.available-hz[1] == mon.current-hz) ? 1 :
+                    (mon.available-hz.length > 2 && mon.available-hz[2] == mon.current-hz) ? 2 :
+                    (mon.available-hz.length > 3 && mon.available-hz[3] == mon.current-hz) ? 3 :
+                    (mon.available-hz.length > 4 && mon.available-hz[4] == mon.current-hz) ? 4 :
+                    (mon.available-hz.length > 5 && mon.available-hz[5] == mon.current-hz) ? 5 : 0;
+
+                property <int> active-dpi-idx:
+                    (mon.available-dpi-scales.length > 0 && mon.available-dpi-scales[0] == mon.dpi-scale-pct) ? 0 :
+                    (mon.available-dpi-scales.length > 1 && mon.available-dpi-scales[1] == mon.dpi-scale-pct) ? 1 :
+                    (mon.available-dpi-scales.length > 2 && mon.available-dpi-scales[2] == mon.dpi-scale-pct) ? 2 :
+                    (mon.available-dpi-scales.length > 3 && mon.available-dpi-scales[3] == mon.dpi-scale-pct) ? 3 :
+                    (mon.available-dpi-scales.length > 4 && mon.available-dpi-scales[4] == mon.dpi-scale-pct) ? 4 :
+                    (mon.available-dpi-scales.length > 5 && mon.available-dpi-scales[5] == mon.dpi-scale-pct) ? 5 : 0;
+
+                property <int> active-ori-idx:
+                    mon.orientation-deg == 90 ? 1 :
+                    (mon.orientation-deg == 180 ? 2 : (mon.orientation-deg == 270 ? 3 : 0));
+
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    alignment: space-between;
+
+                    Text {
+                        text: is-en ? "Display & Input Source" : "Impostazioni Display & Sorgente";
+                        color: #ffffff;
+                        font-size: 15px;
+                        font-weight: 700;
+                    }
+
+                    // Riga 1: Sorgente Video
+                    HorizontalLayout {
+                        spacing: 12px;
+                        opacity: mon.input-sup ? 1.0 : 0.42;
+                        Text {
+                            text: is-en ? "Input Source" : "Sorgente Video";
+                            color: #9da5b4;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            width: 112px;
+                            vertical-alignment: center;
+                        }
+                        if mon.input-sup && mon.input-options.length > 0 : HorizontalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 6px;
+                            for opt in mon.input-options : DashChip {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                height: 30px;
+                                font-sz: 11.5px;
+                                text: opt.label;
+                                active: mon.input-source == opt.value;
+                                wheel-enabled: true;
+                                accent: root.accent;
+                                glow-style: root.glow-style;
+                                clicked => { root.set-vcp(mon.id, 96, opt.value); }
+                                wheel-step(d) => {
+                                    let ni = Math.clamp(active-input-idx + d, 0, Math.max(0, mon.input-options.length - 1));
+                                    if (ni >= 0 && ni < mon.input-options.length) {
+                                        root.set-vcp(mon.id, 96, mon.input-options[ni].value);
+                                    }
+                                }
+                            }
+                        }
+                        if !mon.input-sup || mon.input-options.length == 0 : Text {
+                            text: is-en ? "Not supported" : "Non supportata";
+                            color: #6b7280;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    // Riga 2: Refresh (Hz)
+                    HorizontalLayout {
+                        spacing: 12px;
+                        opacity: mon.available-hz.length > 0 ? 1.0 : 0.42;
+                        Text {
+                            text: "Refresh (Hz)";
+                            color: #9da5b4;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            width: 112px;
+                            vertical-alignment: center;
+                        }
+                        if mon.available-hz.length > 0 : HorizontalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 6px;
+                            for hz in mon.available-hz : DashChip {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                height: 30px;
+                                font-sz: 11.5px;
+                                text: "\{hz} Hz";
+                                active: mon.current-hz == hz;
+                                wheel-enabled: true;
+                                accent: root.accent;
+                                glow-style: root.glow-style;
+                                clicked => { root.set-refresh-rate(mon.id, hz); }
+                                wheel-step(d) => {
+                                    let ni = Math.clamp(active-hz-idx + d, 0, Math.max(0, mon.available-hz.length - 1));
+                                    if (ni >= 0 && ni < mon.available-hz.length) {
+                                        root.set-refresh-rate(mon.id, mon.available-hz[ni]);
+                                    }
+                                }
+                            }
+                        }
+                        if mon.available-hz.length == 0 : Text {
+                            text: is-en ? "N/A" : "N/D";
+                            color: #6b7280;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    // Riga 3: Scala DPI
+                    HorizontalLayout {
+                        spacing: 12px;
+                        opacity: mon.available-dpi-scales.length > 0 ? 1.0 : 0.42;
+                        Text {
+                            text: is-en ? "DPI Scale" : "Scala DPI";
+                            color: #9da5b4;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            width: 112px;
+                            vertical-alignment: center;
+                        }
+                        if mon.available-dpi-scales.length > 0 : HorizontalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 6px;
+                            for pct in mon.available-dpi-scales : DashChip {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                height: 30px;
+                                font-sz: 11.5px;
+                                text: "\{pct}%";
+                                active: mon.dpi-scale-pct == pct;
+                                wheel-enabled: true;
+                                accent: root.accent;
+                                glow-style: root.glow-style;
+                                clicked => { root.set-dpi-scale(mon.id, pct); }
+                                wheel-step(d) => {
+                                    let ni = Math.clamp(active-dpi-idx + d, 0, Math.max(0, mon.available-dpi-scales.length - 1));
+                                    if (ni >= 0 && ni < mon.available-dpi-scales.length) {
+                                        root.set-dpi-scale(mon.id, mon.available-dpi-scales[ni]);
+                                    }
+                                }
+                            }
+                        }
+                        if mon.available-dpi-scales.length == 0 : Text {
+                            text: is-en ? "N/A" : "N/D";
+                            color: #6b7280;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    // Riga 4: Orientamento
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: is-en ? "Orientation" : "Orientamento";
+                            color: #9da5b4;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            width: 112px;
+                            vertical-alignment: center;
+                        }
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 6px;
+                            for deg in [0, 90, 180, 270] : DashChip {
+                                property <[int]> ori-vals: [0, 90, 180, 270];
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                height: 30px;
+                                font-sz: 11.5px;
+                                text: "\{deg}°";
+                                active: mon.orientation-deg == deg;
+                                wheel-enabled: true;
+                                accent: root.accent;
+                                glow-style: root.glow-style;
+                                clicked => { root.set-orientation(mon.id, deg); }
+                                wheel-step(d) => {
+                                    let ni = Math.clamp(active-ori-idx + d, 0, 3);
+                                    root.set-orientation(mon.id, ori-vals[ni]);
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
-
 }

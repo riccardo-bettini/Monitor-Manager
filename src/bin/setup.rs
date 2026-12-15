@@ -9,9 +9,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 
-const APP_VERSION: &str = "1.30";
+const APP_VERSION: &str = "2.00";
 const APP_NAME: &str = "Monitor Manager";
 const PAYLOAD_EXE: &[u8] = include_bytes!("../../target/release/monitor-manager.exe");
+const ICON_ICO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/monitor_manager.ico"));
 
 fn apply_windows_rounded_corners() {
     use windows_sys::Win32::Foundation::HWND;
@@ -62,95 +63,6 @@ fn get_install_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("C:\\Program Files"));
     base.join("Programs").join("Monitor Manager")
-}
-
-fn generate_icon_rgba() -> (Vec<u8>, u32, u32) {
-    let w = 32u32;
-    let h = 32u32;
-    let mut rgba = vec![0u8; (w * h * 4) as usize];
-
-    for y in 0..h {
-        for x in 0..w {
-            let idx = ((y * w + x) * 4) as usize;
-            let dx = (x as f32 - 15.5).abs();
-            let dy = (y as f32 - 15.5).abs();
-            if dx <= 14.5
-                && dy <= 14.5
-                && (dx < 11.5
-                    || dy < 11.5
-                    || ((dx - 11.5).powi(2) + (dy - 11.5).powi(2)).sqrt() <= 3.2)
-            {
-                let t = (x + y) as f32 / 64.0;
-                let r = (223.0 * (1.0 - t) + 184.0 * t) as u8;
-                let g = (75.0 * (1.0 - t) + 50.0 * t) as u8;
-                let b = (59.0 * (1.0 - t) + 39.0 * t) as u8;
-                rgba[idx] = r;
-                rgba[idx + 1] = g;
-                rgba[idx + 2] = b;
-                rgba[idx + 3] = 255;
-
-                let in_screen_border = (x >= 6 && x <= 25 && (y == 7 || y == 19))
-                    || (y >= 7 && y <= 19 && (x == 6 || x == 25));
-                let in_stand_neck = (x == 15 || x == 16) && (y >= 20 && y <= 23);
-                let in_stand_base = y == 24 && (x >= 11 && x <= 20);
-
-                if in_screen_border || in_stand_neck || in_stand_base {
-                    rgba[idx] = 255;
-                    rgba[idx + 1] = 255;
-                    rgba[idx + 2] = 255;
-                    rgba[idx + 3] = 255;
-                }
-            }
-        }
-    }
-    (rgba, w, h)
-}
-
-fn build_ico_bytes() -> Vec<u8> {
-    let (rgba, w, h) = generate_icon_rgba();
-    let xor_size = (w * h * 4) as u32;
-    let and_row_bytes = ((w + 31) / 32) * 4;
-    let and_size = and_row_bytes * h;
-    let bmp_size = 40 + xor_size + and_size;
-
-    let mut ico = Vec::with_capacity((6 + 16 + bmp_size) as usize);
-    ico.extend_from_slice(&0u16.to_le_bytes());
-    ico.extend_from_slice(&1u16.to_le_bytes());
-    ico.extend_from_slice(&1u16.to_le_bytes());
-
-    ico.push(w as u8);
-    ico.push(h as u8);
-    ico.push(0);
-    ico.push(0);
-    ico.extend_from_slice(&1u16.to_le_bytes());
-    ico.extend_from_slice(&32u16.to_le_bytes());
-    ico.extend_from_slice(&bmp_size.to_le_bytes());
-    ico.extend_from_slice(&22u32.to_le_bytes());
-
-    ico.extend_from_slice(&40u32.to_le_bytes());
-    ico.extend_from_slice(&(w as i32).to_le_bytes());
-    ico.extend_from_slice(&((h * 2) as i32).to_le_bytes());
-    ico.extend_from_slice(&1u16.to_le_bytes());
-    ico.extend_from_slice(&32u16.to_le_bytes());
-    ico.extend_from_slice(&0u32.to_le_bytes());
-    ico.extend_from_slice(&(xor_size + and_size).to_le_bytes());
-    ico.extend_from_slice(&0i32.to_le_bytes());
-    ico.extend_from_slice(&0i32.to_le_bytes());
-    ico.extend_from_slice(&0u32.to_le_bytes());
-    ico.extend_from_slice(&0u32.to_le_bytes());
-
-    for y in (0..h).rev() {
-        for x in 0..w {
-            let idx = ((y * w + x) * 4) as usize;
-            ico.push(rgba[idx + 2]);
-            ico.push(rgba[idx + 1]);
-            ico.push(rgba[idx]);
-            ico.push(rgba[idx + 3]);
-        }
-    }
-
-    ico.extend(std::iter::repeat(0u8).take(and_size as usize));
-    ico
 }
 
 fn create_windows_shortcut(lnk_path: &Path, target_exe: &Path, icon_path: &Path, work_dir: &Path) {
@@ -297,8 +209,7 @@ where
     fs::write(&exe_path, PAYLOAD_EXE)
         .map_err(|e| format!("Impossibile scrivere monitor-manager.exe: {}", e))?;
 
-    let ico_bytes = build_ico_bytes();
-    let _ = fs::write(&icon_path, ico_bytes);
+    let _ = fs::write(&icon_path, ICON_ICO);
 
     on_progress(0.80, "Creazione collegamenti di sistema...");
     if options.start_menu_shortcut {
