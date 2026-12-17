@@ -1313,6 +1313,19 @@ fn update_cached_vcp(info: &mut MonitorInfo, vcp_code: u8, value: u32) -> bool {
                     changed = true;
                 }
             }
+            crate::asus_vcp::vcp::GAMEPLUS_FPS_COUNTER => {
+                if info.asus.fps_counter_mode != value {
+                    info.asus.fps_counter_mode = value;
+                    changed = true;
+                }
+            }
+            crate::asus_vcp::vcp::GAMEPLUS_ALIGNMENT => {
+                let next = value > 0;
+                if info.asus.alignment_enabled != next {
+                    info.asus.alignment_enabled = next;
+                    changed = true;
+                }
+            }
             _ => {}
         }
     }

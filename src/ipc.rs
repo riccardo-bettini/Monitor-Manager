@@ -1,7 +1,6 @@
 //! Local Named Pipe IPC (`\\.\pipe\MonitorManagerV2`) between `--ui` and `--daemon`.
 
 use crate::automation::HotkeyBinding;
-use crate::gameplus_overlay::OverlayConfig;
 use crate::settings::PerfOverlayConfig;
 use serde::{Deserialize, Serialize};
 use std::os::windows::process::CommandExt;
@@ -37,7 +36,6 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub enum DaemonCommand {
     Ping,
     UpdatePerfOverlay(PerfOverlayConfig),
-    UpdateGamePlusOverlay(OverlayConfig),
     UpdateHotkeys {
         enabled: bool,
         bindings: Vec<HotkeyBinding>,

@@ -1274,10 +1274,10 @@ export component AppWindow inherits Window {
     in-out property <int> bright-preset-3: 35;
 
     // Stato Auto-Updater GitHub
-    in-out property <string> app-version: "2.00";
+    in-out property <string> app-version: "2.01";
     in-out property <string> update-status-text: "Monitor Manager v\{root.app-version} (Universal Monitor Suite, ASUS TUF/ROG, AOC G-Menu & Native Laptop)";
     in-out property <bool> update-available: false;
-    in-out property <string> latest-version: "1.30";
+    in-out property <string> latest-version: "2.01";
     property <color> accent-fg: (root.accent-palette == "cyan" || root.accent-palette == "emerald" || root.accent-palette == "amber") ? #11141a : #ffffff;
     in-out property <bool> update-checking: false;
     in-out property <bool> update-downloading: false;
@@ -1294,7 +1294,6 @@ export component AppWindow inherits Window {
     in-out property <bool> power-saving-mode: false;
     in-out property <string> update-policy: "manual";
     in-out property <bool> compare-active: false;
-    in-out property <string> gameplus-delivery: "auto";
     in-out property <int> gameplus-offset-x: 0;
     in-out property <int> gameplus-offset-y: 0;
     in-out property <bool> hotkeys-enabled: true;
@@ -1386,12 +1385,9 @@ export component AppWindow inherits Window {
     callback revert-all-pending();
     callback set-vcp-preview(int /* monitor_id */, int /* vcp_code */, int /* value */);
     callback gp-set-timer(int /* monitor_id */, int /* preset */);
-    callback gp-toggle-timer-pause();
-    callback gp-reset-timer();
     callback gp-set-fps(int /* monitor_id */, bool /* enabled */);
     callback gp-set-alignment(int /* monitor_id */, bool /* enabled */);
     callback gp-nudge-position(int /* monitor_id */, int /* dir */);
-    callback gp-set-delivery(string /* mode */);
     callback toggle-hotkeys-global(bool);
     callback toggle-hotkey-item(int /* id */, bool /* enabled */);
     callback update-hotkey-shortcut(int /* id */, string /* shortcut */);
@@ -3183,7 +3179,6 @@ export component AppWindow inherits Window {
                             if root.active-view == "gameplus" : GamePlusView {
                                 mon: root.current-monitor;
                                 is-it: !root.is-en;
-                                delivery-mode: root.gameplus-delivery;
                                 offset-x: root.gameplus-offset-x;
                                 offset-y: root.gameplus-offset-y;
                                 glow-style: root.glow-style;
@@ -3194,12 +3189,9 @@ export component AppWindow inherits Window {
                                 toggle-crosshair(en) => { root.gp-toggle-crosshair(root.current-monitor.id, en); }
                                 select-crosshair-style(s) => { root.gp-select-crosshair-style(root.current-monitor.id, s); }
                                 set-timer(p) => { root.gp-set-timer(root.current-monitor.id, p); }
-                                toggle-timer-pause => { root.gp-toggle-timer-pause(); }
-                                reset-timer => { root.gp-reset-timer(); }
                                 set-fps(en) => { root.gp-set-fps(root.current-monitor.id, en); }
                                 set-alignment(en) => { root.gp-set-alignment(root.current-monitor.id, en); }
                                 nudge-position(d) => { root.gp-nudge-position(root.current-monitor.id, d); }
-                                set-delivery(m) => { root.gp-set-delivery(m); }
                             }
 
                             if root.active-view == "windows" : WindowsSettingsView {
@@ -4327,204 +4319,5 @@ export component AppWindow inherits Window {
                 }
             }
         }
-    }
-}
-
-// ============================================================================
-// FINESTRA INSTALLER SETUP v1.19 (DARK MATTE TITANIUM & SPRING ANIMATIONS)
-// ============================================================================
-export component SetupWindow inherits Window {
-    in-out property <string> app-version: "2.00";
-    title: "Installazione Monitor Manager v\{root.app-version}";
-    preferred-width: 520px;
-    preferred-height: 450px;
-    background: #171a21;
-
-    in-out property <bool> opt-desktop: true;
-    in-out property <bool> opt-start-menu: true;
-    in-out property <bool> opt-autostart: false;
-    in-out property <bool> opt-launch: true;
-    in-out property <bool> installing: false;
-    in-out property <bool> installed: false;
-    in-out property <float> install-progress: 0.0;
-    in-out property <string> status-text: "Pronto per installare Monitor Manager v\{root.app-version} (Universal Monitor Suite, ASUS TUF/ROG, AOC G-Menu & Native Laptop)";
-    in-out property <string> install-path: "";
-
-    callback start-install();
-    callback finish-setup();
-
-    Rectangle {
-        width: 100%;
-        height: 100%;
-        background: #171a21;
-
-        VerticalLayout {
-            padding: 24px;
-            spacing: 16px;
-
-        Rectangle {
-            height: 76px;
-            border-radius: 12px;
-            background: #21252e;
-            border-width: 1.5px;
-            border-color: #f05a46;
-
-            HorizontalLayout {
-                padding: 18px;
-                alignment: space-between;
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 4px;
-                    Text {
-                        text: "Monitor Manager v\{root.app-version}";
-                        color: #ffffff;
-                        font-size: 20px;
-                        font-weight: 700;
-                    }
-                    Text {
-                        text: "Dark Matte Titanium · MCCS + Brand Profiles (ASUS TUF/AOC/Philips/KTC)";
-                        color: #c5cbd6;
-                        font-size: 11.5px;
-                    }
-                }
-            }
-        }
-
-        Rectangle {
-            vertical-stretch: 1;
-            border-radius: 12px;
-            background: #21252e;
-            border-width: 1px;
-            border-color: #2d323e;
-
-            VerticalLayout {
-                padding: 18px;
-                spacing: 12px;
-                alignment: space-between;
-
-                HorizontalLayout {
-                    alignment: space-between;
-                    Text {
-                        text: "Crea collegamento sul Desktop";
-                        color: #e9edf5;
-                        font-size: 13px;
-                        vertical-alignment: center;
-                    }
-                    TitaniumToggle { checked: root.opt-desktop; toggled(v) => { root.opt-desktop = v; } }
-                }
-
-                HorizontalLayout {
-                    alignment: space-between;
-                    Text {
-                        text: "Crea collegamento nel Menu Start";
-                        color: #e9edf5;
-                        font-size: 13px;
-                        vertical-alignment: center;
-                    }
-                    TitaniumToggle { checked: root.opt-start-menu; toggled(v) => { root.opt-start-menu = v; } }
-                }
-
-                HorizontalLayout {
-                    alignment: space-between;
-                    Text {
-                        text: "Avvia automaticamente con Windows (in System Tray)";
-                        color: #e9edf5;
-                        font-size: 13px;
-                        vertical-alignment: center;
-                    }
-                    TitaniumToggle { checked: root.opt-autostart; toggled(v) => { root.opt-autostart = v; } }
-                }
-
-                HorizontalLayout {
-                    alignment: space-between;
-                    Text {
-                        text: "Avvia Monitor Manager al termine";
-                        color: #e9edf5;
-                        font-size: 13px;
-                        vertical-alignment: center;
-                    }
-                    TitaniumToggle { checked: root.opt-launch; toggled(v) => { root.opt-launch = v; } }
-                }
-
-                if root.install-path != "" : Text {
-                    text: "Cartella: \{root.install-path}";
-                    color: #7c8599;
-                    font-size: 11px;
-                    overflow: elide;
-                }
-
-                Text {
-                    text: root.status-text;
-                    color: root.installed ? #39d353 : #9da5b4;
-                    font-size: 12px;
-                    font-weight: 600;
-                    wrap: word-wrap;
-                }
-
-                if root.installing || root.installed : Rectangle {
-                    height: 8px;
-                    border-radius: 4px;
-                    background: #14171f;
-                    border-width: 1px;
-                    border-color: #2e3442;
-                    clip: true;
-
-                    Rectangle {
-                        y: 0px;
-                        height: parent.height;
-                        border-radius: 4px;
-                        x: 0px;
-                        width: parent.width * Math.clamp(root.install-progress, 0.0, 1.0);
-                        background: root.installed ? #39d353 : #f05a46;
-                        animate width {
-                            duration: SpringTheme.animations-enabled ? 180ms : 0ms;
-                            easing: ease-out;
-                        }
-                    }
-                }
-            }
-        }
-
-        HorizontalLayout {
-            alignment: end;
-            if !root.installed : Rectangle {
-                width: 190px;
-                height: 40px;
-                border-radius: 8px;
-                background: root.installing ? #454b59 : #f05a46;
-                Text {
-                    text: root.installing ? "Installazione... \{Math.round(root.install-progress * 100)}%" : "Installa v\{root.app-version} Ora";
-                    color: #ffffff;
-                    font-size: 13px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                TouchArea {
-                    enabled: !root.installing;
-                    mouse-cursor: pointer;
-                    clicked => { root.start-install(); }
-                }
-            }
-            if root.installed : Rectangle {
-                width: 190px;
-                height: 40px;
-                border-radius: 8px;
-                background: #39d353;
-                Text {
-                    text: "Completa e Avvia";
-                    color: #ffffff;
-                    font-size: 13px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.finish-setup(); }
-                }
-            }
-        }
-    }
     }
 }

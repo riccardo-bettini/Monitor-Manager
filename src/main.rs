@@ -7,7 +7,6 @@ mod automation;
 mod capabilities_cache;
 mod daemon;
 mod ddc;
-mod gameplus_overlay;
 mod ipc;
 mod monitor_profiles;
 mod pending_edits;
@@ -24,7 +23,6 @@ slint::include_modules!();
 use aoc_vcp::{vcp as aocvcp, AocAdvancedSlot, AocConfig, AocProfile};
 use asus_vcp::{vcp as avcp, DisplayProfileSnapshot, DwcConfig, GameVisualMode};
 use ddc::{DdcEngine, MonitorInfo};
-use gameplus_overlay::OverlayConfig;
 use raw_window_handle::HasWindowHandle;
 use settings::{AppSettings, PerfOverlayConfig};
 use win_display::SoftwareLutSettings;
@@ -49,21 +47,6 @@ fn get_monitor_brightness_presets(name: &str) -> [i32; 3] {
         }
     }
     [100, 65, 35]
-}
-
-#[derive(Clone)]
-struct GamePlusOverlayEngine;
-
-impl GamePlusOverlayEngine {
-    fn spawn() -> Self {
-        Self
-    }
-
-    fn update_config(&self, cfg: OverlayConfig) {
-        let _ = ipc::send_daemon_command(&ipc::DaemonCommand::UpdateGamePlusOverlay(cfg));
-    }
-
-    fn reset_timer(&self) {}
 }
 
 #[derive(Clone)]
@@ -1033,76 +1016,6 @@ fn active_ui_monitor(u: &AppWindow) -> Option<UiMonitor> {
     mons.row_data(idx)
 }
 
-fn sync_gameplus_overlay(
-    overlay: &GamePlusOverlayEngine,
-    dwc: &DwcConfig,
-    timer_paused: bool,
-    mon: &MonitorInfo,
-) {
-    let (_work, full) = win_system::get_monitor_rects_by_gdi(&mon.gdi_device, mon.id)
-        .unwrap_or(([0, 0, 1920, 1080], [0, 0, 1920, 1080]));
-    let any_active = mon.asus.crosshair_style > 0
-        || mon.asus.timer_preset > 0
-        || mon.asus.fps_counter_mode != 0
-        || mon.asus.alignment_enabled;
-    let delivery = dwc.gameplus_delivery_mode.as_str();
-    let needs_sw_overlay = match delivery {
-        "hardware" => false,
-        "overlay" => any_active,
-        _ => {
-            if !mon.asus.is_asus || !mon.ddc_supported {
-                any_active
-            } else {
-                // On ASUS hardware in Auto mode: stopwatch (6), FPS HUD, and edge alignment grid always get OS overlay support; crosshair/timer 1..5 use monitor OSD cleanly without overlapping unless overlay-only is chosen
-                mon.asus.timer_preset == 6
-                    || mon.asus.fps_counter_mode != 0
-                    || mon.asus.alignment_enabled
-            }
-        }
-    };
-    let overlay_crosshair = if delivery == "overlay" || !mon.asus.is_asus || !mon.ddc_supported {
-        mon.asus.crosshair_style as i32
-    } else {
-        0
-    };
-    let overlay_timer = if delivery == "overlay" || !mon.asus.is_asus || !mon.ddc_supported || mon.asus.timer_preset == 6 {
-        mon.asus.timer_preset as i32
-    } else {
-        0
-    };
-    overlay.update_config(OverlayConfig {
-        enabled: needs_sw_overlay,
-        target_rect: full,
-        crosshair_style: overlay_crosshair.max(0) as u32,
-        timer_mode: overlay_timer.max(0) as u32,
-        timer_paused,
-        fps_counter: mon.asus.fps_counter_mode != 0 && delivery != "hardware",
-        fps_corner: 0,
-        alignment_grid: mon.asus.alignment_enabled && delivery != "hardware",
-        offset_x: dwc.gameplus_offset_x,
-        offset_y: dwc.gameplus_offset_y,
-    });
-}
-
-fn sync_aoc_overlay(overlay: &GamePlusOverlayEngine, mon: &MonitorInfo) {
-    let (_work, full) = win_system::get_monitor_rects_by_gdi(&mon.gdi_device, mon.id)
-        .unwrap_or(([0, 0, 1920, 1080], [0, 0, 1920, 1080]));
-    let show_fps = mon.aoc.frame_counter_pos > 0 && !mon.aoc.frame_counter_hw;
-    let show_crosshair = mon.aoc.dial_point_enabled && !mon.aoc.dial_point_hw;
-    overlay.update_config(OverlayConfig {
-        enabled: show_fps || show_crosshair,
-        target_rect: full,
-        crosshair_style: if show_crosshair { 3 } else { 0 },
-        timer_mode: 0,
-        timer_paused: false,
-        fps_counter: show_fps,
-        fps_corner: mon.aoc.frame_counter_pos.clamp(0, 4) as u32,
-        alignment_grid: false,
-        offset_x: 0,
-        offset_y: 0,
-    });
-}
-
 fn sync_aoc_config_to_ui(ui: &AppWindow, cfg: &AocConfig) {
     let items: Vec<UiAocProfileItem> = cfg
         .profiles
@@ -1885,11 +1798,9 @@ fn run_ui() {
         Some(g.active_profile().cloned().unwrap_or_default())
     }));
     let ddc_engine = Arc::new(DdcEngine::new());
-    let overlay_engine = Arc::new(GamePlusOverlayEngine::spawn());
     let compare_backup: Arc<Mutex<std::collections::HashMap<usize, DisplayProfileSnapshot>>> =
         Arc::new(Mutex::new(std::collections::HashMap::new()));
     let selected_monitor_atomic = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let timer_paused = Arc::new(AtomicBool::new(false));
     let latest_download_url: Arc<Mutex<Option<(Option<String>, String, u64)>>> =
         Arc::new(Mutex::new(None));
     let update_checking = Arc::new(AtomicBool::new(false));
@@ -1993,7 +1904,6 @@ fn run_ui() {
         }
         ui.set_power_saving_mode(dwc.power_saving_mode);
         ui.set_update_policy(SharedString::from(dwc.update_policy.as_str()));
-        ui.set_gameplus_delivery(SharedString::from(dwc.gameplus_delivery_mode.as_str()));
         ui.set_gameplus_offset_x(dwc.gameplus_offset_x);
         ui.set_gameplus_offset_y(dwc.gameplus_offset_y);
         ui.set_ai_night_schedule(dwc.ai_night_schedule);
@@ -3190,7 +3100,6 @@ fn run_ui() {
         let aoc_rst = Arc::clone(&aoc_state);
         let aoc_bk = Arc::clone(&aoc_session_backup);
         let ddc_rst = Arc::clone(&ddc_engine);
-        let ov_rst = Arc::clone(&overlay_engine);
         let uw_rst = ui.as_weak();
         ui.on_aoc_reset_all(move |monitor_id| {
             let mid = monitor_id.max(0) as usize;
@@ -3199,6 +3108,11 @@ fn run_ui() {
             ddc_rst.set_vcp_value(mid, aocvcp::CONTRAST, 50, false);
             ddc_rst.send_discrete_vcp(mid, aocvcp::ECO_MODE, 0);
             ddc_rst.send_discrete_vcp(mid, aocvcp::DCR, 0);
+            if let Some(mon) = ddc_rst.get_cached_monitors().into_iter().find(|m| m.id == mid) {
+                if mon.aoc.dial_point_hw {
+                    ddc_rst.send_discrete_vcp(mid, aocvcp::DIAL_POINT, 0);
+                }
+            }
             ddc_rst.update_aoc_state(mid, |aoc| {
                 aoc.game_mode = 7;
                 aoc.shadow_control = 50;
@@ -3226,11 +3140,6 @@ fn run_ui() {
                 let cur_clone = cur.clone();
                 cfg.save();
                 *aoc_bk.lock().unwrap_or_else(|e| e.into_inner()) = Some(cur_clone);
-            }
-            if let Some(mut mon) = ddc_rst.get_cached_monitors().into_iter().find(|m| m.id == mid) {
-                mon.aoc.frame_counter_pos = 0;
-                mon.aoc.dial_point_enabled = false;
-                sync_aoc_overlay(&ov_rst, &mon);
             }
             if let Some(u) = uw_rst.upgrade() {
                 let rc = u.get_monitors();
@@ -3608,30 +3517,30 @@ fn run_ui() {
     {
         let aoc_fc = Arc::clone(&aoc_state);
         let ddc_fc = Arc::clone(&ddc_engine);
-        let ov_fc = Arc::clone(&overlay_engine);
         let uw_fc = ui.as_weak();
         ui.on_aoc_set_frame_counter(move |monitor_id, pos| {
             let mid = monitor_id as usize;
+            let Some(mon) = ddc_fc.get_cached_monitors().into_iter().find(|m| m.id == mid) else {
+                return;
+            };
+            if !mon.aoc.frame_counter_hw {
+                return;
+            }
             {
                 let mut cfg = aoc_fc.lock().unwrap();
                 cfg.active_profile_mut().frame_counter_pos = pos;
                 cfg.save();
             }
-            if let Some(mut mon) = ddc_fc.get_cached_monitors().into_iter().find(|m| m.id == mid) {
-                mon.aoc.frame_counter_pos = pos;
-                if let Some(u) = uw_fc.upgrade() {
-                    let rc = u.get_monitors();
-                    for i in 0..rc.row_count() {
-                        if let Some(mut r) = rc.row_data(i) {
-                            if r.id == monitor_id {
-                                r.aoc_frame_counter_pos = pos;
-                                mon.aoc.dial_point_enabled = r.aoc_dial_point;
-                                rc.set_row_data(i, r);
-                            }
+            if let Some(u) = uw_fc.upgrade() {
+                let rc = u.get_monitors();
+                for i in 0..rc.row_count() {
+                    if let Some(mut r) = rc.row_data(i) {
+                        if r.id == monitor_id {
+                            r.aoc_frame_counter_pos = pos;
+                            rc.set_row_data(i, r);
                         }
                     }
                 }
-                sync_aoc_overlay(&ov_fc, &mon);
             }
         });
     }
@@ -3639,33 +3548,31 @@ fn run_ui() {
     {
         let aoc_dp = Arc::clone(&aoc_state);
         let ddc_dp = Arc::clone(&ddc_engine);
-        let ov_dp = Arc::clone(&overlay_engine);
         let uw_dp = ui.as_weak();
         ui.on_aoc_set_dial_point(move |monitor_id, enabled| {
             let mid = monitor_id as usize;
+            let Some(mon) = ddc_dp.get_cached_monitors().into_iter().find(|m| m.id == mid) else {
+                return;
+            };
+            if !mon.aoc.dial_point_hw {
+                return;
+            }
             {
                 let mut cfg = aoc_dp.lock().unwrap();
                 cfg.active_profile_mut().dial_point_enabled = enabled;
                 cfg.save();
             }
-            if let Some(mut mon) = ddc_dp.get_cached_monitors().into_iter().find(|m| m.id == mid) {
-                mon.aoc.dial_point_enabled = enabled;
-                if mon.aoc.dial_point_hw {
-                    ddc_dp.send_discrete_vcp(mid, aocvcp::DIAL_POINT, if enabled { 1 } else { 0 });
-                }
-                if let Some(u) = uw_dp.upgrade() {
-                    let rc = u.get_monitors();
-                    for i in 0..rc.row_count() {
-                        if let Some(mut r) = rc.row_data(i) {
-                            if r.id == monitor_id {
-                                r.aoc_dial_point = enabled;
-                                mon.aoc.frame_counter_pos = r.aoc_frame_counter_pos;
-                                rc.set_row_data(i, r);
-                            }
+            ddc_dp.send_discrete_vcp(mid, aocvcp::DIAL_POINT, if enabled { 1 } else { 0 });
+            if let Some(u) = uw_dp.upgrade() {
+                let rc = u.get_monitors();
+                for i in 0..rc.row_count() {
+                    if let Some(mut r) = rc.row_data(i) {
+                        if r.id == monitor_id {
+                            r.aoc_dial_point = enabled;
+                            rc.set_row_data(i, r);
                         }
                     }
                 }
-                sync_aoc_overlay(&ov_dp, &mon);
             }
         });
     }
@@ -3991,38 +3898,31 @@ fn run_ui() {
         });
     }
 
-    // GamePlus Callbacks (Crosshair, Timer, FPS, Alignment, D-Pad, Delivery)
+    // GamePlus Callbacks (esclusivamente hardware OSD nativo del monitor)
     {
         let ddc_gp = Arc::clone(&ddc_engine);
         let dwc_gp = Arc::clone(&dwc_state);
-        let ov_gp = Arc::clone(&overlay_engine);
-        let tp_gp = Arc::clone(&timer_paused);
         let uw_gp = ui.as_weak();
         ui.on_gp_toggle_crosshair(move |monitor_id, enabled| {
             let mid = monitor_id as usize;
             let dwc = dwc_gp.lock().unwrap().clone();
             let style = if enabled { dwc.clamped_preferred_crosshair() as i32 } else { 0 };
-            if let Some(mut mon) = ddc_gp.get_cached_monitors().into_iter().find(|m| m.id == mid) {
-                mon.asus.crosshair_style = style.max(0) as u32;
+            if let Some(mon) = ddc_gp.get_cached_monitors().into_iter().find(|m| m.id == mid) {
                 if let Some(u) = uw_gp.upgrade() {
                     let monitors_rc = u.get_monitors();
                     for i in 0..monitors_rc.row_count() {
                         if let Some(mut row) = monitors_rc.row_data(i) {
                             if row.id == monitor_id {
                                 row.crosshair_style = style;
-                                mon.asus.timer_preset = row.timer_preset.max(0) as u32;
-                                mon.asus.fps_counter_mode = if row.fps_counter { 1 } else { 0 };
-                                mon.asus.alignment_enabled = row.alignment_grid;
                                 monitors_rc.set_row_data(i, row);
                             }
                         }
                     }
                 }
-                if dwc.gameplus_delivery_mode != "overlay" && mon.asus.is_asus && mon.ddc_supported {
+                if mon.asus.is_asus && mon.ddc_supported {
                     let vcp_val = mon.asus.crosshair_ui_to_vcp(style.max(0) as u32);
                     ddc_gp.send_discrete_vcp(mid, avcp::GAMEPLUS_CROSSHAIR, vcp_val);
                 }
-                sync_gameplus_overlay(&ov_gp, &dwc, tp_gp.load(Ordering::Relaxed), &mon);
             }
         });
     }
@@ -4030,16 +3930,13 @@ fn run_ui() {
     {
         let ddc_gp = Arc::clone(&ddc_engine);
         let dwc_gp = Arc::clone(&dwc_state);
-        let ov_gp = Arc::clone(&overlay_engine);
-        let tp_gp = Arc::clone(&timer_paused);
         let uw_gp = ui.as_weak();
         ui.on_gp_select_crosshair_style(move |monitor_id, style| {
             let clamped = style.clamp(1, 6) as u32;
-            let dwc = {
+            {
                 let mut cfg = dwc_gp.lock().unwrap();
                 cfg.set_preferred_crosshair_style(clamped);
-                cfg.clone()
-            };
+            }
             let mut is_currently_on = false;
             if let Some(u) = uw_gp.upgrade() {
                 u.set_preferred_crosshair_style(clamped as i32);
@@ -4056,13 +3953,11 @@ fn run_ui() {
             }
             if is_currently_on {
                 let mid = monitor_id as usize;
-                if let Some(mut mon) = ddc_gp.get_cached_monitors().into_iter().find(|m| m.id == mid) {
-                    mon.asus.crosshair_style = clamped;
-                    if dwc.gameplus_delivery_mode != "overlay" && mon.asus.is_asus && mon.ddc_supported {
+                if let Some(mon) = ddc_gp.get_cached_monitors().into_iter().find(|m| m.id == mid) {
+                    if mon.asus.is_asus && mon.ddc_supported {
                         let vcp_val = mon.asus.crosshair_ui_to_vcp(clamped);
                         ddc_gp.send_discrete_vcp(mid, avcp::GAMEPLUS_CROSSHAIR, vcp_val);
                     }
-                    sync_gameplus_overlay(&ov_gp, &dwc, tp_gp.load(Ordering::Relaxed), &mon);
                 }
             }
         });
@@ -4070,91 +3965,49 @@ fn run_ui() {
 
     {
         let ddc_gp = Arc::clone(&ddc_engine);
-        let dwc_gp = Arc::clone(&dwc_state);
-        let ov_gp = Arc::clone(&overlay_engine);
-        let tp_gp = Arc::clone(&timer_paused);
         let uw_gp = ui.as_weak();
         ui.on_gp_set_crosshair(move |monitor_id, style| {
             let mid = monitor_id as usize;
-            let dwc = dwc_gp.lock().unwrap().clone();
-            if let Some(mut mon) = ddc_gp.get_cached_monitors().into_iter().find(|m| m.id == mid) {
-                mon.asus.crosshair_style = style.max(0) as u32;
+            if let Some(mon) = ddc_gp.get_cached_monitors().into_iter().find(|m| m.id == mid) {
                 if let Some(u) = uw_gp.upgrade() {
                     let monitors_rc = u.get_monitors();
                     for i in 0..monitors_rc.row_count() {
                         if let Some(mut row) = monitors_rc.row_data(i) {
                             if row.id == monitor_id {
                                 row.crosshair_style = style;
-                                mon.asus.timer_preset = row.timer_preset.max(0) as u32;
-                                mon.asus.fps_counter_mode = if row.fps_counter { 1 } else { 0 };
-                                mon.asus.alignment_enabled = row.alignment_grid;
                                 monitors_rc.set_row_data(i, row);
                             }
                         }
                     }
                 }
-                if dwc.gameplus_delivery_mode != "overlay" && mon.asus.is_asus && mon.ddc_supported {
+                if mon.asus.is_asus && mon.ddc_supported {
                     let vcp_val = mon.asus.crosshair_ui_to_vcp(style.max(0) as u32);
                     ddc_gp.send_discrete_vcp(mid, avcp::GAMEPLUS_CROSSHAIR, vcp_val);
                 }
-                sync_gameplus_overlay(&ov_gp, &dwc, tp_gp.load(Ordering::Relaxed), &mon);
             }
         });
     }
 
     {
         let ddc_gp = Arc::clone(&ddc_engine);
-        let dwc_gp = Arc::clone(&dwc_state);
-        let ov_gp = Arc::clone(&overlay_engine);
-        let tp_gp = Arc::clone(&timer_paused);
         let uw_gp = ui.as_weak();
         ui.on_gp_set_timer(move |monitor_id, preset| {
             let mid = monitor_id as usize;
-            tp_gp.store(false, Ordering::Relaxed);
-            ov_gp.reset_timer();
-            let dwc = dwc_gp.lock().unwrap().clone();
-            if let Some(mut mon) = ddc_gp.get_cached_monitors().into_iter().find(|m| m.id == mid) {
-                mon.asus.timer_preset = preset.max(0) as u32;
+            let clamped = preset.clamp(0, 5);
+            if let Some(mon) = ddc_gp.get_cached_monitors().into_iter().find(|m| m.id == mid) {
                 if let Some(u) = uw_gp.upgrade() {
                     let monitors_rc = u.get_monitors();
                     for i in 0..monitors_rc.row_count() {
                         if let Some(mut row) = monitors_rc.row_data(i) {
                             if row.id == monitor_id {
-                                row.timer_preset = preset;
-                                mon.asus.crosshair_style = row.crosshair_style.max(0) as u32;
-                                mon.asus.fps_counter_mode = if row.fps_counter { 1 } else { 0 };
-                                mon.asus.alignment_enabled = row.alignment_grid;
+                                row.timer_preset = clamped;
                                 monitors_rc.set_row_data(i, row);
                             }
                         }
                     }
                 }
-                if dwc.gameplus_delivery_mode != "overlay" && mon.asus.is_asus && mon.ddc_supported && preset <= 5 {
-                    ddc_gp.send_discrete_vcp(mid, avcp::GAMEPLUS_TIMER, preset.max(0) as u32);
-                }
-                sync_gameplus_overlay(&ov_gp, &dwc, false, &mon);
-            }
-        });
-    }
-
-    {
-        let ddc_gp = Arc::clone(&ddc_engine);
-        let dwc_gp = Arc::clone(&dwc_state);
-        let ov_gp = Arc::clone(&overlay_engine);
-        let tp_gp = Arc::clone(&timer_paused);
-        let uw_gp = ui.as_weak();
-        ui.on_gp_toggle_timer_pause(move || {
-            let new_paused = !tp_gp.load(Ordering::Relaxed);
-            tp_gp.store(new_paused, Ordering::Relaxed);
-            let dwc = dwc_gp.lock().unwrap().clone();
-            if let Some(u) = uw_gp.upgrade() {
-                let Some(cm) = active_ui_monitor(&u) else { return; };
-                if let Some(mut mon) = ddc_gp.get_cached_monitors().into_iter().find(|m| m.id as i32 == cm.id) {
-                    mon.asus.crosshair_style = cm.crosshair_style.max(0) as u32;
-                    mon.asus.timer_preset = cm.timer_preset.max(0) as u32;
-                    mon.asus.fps_counter_mode = if cm.fps_counter { 1 } else { 0 };
-                    mon.asus.alignment_enabled = cm.alignment_grid;
-                    sync_gameplus_overlay(&ov_gp, &dwc, new_paused, &mon);
+                if mon.asus.is_asus && mon.ddc_supported {
+                    ddc_gp.send_discrete_vcp(mid, avcp::GAMEPLUS_TIMER, clamped as u32);
                 }
             }
         });
@@ -4162,89 +4015,48 @@ fn run_ui() {
 
     {
         let ddc_gp = Arc::clone(&ddc_engine);
-        let dwc_gp = Arc::clone(&dwc_state);
-        let ov_gp = Arc::clone(&overlay_engine);
-        let tp_gp = Arc::clone(&timer_paused);
-        let uw_gp = ui.as_weak();
-        ui.on_gp_reset_timer(move || {
-            tp_gp.store(false, Ordering::Relaxed);
-            ov_gp.reset_timer();
-            let dwc = dwc_gp.lock().unwrap().clone();
-            if let Some(u) = uw_gp.upgrade() {
-                let Some(cm) = active_ui_monitor(&u) else { return; };
-                if let Some(mut mon) = ddc_gp.get_cached_monitors().into_iter().find(|m| m.id as i32 == cm.id) {
-                    mon.asus.crosshair_style = cm.crosshair_style.max(0) as u32;
-                    mon.asus.timer_preset = cm.timer_preset.max(0) as u32;
-                    mon.asus.fps_counter_mode = if cm.fps_counter { 1 } else { 0 };
-                    mon.asus.alignment_enabled = cm.alignment_grid;
-                    sync_gameplus_overlay(&ov_gp, &dwc, false, &mon);
-                }
-            }
-        });
-    }
-
-    {
-        let ddc_gp = Arc::clone(&ddc_engine);
-        let dwc_gp = Arc::clone(&dwc_state);
-        let ov_gp = Arc::clone(&overlay_engine);
-        let tp_gp = Arc::clone(&timer_paused);
         let uw_gp = ui.as_weak();
         ui.on_gp_set_fps(move |monitor_id, enabled| {
             let mid = monitor_id as usize;
-            let dwc = dwc_gp.lock().unwrap().clone();
-            if let Some(mut mon) = ddc_gp.get_cached_monitors().into_iter().find(|m| m.id == mid) {
-                mon.asus.fps_counter_mode = if enabled { 1 } else { 0 };
+            if let Some(mon) = ddc_gp.get_cached_monitors().into_iter().find(|m| m.id == mid) {
                 if let Some(u) = uw_gp.upgrade() {
                     let monitors_rc = u.get_monitors();
                     for i in 0..monitors_rc.row_count() {
                         if let Some(mut row) = monitors_rc.row_data(i) {
                             if row.id == monitor_id {
                                 row.fps_counter = enabled;
-                                mon.asus.crosshair_style = row.crosshair_style.max(0) as u32;
-                                mon.asus.timer_preset = row.timer_preset.max(0) as u32;
-                                mon.asus.alignment_enabled = row.alignment_grid;
                                 monitors_rc.set_row_data(i, row);
                             }
                         }
                     }
                 }
-                if dwc.gameplus_delivery_mode != "overlay" && mon.asus.is_asus && mon.ddc_supported {
+                if mon.asus.is_asus && mon.ddc_supported {
                     ddc_gp.send_discrete_vcp(mid, avcp::GAMEPLUS_FPS_COUNTER, if enabled { 1 } else { 0 });
                 }
-                sync_gameplus_overlay(&ov_gp, &dwc, tp_gp.load(Ordering::Relaxed), &mon);
             }
         });
     }
 
     {
         let ddc_gp = Arc::clone(&ddc_engine);
-        let dwc_gp = Arc::clone(&dwc_state);
-        let ov_gp = Arc::clone(&overlay_engine);
-        let tp_gp = Arc::clone(&timer_paused);
         let uw_gp = ui.as_weak();
         ui.on_gp_set_alignment(move |monitor_id, enabled| {
             let mid = monitor_id as usize;
-            let dwc = dwc_gp.lock().unwrap().clone();
-            if let Some(mut mon) = ddc_gp.get_cached_monitors().into_iter().find(|m| m.id == mid) {
-                mon.asus.alignment_enabled = enabled;
+            if let Some(mon) = ddc_gp.get_cached_monitors().into_iter().find(|m| m.id == mid) {
                 if let Some(u) = uw_gp.upgrade() {
                     let monitors_rc = u.get_monitors();
                     for i in 0..monitors_rc.row_count() {
                         if let Some(mut row) = monitors_rc.row_data(i) {
                             if row.id == monitor_id {
                                 row.alignment_grid = enabled;
-                                mon.asus.crosshair_style = row.crosshair_style.max(0) as u32;
-                                mon.asus.timer_preset = row.timer_preset.max(0) as u32;
-                                mon.asus.fps_counter_mode = if row.fps_counter { 1 } else { 0 };
                                 monitors_rc.set_row_data(i, row);
                             }
                         }
                     }
                 }
-                if dwc.gameplus_delivery_mode != "overlay" && mon.asus.is_asus && mon.ddc_supported {
+                if mon.asus.is_asus && mon.ddc_supported {
                     ddc_gp.send_discrete_vcp(mid, avcp::GAMEPLUS_ALIGNMENT, if enabled { 1 } else { 0 });
                 }
-                sync_gameplus_overlay(&ov_gp, &dwc, tp_gp.load(Ordering::Relaxed), &mon);
             }
         });
     }
@@ -4252,12 +4064,10 @@ fn run_ui() {
     {
         let ddc_gp = Arc::clone(&ddc_engine);
         let dwc_gp = Arc::clone(&dwc_state);
-        let ov_gp = Arc::clone(&overlay_engine);
-        let tp_gp = Arc::clone(&timer_paused);
         let uw_gp = ui.as_weak();
         ui.on_gp_nudge_position(move |monitor_id, dir| {
             let mid = monitor_id as usize;
-            let (ox, oy, dwc) = {
+            let (ox, oy) = {
                 let mut g = dwc_gp.lock().unwrap();
                 match dir {
                     0 => {
@@ -4271,49 +4081,18 @@ fn run_ui() {
                     _ => {}
                 }
                 g.save();
-                (g.gameplus_offset_x, g.gameplus_offset_y, g.clone())
+                (g.gameplus_offset_x, g.gameplus_offset_y)
             };
-            if dir >= 1 && dir <= 4 && dwc.gameplus_delivery_mode != "overlay" {
-                ddc_gp.send_discrete_vcp(mid, avcp::GAMEPLUS_DPAD_NUDGE, dir as u32);
+            if dir >= 1 && dir <= 4 {
+                if let Some(mon) = ddc_gp.get_cached_monitors().into_iter().find(|m| m.id == mid) {
+                    if mon.asus.is_asus && mon.ddc_supported {
+                        ddc_gp.send_discrete_vcp(mid, avcp::GAMEPLUS_DPAD_NUDGE, dir as u32);
+                    }
+                }
             }
             if let Some(u) = uw_gp.upgrade() {
                 u.set_gameplus_offset_x(ox);
                 u.set_gameplus_offset_y(oy);
-                let Some(cm) = active_ui_monitor(&u) else { return; };
-                if let Some(mut mon) = ddc_gp.get_cached_monitors().into_iter().find(|m| m.id as i32 == cm.id) {
-                    mon.asus.crosshair_style = cm.crosshair_style.max(0) as u32;
-                    mon.asus.timer_preset = cm.timer_preset.max(0) as u32;
-                    mon.asus.fps_counter_mode = if cm.fps_counter { 1 } else { 0 };
-                    mon.asus.alignment_enabled = cm.alignment_grid;
-                    sync_gameplus_overlay(&ov_gp, &dwc, tp_gp.load(Ordering::Relaxed), &mon);
-                }
-            }
-        });
-    }
-
-    {
-        let ddc_gp = Arc::clone(&ddc_engine);
-        let dwc_gp = Arc::clone(&dwc_state);
-        let ov_gp = Arc::clone(&overlay_engine);
-        let tp_gp = Arc::clone(&timer_paused);
-        let uw_gp = ui.as_weak();
-        ui.on_gp_set_delivery(move |mode| {
-            let dwc = {
-                let mut g = dwc_gp.lock().unwrap();
-                g.gameplus_delivery_mode = mode.to_string();
-                g.save();
-                g.clone()
-            };
-            if let Some(u) = uw_gp.upgrade() {
-                u.set_gameplus_delivery(mode);
-                let Some(cm) = active_ui_monitor(&u) else { return; };
-                if let Some(mut mon) = ddc_gp.get_cached_monitors().into_iter().find(|m| m.id as i32 == cm.id) {
-                    mon.asus.crosshair_style = cm.crosshair_style.max(0) as u32;
-                    mon.asus.timer_preset = cm.timer_preset.max(0) as u32;
-                    mon.asus.fps_counter_mode = if cm.fps_counter { 1 } else { 0 };
-                    mon.asus.alignment_enabled = cm.alignment_grid;
-                    sync_gameplus_overlay(&ov_gp, &dwc, tp_gp.load(Ordering::Relaxed), &mon);
-                }
             }
         });
     }

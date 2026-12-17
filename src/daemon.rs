@@ -1,10 +1,9 @@
-//! Zero-Impact Background Daemon (`monitor-manager-demo.exe --daemon`).
+//! Zero-Impact Background Daemon (`monitor-manager.exe --daemon`).
 //! Pure Win32: NO Slint, NO winit, NO OpenGL, 0 MB VRAM, 0 wakeups/sec in idle.
 
 use crate::asus_vcp::DwcConfig;
 use crate::automation::GlobalHotkeyService;
 use crate::ddc::{DdcEngine, VCP_BRIGHTNESS};
-use crate::gameplus_overlay::{GamePlusOverlayEngine, OverlayConfig};
 use crate::ipc::{DaemonCommand, DaemonResponse, PIPE_NAME};
 use crate::perf_overlay::PerfOverlayEngine;
 use crate::settings::{AppSettings, PerfOverlayConfig};
@@ -55,11 +54,11 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    GetCursorPos, GetMessageW, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassW,
-    SetForegroundWindow, TrackPopupMenuEx, TranslateMessage, DispatchMessageW, HWND_MESSAGE,
-    MF_SEPARATOR, MF_STRING, MSG, PBT_APMRESUMEAUTOMATIC, TPM_BOTTOMALIGN,
-    TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK,
-    WM_LBUTTONUP, WM_POWERBROADCAST, WM_RBUTTONUP, WM_USER, WNDCLASSW,
+    DispatchMessageW, GetCursorPos, GetMessageW, LoadIconW, PostMessageW, PostQuitMessage,
+    RegisterClassW, SetForegroundWindow, TrackPopupMenuEx, TranslateMessage, MF_SEPARATOR,
+    MF_STRING, MSG, PBT_APMRESUMEAUTOMATIC, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY,
+    TPM_RETURNCMD, WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL,
+    WM_POWERBROADCAST, WM_RBUTTONUP, WM_USER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 const WM_TRAY_CALLBACK: u32 = WM_USER + 101;
@@ -93,12 +92,10 @@ fn trim_process_working_set() {
 
 struct DaemonState {
     ddc: Arc<DdcEngine>,
-    gameplus: Arc<GamePlusOverlayEngine>,
     perf: Arc<PerfOverlayEngine>,
     hotkeys: GlobalHotkeyService,
     settings: Arc<Mutex<AppSettings>>,
     dwc: Arc<Mutex<DwcConfig>>,
-    gameplus_cfg: Arc<Mutex<OverlayConfig>>,
     perf_cfg: Arc<Mutex<PerfOverlayConfig>>,
     shutting_down: Arc<AtomicBool>,
     msg_hwnd: Arc<AtomicIsize>,
@@ -136,18 +133,34 @@ fn handle_hotkey_action(state: &DaemonState, action: &str) {
             }
         }
         "toggle_crosshair" => {
-            let mut gp = state.gameplus_cfg.lock().unwrap_or_else(|e| e.into_inner());
-            if gp.crosshair_style > 0 && gp.enabled {
-                gp.crosshair_style = 0;
-            } else {
-                gp.enabled = true;
-                gp.crosshair_style = state
-                    .dwc
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clamped_preferred_crosshair();
+            let preferred = state
+                .dwc
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clamped_preferred_crosshair();
+            let mons = state.ddc.get_cached_monitors();
+            if let Some(m) = mons
+                .iter()
+                .find(|m| m.asus.is_asus && m.ddc_supported)
+            {
+                let next_ui = if m.asus.crosshair_style > 0 { 0 } else { preferred };
+                let vcp_val = m.asus.crosshair_ui_to_vcp(next_ui);
+                state.ddc.send_discrete_vcp(
+                    m.id,
+                    crate::asus_vcp::vcp::GAMEPLUS_CROSSHAIR,
+                    vcp_val,
+                );
+            } else if let Some(m) = mons
+                .iter()
+                .find(|m| m.aoc.is_aoc && m.aoc.dial_point_hw && m.ddc_supported)
+            {
+                let next = if m.aoc.dial_point_enabled { 0 } else { 1 };
+                state.ddc.send_discrete_vcp(
+                    m.id,
+                    crate::aoc_vcp::vcp::DIAL_POINT,
+                    next,
+                );
             }
-            state.gameplus.update_config(gp.clone());
         }
         "night_care" => {
             let nl = win_display::get_windows_night_light();
@@ -185,15 +198,6 @@ fn handle_ipc_command(state: &DaemonState, cmd: DaemonCommand) -> DaemonResponse
                 ok: true,
                 daemon_pid: pid,
                 message: "perf_updated".into(),
-            }
-        }
-        DaemonCommand::UpdateGamePlusOverlay(cfg) => {
-            *state.gameplus_cfg.lock().unwrap_or_else(|e| e.into_inner()) = cfg.clone();
-            state.gameplus.update_config(cfg);
-            DaemonResponse {
-                ok: true,
-                daemon_pid: pid,
-                message: "gameplus_updated".into(),
             }
         }
         DaemonCommand::UpdateHotkeys { enabled, bindings } => {
@@ -378,9 +382,19 @@ fn spawn_night_light_watcher(state: Arc<DaemonState>) {
         });
 }
 
+static TRAY_MENU_OPEN: AtomicBool = AtomicBool::new(false);
+
 unsafe fn show_right_tray_menu(hwnd: HWND, state: &DaemonState) {
+    if TRAY_MENU_OPEN
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+
     let menu = CreatePopupMenu();
     if menu.is_null() {
+        TRAY_MENU_OPEN.store(false, Ordering::Release);
         return;
     }
 
@@ -402,7 +416,9 @@ unsafe fn show_right_tray_menu(hwnd: HWND, state: &DaemonState) {
         hwnd,
         std::ptr::null(),
     );
+    PostMessageW(hwnd, WM_NULL, 0, 0);
     DestroyMenu(menu);
+    TRAY_MENU_OPEN.store(false, Ordering::Release);
 
     execute_menu_cmd(cmd as u32, state);
 }
@@ -417,6 +433,13 @@ fn execute_menu_cmd(cmd: u32, state: &DaemonState) {
 
 static GLOBAL_DAEMON_STATE: Mutex<Option<Arc<DaemonState>>> = Mutex::new(None);
 
+fn get_daemon_state() -> Option<Arc<DaemonState>> {
+    GLOBAL_DAEMON_STATE
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(Arc::clone))
+}
+
 unsafe extern "system" fn daemon_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -426,20 +449,33 @@ unsafe extern "system" fn daemon_wnd_proc(
     match msg {
         WM_TRAY_CALLBACK => {
             let ev = (lparam & 0xFFFF) as u32;
-            if let Ok(guard) = GLOBAL_DAEMON_STATE.lock() {
-                if let Some(ref st) = *guard {
-                    if ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK {
-                        launch_or_wake_ui();
-                    } else if ev == WM_RBUTTONUP {
-                        show_right_tray_menu(hwnd, st);
-                    }
+            if ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK {
+                launch_or_wake_ui();
+            } else if ev == WM_RBUTTONUP {
+                if let Some(st) = get_daemon_state() {
+                    show_right_tray_menu(hwnd, &st);
                 }
             }
             0
         }
         WM_DISPLAYCHANGE => {
-            if let Ok(guard) = GLOBAL_DAEMON_STATE.lock() {
-                if let Some(ref st) = *guard {
+            if let Some(st) = get_daemon_state() {
+                let ddc = Arc::clone(&st.ddc);
+                let order = st
+                    .settings
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .monitor_order
+                    .clone();
+                thread::spawn(move || {
+                    let _ = ddc.scan_monitors_ordered(&order);
+                });
+            }
+            0
+        }
+        WM_POWERBROADCAST => {
+            if wparam as u32 == PBT_APMRESUMEAUTOMATIC {
+                if let Some(st) = get_daemon_state() {
                     let ddc = Arc::clone(&st.ddc);
                     let order = st
                         .settings
@@ -450,25 +486,6 @@ unsafe extern "system" fn daemon_wnd_proc(
                     thread::spawn(move || {
                         let _ = ddc.scan_monitors_ordered(&order);
                     });
-                }
-            }
-            0
-        }
-        WM_POWERBROADCAST => {
-            if wparam as u32 == PBT_APMRESUMEAUTOMATIC {
-                if let Ok(guard) = GLOBAL_DAEMON_STATE.lock() {
-                    if let Some(ref st) = *guard {
-                        let ddc = Arc::clone(&st.ddc);
-                        let order = st
-                            .settings
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .monitor_order
-                            .clone();
-                        thread::spawn(move || {
-                            let _ = ddc.scan_monitors_ordered(&order);
-                        });
-                    }
                 }
             }
             1
@@ -507,7 +524,6 @@ pub fn run_daemon() {
             });
         }
 
-        let gameplus = Arc::new(GamePlusOverlayEngine::spawn());
         let perf = Arc::new(PerfOverlayEngine::spawn());
         perf.update_config(perf_cfg_init.clone());
 
@@ -517,7 +533,6 @@ pub fn run_daemon() {
 
         let settings_arc = Arc::new(Mutex::new(settings));
         let dwc_arc = Arc::new(Mutex::new(dwc.clone()));
-        let gp_cfg_arc = Arc::new(Mutex::new(OverlayConfig::default()));
         let perf_cfg_arc = Arc::new(Mutex::new(perf_cfg_init));
 
         let hotkey_state_holder: Arc<Mutex<Option<Arc<DaemonState>>>> = Arc::new(Mutex::new(None));
@@ -533,12 +548,10 @@ pub fn run_daemon() {
 
         let state = Arc::new(DaemonState {
             ddc,
-            gameplus,
             perf,
             hotkeys,
             settings: settings_arc,
             dwc: dwc_arc,
-            gameplus_cfg: gp_cfg_arc,
             perf_cfg: perf_cfg_arc,
             shutting_down: Arc::clone(&shutting_down),
             msg_hwnd: Arc::clone(&msg_hwnd),
@@ -568,15 +581,15 @@ pub fn run_daemon() {
 
         let wnd_title = utf16_z("MonitorManagerDaemon");
         let hwnd = CreateWindowExW(
-            0,
+            WS_EX_TOOLWINDOW,
             cls.as_ptr(),
             wnd_title.as_ptr(),
+            WS_POPUP,
             0,
             0,
             0,
             0,
-            0,
-            HWND_MESSAGE,
+            std::ptr::null_mut(),
             std::ptr::null_mut(),
             hinst,
             std::ptr::null(),
@@ -591,7 +604,7 @@ pub fn run_daemon() {
         nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         nid.uCallbackMessage = WM_TRAY_CALLBACK;
         nid.hIcon = LoadIconW(hinst, 1usize as *const u16);
-        let tip = utf16_z("Monitor Manager v2.00 Demo (Zero-Impact)");
+        let tip = utf16_z("Monitor Manager v2.01");
         for (dst, src) in nid.szTip.iter_mut().zip(tip.iter()) {
             *dst = *src;
         }

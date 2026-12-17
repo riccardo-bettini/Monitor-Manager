@@ -307,10 +307,23 @@ fn embed_windows_resources() {
     let ver_csv = format!("{},{},{},{}", maj, min, patch, build);
     let ver_quad = format!("{}.{}.{}.{}", maj, min, patch, build);
 
+    let ico_bytes = build_ico_bytes();
     let ico_path = out_dir.join("monitor_manager.ico");
-    fs::write(&ico_path, build_ico_bytes()).expect("Scrittura monitor_manager.ico fallita");
+    fs::write(&ico_path, &ico_bytes).expect("Scrittura monitor_manager.ico fallita");
 
-    // 1. Risorse per monitor-manager.exe
+    // Esporta l'icona vettoriale anche in target/MonitorManager.ico per Inno Setup (setup.iss)
+    if let Ok(manifest_dir) = env::var("CARGO_MANIFEST_DIR") {
+        let shared_ico = PathBuf::from(manifest_dir).join("target").join("MonitorManager.ico");
+        if let Some(parent) = shared_ico.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let needs_write = fs::read(&shared_ico).map(|cur| cur != ico_bytes).unwrap_or(true);
+        if needs_write {
+            let _ = fs::write(&shared_ico, &ico_bytes);
+        }
+    }
+
+    // Risorse per monitor-manager.exe
     let app_manifest = build_manifest(
         "RiccardoBettini.MonitorManager",
         &ver_quad,
@@ -335,32 +348,5 @@ fn embed_windows_resources() {
         "monitor_manager.rc",
         "monitor_manager_res.o",
         "monitor-manager",
-    );
-
-    // 2. Risorse per Monitor-Manager-Setup.exe
-    let setup_manifest = build_manifest(
-        "RiccardoBettini.MonitorManagerSetup",
-        &ver_quad,
-        "Monitor Manager Setup Installer",
-    );
-    fs::write(out_dir.join("monitor_manager_setup.manifest"), setup_manifest)
-        .expect("Scrittura monitor_manager_setup.manifest fallita");
-
-    let setup_rc = build_rc(
-        "monitor_manager_setup.manifest",
-        &ver_csv,
-        &ver_quad,
-        "Monitor Manager Setup Installer",
-        "Monitor-Manager-Setup",
-        "Monitor-Manager-Setup.exe",
-    );
-    fs::write(out_dir.join("monitor_manager_setup.rc"), setup_rc)
-        .expect("Scrittura monitor_manager_setup.rc fallita");
-    compile_rc_for_bin(
-        windres,
-        &out_dir,
-        "monitor_manager_setup.rc",
-        "monitor_manager_setup_res.o",
-        "Monitor-Manager-Setup",
     );
 }

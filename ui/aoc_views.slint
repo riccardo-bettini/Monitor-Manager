@@ -1353,7 +1353,7 @@ export component AocDisplayView inherits Rectangle {
                         HorizontalLayout {
                             alignment: space-between;
                             Text { text: is-it ? "CONT.FOTOG." : "FRAME COUNTER"; color: #ffffff; font-size: 11.5px; font-weight: 800; vertical-alignment: center; }
-                            AocBadge { label: mon.aoc-frame-counter-hw ? "HW" : "OS"; badge-color: mon.aoc-frame-counter-hw ? #39d353 : #38bdf8; }
+                            AocBadge { label: mon.aoc-frame-counter-hw ? "HW" : "N/D"; badge-color: mon.aoc-frame-counter-hw ? #39d353 : #6b7280; }
                         }
 
                         HorizontalLayout {
@@ -1370,6 +1370,7 @@ export component AocDisplayView inherits Rectangle {
                                 height: 28px;
                                 label: pos.lbl;
                                 active: mon.aoc-frame-counter-pos == pos.id;
+                                enabled: mon.aoc-frame-counter-hw;
                                 accent: accent;
                                 clicked => { set-frame-counter(pos.id); }
                             }
@@ -1382,10 +1383,11 @@ export component AocDisplayView inherits Rectangle {
                                 AocCheckOption {
                                     label: is-it ? "SELETTORE" : "DIAL POINT";
                                     checked: mon.aoc-dial-point;
+                                    enabled: mon.aoc-dial-point-hw;
                                     accent: accent;
                                     toggled(v) => { set-dial-point(v); }
                                 }
-                                AocBadge { y: (parent.height - self.height) / 2; label: mon.aoc-dial-point-hw ? "HW" : "OS"; badge-color: mon.aoc-dial-point-hw ? #39d353 : #38bdf8; }
+                                AocBadge { y: (parent.height - self.height) / 2; label: mon.aoc-dial-point-hw ? "HW" : "N/D"; badge-color: mon.aoc-dial-point-hw ? #39d353 : #6b7280; }
                             }
                             AocCheckOption {
                                 label: "DCR";

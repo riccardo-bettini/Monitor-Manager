@@ -1238,15 +1238,13 @@ component GamePlusConfigCard inherits MmCard {
     callback toggle-crosshair(bool);
     callback select-crosshair-style(int);
     callback set-timer(int);
-    callback toggle-timer-pause;
-    callback reset-timer;
     callback set-fps(bool);
     callback set-alignment(bool);
 
     property <[string]> crosshair-names-it: ["Disattiva", "Punto blu", "Punto verde", "Mini Duplex blu", "Mini Duplex verde", "Heavy Duplex blu", "Heavy Duplex verde"];
     property <[string]> crosshair-names-en: ["Off", "Blue Dot", "Green Dot", "Mini Duplex Blue", "Mini Duplex Green", "Heavy Duplex Blue", "Heavy Duplex Green"];
-    property <[string]> timer-names-it: ["Disattiva", "30:00 Conto alla rovescia", "40:00 Conto alla rovescia", "50:00 Conto alla rovescia", "60:00 Conto alla rovescia", "90:00 Conto alla rovescia", "Cronometro progressivo"];
-    property <[string]> timer-names-en: ["Off", "30:00 Countdown", "40:00 Countdown", "50:00 Countdown", "60:00 Countdown", "90:00 Countdown", "Stopwatch Up"];
+    property <[string]> timer-names-it: ["Disattiva", "30:00 Conto alla rovescia", "40:00 Conto alla rovescia", "50:00 Conto alla rovescia", "60:00 Conto alla rovescia", "90:00 Conto alla rovescia"];
+    property <[string]> timer-names-en: ["Off", "30:00 Countdown", "40:00 Countdown", "50:00 Countdown", "60:00 Countdown", "90:00 Countdown"];
 
     VerticalLayout {
         padding: 16px;
@@ -1272,10 +1270,10 @@ component GamePlusConfigCard inherits MmCard {
                 text: sub-tab == 0
                     ? (is-it ? "Attiva o scegli lo stile preferito" : "Toggle or pick preferred style")
                     : (sub-tab == 1
-                        ? (is-it ? "Countdown & cronometro" : "Countdown & stopwatch")
+                        ? (is-it ? "Countdown OSD monitor" : "Monitor OSD countdown")
                         : (sub-tab == 2
-                            ? "DWM + Hz"
-                            : (is-it ? "Guide ai 4 lati" : "4-edge calibration")));
+                            ? "Monitor OSD"
+                            : (is-it ? "Guide OSD ai 4 lati" : "4-edge OSD guides")));
                 color: #9ba3b5;
                 font-size: 13px;
                 vertical-alignment: center;
@@ -1439,24 +1437,23 @@ component GamePlusConfigCard inherits MmCard {
             }
         }
 
-        // SUB-TAB 1: TIMER (2 colonne o 1 colonna se stretta + azioni)
+        // SUB-TAB 1: TIMER (2 colonne o 1 colonna se stretta - solo preset hardware OSD)
         if sub-tab == 1 && !single-col : VerticalLayout {
             spacing: 8px;
-            for row in [0, 1, 2, 3] : HorizontalLayout {
+            for row in [0, 1, 2] : HorizontalLayout {
                 spacing: 8px;
                 for col in [0, 1] : Rectangle {
                     property <int> idx: row * 2 + col;
                     horizontal-stretch: 1;
                     preferred-width: 0px;
                     min-width: 0px;
-                    height: 50px;
-                    opacity: idx < 7 ? 1.0 : 0.0;
+                    height: 54px;
                     border-radius: 9px;
-                    background: idx < 7 && mon.timer-preset == idx ? accent.with-alpha(0.16) : (tta.has-hover && idx < 7 ? #252a36 : #1a1e26);
-                    border-width: idx < 7 && mon.timer-preset == idx ? (glow-style == "intense" ? 2px : 1.5px) : 1px;
-                    border-color: idx < 7 && mon.timer-preset == idx ? accent : (tta.has-hover && idx < 7 ? accent.with-alpha(0.35) : #2b3140);
+                    background: mon.timer-preset == idx ? accent.with-alpha(0.16) : (tta.has-hover ? #252a36 : #1a1e26);
+                    border-width: mon.timer-preset == idx ? (glow-style == "intense" ? 2px : 1.5px) : 1px;
+                    border-color: mon.timer-preset == idx ? accent : (tta.has-hover ? accent.with-alpha(0.35) : #2b3140);
 
-                    if idx < 7 : HorizontalLayout {
+                    HorizontalLayout {
                         padding-left: 12px; padding-right: 12px; spacing: 10px; alignment: start;
                         Rectangle {
                             width: 16px; height: 16px; y: (parent.height - self.height) / 2;
@@ -1477,9 +1474,8 @@ component GamePlusConfigCard inherits MmCard {
                         }
                     }
                     tta := TouchArea {
-                        enabled: idx < 7;
-                        mouse-cursor: idx < 7 ? pointer : default;
-                        clicked => { if (idx < 7) { set-timer(idx); } }
+                        mouse-cursor: pointer;
+                        clicked => { set-timer(idx); }
                     }
                 }
             }
@@ -1487,7 +1483,7 @@ component GamePlusConfigCard inherits MmCard {
 
         if sub-tab == 1 && single-col : VerticalLayout {
             spacing: 8px;
-            for idx in [0, 1, 2, 3, 4, 5, 6] : Rectangle {
+            for idx in [0, 1, 2, 3, 4, 5] : Rectangle {
                 height: 44px;
                 border-radius: 9px;
                 background: mon.timer-preset == idx ? accent.with-alpha(0.16) : (tta-s.has-hover ? #252a36 : #1a1e26);
@@ -1517,36 +1513,15 @@ component GamePlusConfigCard inherits MmCard {
             }
         }
 
-        if sub-tab == 1 : HorizontalLayout {
-            spacing: 10px;
-            alignment: start;
-            MmChipButton {
-                height: 34px;
-                label-size: 13px;
-                label: is-it ? "Pausa / Riprendi" : "Pause / Resume";
-                accent: accent;
-                glow-style: glow-style;
-                clicked => { toggle-timer-pause(); }
-            }
-            MmChipButton {
-                height: 34px;
-                label-size: 13px;
-                label: is-it ? "Azzera Timer" : "Reset Timer";
-                accent: accent;
-                glow-style: glow-style;
-                clicked => { reset-timer(); }
-            }
-        }
-
-        // SUB-TAB 2: CONTATORE FPS
+        // SUB-TAB 2: CONTATORE FPS NATIVO DEL MONITOR
         if sub-tab == 2 : MmToggleRow {
             min-height: 70px;
             title-size: 15px;
             subtitle-size: 13px;
-            title: is-it ? "Mostra Contatore FPS in tempo reale (DWM + Hz)" : "Show Live FPS Counter Overlay (DWM + Hz)";
+            title: is-it ? "Attiva Contatore FPS nativo del monitor" : "Enable Native Monitor FPS Counter";
             subtitle: is-it
-                ? "Visualizza il conteggio fotogrammi e la cadenza di aggiornamento sopra qualsiasi finestra senza catturare il cursore."
-                : "Displays live compositor refresh cadence over any window cleanly without capturing mouse input.";
+                ? "Attiva il contatore di frequenza/FPS direttamente nell'OSD hardware del monitor, senza processi o overlay extra."
+                : "Enables the refresh/FPS counter directly in the monitor hardware OSD, with no extra processes or overlay.";
             checked: mon.fps-counter;
             accent: accent;
             toggled(v) => { set-fps(v); }
@@ -1557,10 +1532,10 @@ component GamePlusConfigCard inherits MmCard {
             min-height: 70px;
             title-size: 15px;
             subtitle-size: 13px;
-            title: is-it ? "Mostra allineamento multi-schermo (bordi e centro)" : "Show Multi-Display Alignment Guides";
+            title: is-it ? "Mostra allineamento multi-schermo (OSD monitor)" : "Show Multi-Display Alignment Guides (Monitor OSD)";
             subtitle: is-it
-                ? "Traccia mirini di calibrazione ai quattro lati dello schermo per allineare fisicamente più monitor affiancati."
-                : "Draws precision alignment marks along all four edges for aligning multi-monitor bezels.";
+                ? "Attiva le guide di calibrazione direttamente nell'OSD hardware del monitor per allineare più schermi affiancati."
+                : "Enables alignment calibration guides directly in the monitor hardware OSD for aligning multi-monitor bezels.";
             checked: mon.alignment-grid;
             accent: accent;
             toggled(v) => { set-alignment(v); }
@@ -1587,7 +1562,7 @@ component GamePlusPositionCard inherits MmCard {
             alignment: start;
 
             Text {
-                text: is-it ? "Posizione Overlay" : "Overlay Position";
+                text: is-it ? "Posizione OSD Monitor" : "Monitor OSD Position";
                 color: #ffffff;
                 font-size: 16px;
                 font-weight: 700;
@@ -1704,7 +1679,7 @@ component GamePlusPositionCard inherits MmCard {
             MmChipButton {
                 height: 34px;
                 label-size: 13px;
-                label: is-it ? "Centra Overlay" : "Center Overlay";
+                label: is-it ? "Azzera Offset" : "Reset Offset";
                 accent: accent;
                 glow-style: glow-style;
                 clicked => { nudge-position(0); }
@@ -1802,7 +1777,7 @@ component GamePlusPositionCard inherits MmCard {
                 alignment: center;
                 spacing: 8px;
                 Text {
-                    text: is-it ? "Posizione Overlay" : "Overlay Position";
+                    text: is-it ? "Posizione OSD Monitor" : "Monitor OSD Position";
                     color: #ffffff;
                     font-size: 16px;
                     font-weight: 700;
@@ -1817,7 +1792,7 @@ component GamePlusPositionCard inherits MmCard {
                     MmChipButton {
                         height: 34px;
                         label-size: 13px;
-                        label: is-it ? "Centra Overlay" : "Center Overlay";
+                        label: is-it ? "Azzera Offset" : "Reset Offset";
                         accent: accent;
                         glow-style: glow-style;
                         clicked => { nudge-position(0); }
@@ -1831,7 +1806,6 @@ component GamePlusPositionCard inherits MmCard {
 export component GamePlusView inherits Rectangle {
     in property <UiMonitor> mon;
     in property <bool> is-it: true;
-    in property <string> delivery-mode: "auto";
     in property <int> offset-x: 0;
     in property <int> offset-y: 0;
     in property <string> glow-style: "subtle";
@@ -1843,12 +1817,9 @@ export component GamePlusView inherits Rectangle {
     callback toggle-crosshair(bool);
     callback select-crosshair-style(int);
     callback set-timer(int);
-    callback toggle-timer-pause;
-    callback reset-timer;
     callback set-fps(bool);
     callback set-alignment(bool);
     callback nudge-position(int);
-    callback set-delivery(string);
 
     property <int> sub-tab: 0;
     property <bool> narrow-header: root.width < 700px;
@@ -1965,8 +1936,6 @@ export component GamePlusView inherits Rectangle {
                 toggle-crosshair(en) => { root.toggle-crosshair(en); }
                 select-crosshair-style(s) => { root.select-crosshair-style(s); }
                 set-timer(p) => { root.set-timer(p); }
-                toggle-timer-pause => { root.toggle-timer-pause(); }
-                reset-timer => { root.reset-timer(); }
                 set-fps(en) => { root.set-fps(en); }
                 set-alignment(en) => { root.set-alignment(en); }
             }
@@ -1998,8 +1967,6 @@ export component GamePlusView inherits Rectangle {
                 toggle-crosshair(en) => { root.toggle-crosshair(en); }
                 select-crosshair-style(s) => { root.select-crosshair-style(s); }
                 set-timer(p) => { root.set-timer(p); }
-                toggle-timer-pause => { root.toggle-timer-pause(); }
-                reset-timer => { root.reset-timer(); }
                 set-fps(en) => { root.set-fps(en); }
                 set-alignment(en) => { root.set-alignment(en); }
             }
