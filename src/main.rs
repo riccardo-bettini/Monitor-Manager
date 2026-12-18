@@ -35,18 +35,27 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use updater::APP_VERSION;
 
-static MONITOR_BRIGHT_PRESETS: OnceLock<Mutex<std::collections::HashMap<String, [u8; 3]>>> =
+static MONITOR_BRIGHT_PRESETS: OnceLock<Mutex<std::collections::HashMap<String, [u8; 4]>>> =
     OnceLock::new();
 
-fn get_monitor_brightness_presets(name: &str) -> [i32; 3] {
+fn presets_vec_to_arr(v: &[u8]) -> [u8; 4] {
+    [
+        v.first().copied().unwrap_or(100),
+        v.get(1).copied().unwrap_or(65),
+        v.get(2).copied().unwrap_or(35),
+        v.get(3).copied().unwrap_or(15),
+    ]
+}
+
+fn get_monitor_brightness_presets(name: &str) -> [i32; 4] {
     if let Some(lock) = MONITOR_BRIGHT_PRESETS.get() {
         if let Ok(map) = lock.lock() {
             if let Some(arr) = map.get(name) {
-                return [arr[0] as i32, arr[1] as i32, arr[2] as i32];
+                return [arr[0] as i32, arr[1] as i32, arr[2] as i32, arr[3] as i32];
             }
         }
     }
-    [100, 65, 35]
+    [100, 65, 35, 15]
 }
 
 #[derive(Clone)]
@@ -755,7 +764,7 @@ fn to_ui_monitor(m: &MonitorInfo, vcps_probing: bool) -> UiMonitor {
         })
         .collect();
 
-    let [bp1, bp2, bp3] = get_monitor_brightness_presets(&m.name);
+    let [bp1, bp2, bp3, bp4] = get_monitor_brightness_presets(&m.name);
     UiMonitor {
         id: m.id as i32,
         name: SharedString::from(m.name.as_str()),
@@ -941,6 +950,16 @@ fn to_ui_monitor(m: &MonitorInfo, vcps_probing: bool) -> UiMonitor {
         bright_preset_1: bp1,
         bright_preset_2: bp2,
         bright_preset_3: bp3,
+        bright_preset_4: bp4,
+        adapter_name: "".into(),
+        active_signal_res: "".into(),
+        bit_depth: "8 bit".into(),
+        color_format: "RGB".into(),
+        win_color_space: if m.os_info.hdr_enabled {
+            "HDR (High Dynamic Range)".into()
+        } else {
+            "SDR (Standard Dynamic Range)".into()
+        },
     }
 }
 
@@ -1815,10 +1834,15 @@ fn run_ui() {
     let unified_update_policy: String;
     {
         let s = settings_state.lock().unwrap_or_else(|e| e.into_inner());
+        let converted_presets: std::collections::HashMap<String, [u8; 4]> = s
+            .monitor_brightness_presets
+            .iter()
+            .map(|(k, v)| (k.clone(), presets_vec_to_arr(v)))
+            .collect();
         let presets_map = MONITOR_BRIGHT_PRESETS
-            .get_or_init(|| Mutex::new(s.monitor_brightness_presets.clone()));
+            .get_or_init(|| Mutex::new(converted_presets.clone()));
         if let Ok(mut guard) = presets_map.lock() {
-            *guard = s.monitor_brightness_presets.clone();
+            *guard = converted_presets;
         }
         unified_update_policy = if s.auto_check_updates {
             "auto".to_string()
@@ -2530,10 +2554,11 @@ fn run_ui() {
     // Callback: Salvataggio Impostazioni (Zero RAM Overhead)
     let settings_presets = Arc::clone(&settings_state);
     let ui_weak_presets = ui.as_weak();
-    ui.on_set_monitor_brightness_presets(move |monitor_id, p1, p2, p3| {
+    ui.on_set_monitor_brightness_presets(move |monitor_id, p1, p2, p3, p4| {
         let p1 = p1.clamp(0, 100);
         let p2 = p2.clamp(0, 100);
         let p3 = p3.clamp(0, 100);
+        let p4 = p4.clamp(0, 100);
         let mut monitor_name: Option<String> = None;
         if let Some(u) = ui_weak_presets.upgrade() {
             let rc = u.get_monitors();
@@ -2543,6 +2568,7 @@ fn run_ui() {
                         row.bright_preset_1 = p1;
                         row.bright_preset_2 = p2;
                         row.bright_preset_3 = p3;
+                        row.bright_preset_4 = p4;
                         monitor_name = Some(row.name.to_string());
                         rc.set_row_data(i, row);
                     }
@@ -2550,7 +2576,7 @@ fn run_ui() {
             }
         }
         if let Some(name) = monitor_name {
-            let vals = [p1 as u8, p2 as u8, p3 as u8];
+            let vals = [p1 as u8, p2 as u8, p3 as u8, p4 as u8];
             if let Some(lock) = MONITOR_BRIGHT_PRESETS.get() {
                 if let Ok(mut map) = lock.lock() {
                     map.insert(name.clone(), vals);
@@ -2558,7 +2584,7 @@ fn run_ui() {
             }
             let snapshot = {
                 let mut s = settings_presets.lock().unwrap_or_else(|e| e.into_inner());
-                s.monitor_brightness_presets.insert(name, vals);
+                s.monitor_brightness_presets.insert(name, vals.to_vec());
                 s.clone()
             };
             thread::spawn(move || {

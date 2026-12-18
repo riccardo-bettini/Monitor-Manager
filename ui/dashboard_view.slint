@@ -257,7 +257,7 @@ component DashSlider inherits Rectangle {
     }
 }
 
-component DashArcGauge inherits Rectangle {
+export component DashArcGauge inherits Rectangle {
     in property <int> value: 75;
     in property <int> minimum: 0;
     in property <int> maximum: 100;
@@ -276,10 +276,23 @@ component DashArcGauge inherits Rectangle {
     property <angle> sweep-ang: Math.max(0.5, root.ratio * 260.0) * 1deg;
     property <angle> end-ang: start-ang + sweep-ang;
 
-    property <length> drag-start-x: 0px;
-    property <length> drag-start-y: 0px;
-    property <int> drag-start-val: 0;
     property <bool> is-dragging: false;
+
+    function update-from-pointer(mx: length, my: length) {
+        let dx = (mx - root.width / 2) / 1px;
+        let dy = (my - root.height / 2) / 1px;
+        if (dx * dx + dy * dy < 16.0) {
+            return;
+        }
+        let raw = Math.atan2(dy, dx);
+        let a = raw < 0deg ? raw + 360deg : raw;
+        let rel = a - 90deg < 0deg ? (a - 90deg + 360deg) : (a - 90deg);
+        let t = Math.clamp((rel - 50deg) / 260deg, 0.0, 1.0);
+        let nv = Math.clamp(root.minimum + Math.round(t * root.safe-span), root.minimum, root.maximum);
+        if (nv != root.value) {
+            root.adjusted(nv);
+        }
+    }
 
     width: root.gauge-size;
     height: root.gauge-size;
@@ -292,9 +305,7 @@ component DashArcGauge inherits Rectangle {
         pointer-event(ev) => {
             if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
                 root.is-dragging = true;
-                root.drag-start-x = self.mouse-x;
-                root.drag-start-y = self.mouse-y;
-                root.drag-start-val = root.value;
+                root.update-from-pointer(self.mouse-x, self.mouse-y);
             } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
                 root.is-dragging = false;
             }
@@ -302,12 +313,7 @@ component DashArcGauge inherits Rectangle {
 
         moved => {
             if (self.enabled && self.pressed && root.is-dragging) {
-                let delta-px = (self.mouse-x - root.drag-start-x) - (self.mouse-y - root.drag-start-y);
-                let delta-val = Math.round((delta-px / 110px) * root.safe-span);
-                let nv = Math.clamp(root.drag-start-val + delta-val, root.minimum, root.maximum);
-                if (nv != root.value) {
-                    root.adjusted(nv);
-                }
+                root.update-from-pointer(self.mouse-x, self.mouse-y);
             }
         }
 
@@ -357,6 +363,19 @@ component DashArcGauge inherits Rectangle {
         ArcTo { radius-x: 40; radius-y: 40; large-arc: sweep-ang > 180deg; sweep: true; x: 50 + 40 * Math.cos(end-ang); y: 50 + 40 * Math.sin(end-ang); }
     }
 
+    if root.enabled && (ta.has-hover || root.is-dragging) : Rectangle {
+        property <length> knob-sz: root.is-dragging ? 15px : 13px;
+        property <length> arc-r: (root.gauge-size - 8.5px) * 0.40;
+        width: self.knob-sz;
+        height: self.knob-sz;
+        border-radius: self.knob-sz / 2;
+        x: root.gauge-size * 0.5 + self.arc-r * Math.cos(root.end-ang) - self.width / 2;
+        y: root.gauge-size * 0.5 + self.arc-r * Math.sin(root.end-ang) - self.height / 2;
+        background: #ffffff;
+        border-width: 2.5px;
+        border-color: root.accent;
+    }
+
     VerticalLayout {
         alignment: center;
         spacing: 2px;
@@ -401,6 +420,7 @@ export component UnifiedDashboardView inherits VerticalLayout {
     in property <int> preset-1: 100;
     in property <int> preset-2: 65;
     in property <int> preset-3: 35;
+    in property <int> preset-4: 15;
 
     property <bool> editing-presets: false;
     property <int> editing-mon-id: -1;
@@ -408,14 +428,16 @@ export component UnifiedDashboardView inherits VerticalLayout {
     property <string> edit-p1: "100";
     property <string> edit-p2: "65";
     property <string> edit-p3: "35";
+    property <string> edit-p4: "15";
 
-    callback save-brightness-presets(int, int, int, int);
+    callback save-brightness-presets(int, int, int, int, int);
 
     function commit-presets() {
         let p1 = root.edit-p1.is-float() ? Math.clamp(Math.round(root.edit-p1.to-float()), 0, 100) : root.preset-1;
         let p2 = root.edit-p2.is-float() ? Math.clamp(Math.round(root.edit-p2.to-float()), 0, 100) : root.preset-2;
         let p3 = root.edit-p3.is-float() ? Math.clamp(Math.round(root.edit-p3.to-float()), 0, 100) : root.preset-3;
-        root.save-brightness-presets(mon.id, p1, p2, p3);
+        let p4 = root.edit-p4.is-float() ? Math.clamp(Math.round(root.edit-p4.to-float()), 0, 100) : root.preset-4;
+        root.save-brightness-presets(mon.id, p1, p2, p3, p4);
         root.editing-presets = false;
     }
 
@@ -535,180 +557,10 @@ export component UnifiedDashboardView inherits VerticalLayout {
                     }
                 }
 
-                // Preset rapidi luminosità in griglia 2x2 + Gauge circolare ingrandito + Refresh icon-only
+                // Gauge circolare + Colonna 4 Preset Luminosità a destra + Refresh (alto-dx) & Modifica preset (basso-dx)
                 HorizontalLayout {
                     spacing: 16px;
                     alignment: end;
-
-                    // Griglia 2x2 Preset Luminosità (3 celle preset con modifica inline + 1 cella Modifica/Conferma)
-                    VerticalLayout {
-                        alignment: center;
-                        spacing: 8px;
-                        opacity: (mon.brightness-sup || mon.is-internal-wmi) ? 1.0 : 0.42;
-
-                        HorizontalLayout {
-                            spacing: 8px;
-                            if !root.is-editing-presets : DashChip {
-                                width: 64px;
-                                height: 34px;
-                                text: "\{root.preset-1}%";
-                                active: root.current-brightness == root.preset-1;
-                                enabled: mon.brightness-sup || mon.is-internal-wmi;
-                                accent: root.accent;
-                                glow-style: root.glow-style;
-                                clicked => { root.set-vcp(mon.id, 16, root.preset-1); }
-                            }
-                            if root.is-editing-presets : Rectangle {
-                                width: 64px;
-                                height: 34px;
-                                border-radius: 8px;
-                                background: #141820;
-                                border-width: 1.5px;
-                                border-color: root.accent.with-alpha(0.75);
-
-                                TouchArea {
-                                    scroll-event(ev) => {
-                                        let d = ev.delta-y != 0px ? (ev.delta-y > 0px ? 2 : -2) : (ev.delta-x > 0px ? 2 : (ev.delta-x < 0px ? -2 : 0));
-                                        if (d != 0 && root.edit-p1.is-float()) {
-                                            root.edit-p1 = "\{Math.clamp(Math.round(root.edit-p1.to-float()) + d, 0, 100)}";
-                                        }
-                                        accept
-                                    }
-                                }
-                                TextInput {
-                                    x: 6px; y: 4px; width: parent.width - 12px; height: parent.height - 8px;
-                                    text <=> root.edit-p1;
-                                    color: #ffffff;
-                                    font-size: 13px;
-                                    font-weight: 700;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                    input-type: number;
-                                    accepted => { root.commit-presets(); }
-                                }
-                            }
-
-                            if !root.is-editing-presets : DashChip {
-                                width: 64px;
-                                height: 34px;
-                                text: "\{root.preset-2}%";
-                                active: root.current-brightness == root.preset-2;
-                                enabled: mon.brightness-sup || mon.is-internal-wmi;
-                                accent: root.accent;
-                                glow-style: root.glow-style;
-                                clicked => { root.set-vcp(mon.id, 16, root.preset-2); }
-                            }
-                            if root.is-editing-presets : Rectangle {
-                                width: 64px;
-                                height: 34px;
-                                border-radius: 8px;
-                                background: #141820;
-                                border-width: 1.5px;
-                                border-color: root.accent.with-alpha(0.75);
-
-                                TouchArea {
-                                    scroll-event(ev) => {
-                                        let d = ev.delta-y != 0px ? (ev.delta-y > 0px ? 2 : -2) : (ev.delta-x > 0px ? 2 : (ev.delta-x < 0px ? -2 : 0));
-                                        if (d != 0 && root.edit-p2.is-float()) {
-                                            root.edit-p2 = "\{Math.clamp(Math.round(root.edit-p2.to-float()) + d, 0, 100)}";
-                                        }
-                                        accept
-                                    }
-                                }
-                                TextInput {
-                                    x: 6px; y: 4px; width: parent.width - 12px; height: parent.height - 8px;
-                                    text <=> root.edit-p2;
-                                    color: #ffffff;
-                                    font-size: 13px;
-                                    font-weight: 700;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                    input-type: number;
-                                    accepted => { root.commit-presets(); }
-                                }
-                            }
-                        }
-
-                        HorizontalLayout {
-                            spacing: 8px;
-                            if !root.is-editing-presets : DashChip {
-                                width: 64px;
-                                height: 34px;
-                                text: "\{root.preset-3}%";
-                                active: root.current-brightness == root.preset-3;
-                                enabled: mon.brightness-sup || mon.is-internal-wmi;
-                                accent: root.accent;
-                                glow-style: root.glow-style;
-                                clicked => { root.set-vcp(mon.id, 16, root.preset-3); }
-                            }
-                            if root.is-editing-presets : Rectangle {
-                                width: 64px;
-                                height: 34px;
-                                border-radius: 8px;
-                                background: #141820;
-                                border-width: 1.5px;
-                                border-color: root.accent.with-alpha(0.75);
-
-                                TouchArea {
-                                    scroll-event(ev) => {
-                                        let d = ev.delta-y != 0px ? (ev.delta-y > 0px ? 2 : -2) : (ev.delta-x > 0px ? 2 : (ev.delta-x < 0px ? -2 : 0));
-                                        if (d != 0 && root.edit-p3.is-float()) {
-                                            root.edit-p3 = "\{Math.clamp(Math.round(root.edit-p3.to-float()) + d, 0, 100)}";
-                                        }
-                                        accept
-                                    }
-                                }
-                                TextInput {
-                                    x: 6px; y: 4px; width: parent.width - 12px; height: parent.height - 8px;
-                                    text <=> root.edit-p3;
-                                    color: #ffffff;
-                                    font-size: 13px;
-                                    font-weight: 700;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                    input-type: number;
-                                    accepted => { root.commit-presets(); }
-                                }
-                            }
-
-                            // Cella in basso a destra: tasto Modifica / Conferma (solo icona)
-                            Rectangle {
-                                width: 64px;
-                                height: 34px;
-                                border-radius: 8px;
-                                background: root.is-editing-presets ? root.accent.with-alpha(0.26) : (edit-ta.has-hover ? #2f3644 : #191d25);
-                                border-width: 1px;
-                                border-color: root.is-editing-presets ? root.accent : (edit-ta.has-hover ? root.accent.with-alpha(0.45) : #343a49);
-
-                                if !root.is-editing-presets : DashEditGlyph {
-                                    x: (parent.width - self.width) / 2;
-                                    y: (parent.height - self.height) / 2;
-                                    icon-color: edit-ta.has-hover ? root.accent : #c5cbd6;
-                                }
-                                if root.is-editing-presets : DashCheckGlyph {
-                                    x: (parent.width - self.width) / 2;
-                                    y: (parent.height - self.height) / 2;
-                                    icon-color: #ffffff;
-                                }
-
-                                edit-ta := TouchArea {
-                                    enabled: mon.brightness-sup || mon.is-internal-wmi;
-                                    mouse-cursor: self.enabled ? pointer : default;
-                                    clicked => {
-                                        if (!root.is-editing-presets) {
-                                            root.edit-p1 = "\{root.preset-1}";
-                                            root.edit-p2 = "\{root.preset-2}";
-                                            root.edit-p3 = "\{root.preset-3}";
-                                            root.editing-mon-id = mon.id;
-                                            root.editing-presets = true;
-                                        } else {
-                                            root.commit-presets();
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
 
                     // Regolatore circolare di Luminosità (ingrandito)
                     DashArcGauge {
@@ -724,9 +576,177 @@ export component UnifiedDashboardView inherits VerticalLayout {
                         adjusted(v) => { root.set-vcp(mon.id, 16, v); }
                     }
 
-                    // Tasto Aggiorna in alto a destra (solo icona freccia circolare)
+                    // 4 Preset Luminosità impilati in colonna a destra del regolatore
                     VerticalLayout {
-                        alignment: start;
+                        alignment: center;
+                        spacing: 6px;
+                        opacity: (mon.brightness-sup || mon.is-internal-wmi) ? 1.0 : 0.42;
+
+                        if !root.is-editing-presets : DashChip {
+                            width: 68px;
+                            height: 30px;
+                            text: "\{root.preset-1}%";
+                            active: root.current-brightness == root.preset-1;
+                            enabled: mon.brightness-sup || mon.is-internal-wmi;
+                            accent: root.accent;
+                            glow-style: root.glow-style;
+                            clicked => { root.set-vcp(mon.id, 16, root.preset-1); }
+                        }
+                        if root.is-editing-presets : Rectangle {
+                            width: 68px;
+                            height: 30px;
+                            border-radius: 8px;
+                            background: #141820;
+                            border-width: 1.5px;
+                            border-color: root.accent.with-alpha(0.75);
+
+                            TouchArea {
+                                scroll-event(ev) => {
+                                    let d = ev.delta-y != 0px ? (ev.delta-y > 0px ? 2 : -2) : (ev.delta-x > 0px ? 2 : (ev.delta-x < 0px ? -2 : 0));
+                                    if (d != 0 && root.edit-p1.is-float()) {
+                                        root.edit-p1 = "\{Math.clamp(Math.round(root.edit-p1.to-float()) + d, 0, 100)}";
+                                    }
+                                    accept
+                                }
+                            }
+                            TextInput {
+                                x: 6px; y: 3px; width: parent.width - 12px; height: parent.height - 6px;
+                                text <=> root.edit-p1;
+                                color: #ffffff;
+                                font-size: 12.5px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                input-type: number;
+                                accepted => { root.commit-presets(); }
+                            }
+                        }
+
+                        if !root.is-editing-presets : DashChip {
+                            width: 68px;
+                            height: 30px;
+                            text: "\{root.preset-2}%";
+                            active: root.current-brightness == root.preset-2;
+                            enabled: mon.brightness-sup || mon.is-internal-wmi;
+                            accent: root.accent;
+                            glow-style: root.glow-style;
+                            clicked => { root.set-vcp(mon.id, 16, root.preset-2); }
+                        }
+                        if root.is-editing-presets : Rectangle {
+                            width: 68px;
+                            height: 30px;
+                            border-radius: 8px;
+                            background: #141820;
+                            border-width: 1.5px;
+                            border-color: root.accent.with-alpha(0.75);
+
+                            TouchArea {
+                                scroll-event(ev) => {
+                                    let d = ev.delta-y != 0px ? (ev.delta-y > 0px ? 2 : -2) : (ev.delta-x > 0px ? 2 : (ev.delta-x < 0px ? -2 : 0));
+                                    if (d != 0 && root.edit-p2.is-float()) {
+                                        root.edit-p2 = "\{Math.clamp(Math.round(root.edit-p2.to-float()) + d, 0, 100)}";
+                                    }
+                                    accept
+                                }
+                            }
+                            TextInput {
+                                x: 6px; y: 3px; width: parent.width - 12px; height: parent.height - 6px;
+                                text <=> root.edit-p2;
+                                color: #ffffff;
+                                font-size: 12.5px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                input-type: number;
+                                accepted => { root.commit-presets(); }
+                            }
+                        }
+
+                        if !root.is-editing-presets : DashChip {
+                            width: 68px;
+                            height: 30px;
+                            text: "\{root.preset-3}%";
+                            active: root.current-brightness == root.preset-3;
+                            enabled: mon.brightness-sup || mon.is-internal-wmi;
+                            accent: root.accent;
+                            glow-style: root.glow-style;
+                            clicked => { root.set-vcp(mon.id, 16, root.preset-3); }
+                        }
+                        if root.is-editing-presets : Rectangle {
+                            width: 68px;
+                            height: 30px;
+                            border-radius: 8px;
+                            background: #141820;
+                            border-width: 1.5px;
+                            border-color: root.accent.with-alpha(0.75);
+
+                            TouchArea {
+                                scroll-event(ev) => {
+                                    let d = ev.delta-y != 0px ? (ev.delta-y > 0px ? 2 : -2) : (ev.delta-x > 0px ? 2 : (ev.delta-x < 0px ? -2 : 0));
+                                    if (d != 0 && root.edit-p3.is-float()) {
+                                        root.edit-p3 = "\{Math.clamp(Math.round(root.edit-p3.to-float()) + d, 0, 100)}";
+                                    }
+                                    accept
+                                }
+                            }
+                            TextInput {
+                                x: 6px; y: 3px; width: parent.width - 12px; height: parent.height - 6px;
+                                text <=> root.edit-p3;
+                                color: #ffffff;
+                                font-size: 12.5px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                input-type: number;
+                                accepted => { root.commit-presets(); }
+                            }
+                        }
+
+                        if !root.is-editing-presets : DashChip {
+                            width: 68px;
+                            height: 30px;
+                            text: "\{root.preset-4}%";
+                            active: root.current-brightness == root.preset-4;
+                            enabled: mon.brightness-sup || mon.is-internal-wmi;
+                            accent: root.accent;
+                            glow-style: root.glow-style;
+                            clicked => { root.set-vcp(mon.id, 16, root.preset-4); }
+                        }
+                        if root.is-editing-presets : Rectangle {
+                            width: 68px;
+                            height: 30px;
+                            border-radius: 8px;
+                            background: #141820;
+                            border-width: 1.5px;
+                            border-color: root.accent.with-alpha(0.75);
+
+                            TouchArea {
+                                scroll-event(ev) => {
+                                    let d = ev.delta-y != 0px ? (ev.delta-y > 0px ? 2 : -2) : (ev.delta-x > 0px ? 2 : (ev.delta-x < 0px ? -2 : 0));
+                                    if (d != 0 && root.edit-p4.is-float()) {
+                                        root.edit-p4 = "\{Math.clamp(Math.round(root.edit-p4.to-float()) + d, 0, 100)}";
+                                    }
+                                    accept
+                                }
+                            }
+                            TextInput {
+                                x: 6px; y: 3px; width: parent.width - 12px; height: parent.height - 6px;
+                                text <=> root.edit-p4;
+                                color: #ffffff;
+                                font-size: 12.5px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                input-type: number;
+                                accepted => { root.commit-presets(); }
+                            }
+                        }
+                    }
+
+                    // Colonna destra: Aggiorna (in alto a destra) + Modifica Preset (in basso a destra)
+                    VerticalLayout {
+                        alignment: space-between;
+
                         Rectangle {
                             width: 32px;
                             height: 32px;
@@ -744,6 +764,44 @@ export component UnifiedDashboardView inherits VerticalLayout {
                             refresh-ta := TouchArea {
                                 mouse-cursor: pointer;
                                 clicked => { root.rescan-monitors(); }
+                            }
+                        }
+
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 8px;
+                            opacity: (mon.brightness-sup || mon.is-internal-wmi) ? 1.0 : 0.42;
+                            background: root.is-editing-presets ? root.accent.with-alpha(0.26) : (edit-ta.has-hover ? #2f3644 : #191d25);
+                            border-width: 1px;
+                            border-color: root.is-editing-presets ? root.accent : (edit-ta.has-hover ? root.accent.with-alpha(0.45) : #343a49);
+
+                            if !root.is-editing-presets : DashEditGlyph {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                icon-color: edit-ta.has-hover ? root.accent : #c5cbd6;
+                            }
+                            if root.is-editing-presets : DashCheckGlyph {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                icon-color: #ffffff;
+                            }
+
+                            edit-ta := TouchArea {
+                                enabled: mon.brightness-sup || mon.is-internal-wmi;
+                                mouse-cursor: self.enabled ? pointer : default;
+                                clicked => {
+                                    if (!root.is-editing-presets) {
+                                        root.edit-p1 = "\{root.preset-1}";
+                                        root.edit-p2 = "\{root.preset-2}";
+                                        root.edit-p3 = "\{root.preset-3}";
+                                        root.edit-p4 = "\{root.preset-4}";
+                                        root.editing-mon-id = mon.id;
+                                        root.editing-presets = true;
+                                    } else {
+                                        root.commit-presets();
+                                    }
+                                }
                             }
                         }
                     }

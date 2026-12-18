@@ -3,9 +3,9 @@
 
 #define MyAppName "Monitor Manager"
 #ifndef MyAppVersion
-  #define MyAppVersion "2.01"
+  #define MyAppVersion "2.02"
 #endif
-#define MyAppVersionQuad "2.0.1.0"
+#define MyAppVersionQuad "2.0.2.0"
 #define MyAppPublisher "Riccardo Bettini"
 #define MyAppURL "https://github.com/riccardo-bettini/Monitor-Manager"
 #define MyAppExeName "monitor-manager.exe"

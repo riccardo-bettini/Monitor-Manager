@@ -604,7 +604,7 @@ pub fn run_daemon() {
         nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         nid.uCallbackMessage = WM_TRAY_CALLBACK;
         nid.hIcon = LoadIconW(hinst, 1usize as *const u16);
-        let tip = utf16_z("Monitor Manager v2.01");
+        let tip = utf16_z("Monitor Manager v2.02");
         for (dst, src) in nid.szTip.iter_mut().zip(tip.iter()) {
             *dst = *src;
         }

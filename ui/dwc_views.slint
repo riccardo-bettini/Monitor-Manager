@@ -1988,7 +1988,7 @@ export component GamePlusView inherits Rectangle {
 // TASTI RAPIDI GLOBALI (REDESIGN NATIVO & RESPONSIVE)
 // ============================================================================
 
-export component HotkeysView inherits Rectangle {
+export component HotkeysView inherits VerticalLayout {
     in property <bool> is-it: true;
     in property <bool> hotkeys-enabled: true;
     in property <[UiHotkeyItem]> items;
@@ -2003,9 +2003,8 @@ export component HotkeysView inherits Rectangle {
     property <int> editing-id: -1;
     property <string> draft-shortcut: "";
 
-    VerticalLayout {
-        spacing: is-compact ? 10px : 14px;
-        alignment: start;
+    spacing: is-compact ? 10px : 14px;
+    alignment: start;
 
         // 1. HEADER CARD CON MASTER SWITCH
         MmCard {
@@ -2048,6 +2047,13 @@ export component HotkeysView inherits Rectangle {
             VerticalLayout {
                 padding: is-compact ? 12px : 16px;
                 spacing: 8px;
+
+                if items.length == 0 : Text {
+                    text: is-it ? "Nessuna scorciatoia configurata." : "No shortcuts configured.";
+                    color: #8f98ab;
+                    font-size: 12.5px;
+                    horizontal-alignment: center;
+                }
 
                 for hk in items : Rectangle {
                     border-radius: 9px;
@@ -2146,5 +2152,4 @@ export component HotkeysView inherits Rectangle {
                 }
             }
         }
-    }
 }

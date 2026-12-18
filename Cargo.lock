@@ -2963,7 +2963,7 @@ dependencies = [
 
 [[package]]
 name = "monitor-manager"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "ddc",
  "ddc-hi",

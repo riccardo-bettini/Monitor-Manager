@@ -392,19 +392,27 @@ export component WindowsSettingsView inherits Rectangle {
                 }
             }
 
-            // 0B. ELENCO MONITOR RILEVATI DA WINDOWS
+            // 0B. IMPOSTAZIONI SCHERMO AVANZATE & MONITOR RILEVATI DA WINDOWS
             WinCard {
                 VerticalLayout {
                     padding: is-compact ? 16px : 22px;
-                    spacing: 12px;
+                    spacing: 14px;
 
                     HorizontalLayout {
                         alignment: space-between;
-                        Text {
-                            text: is-it ? "Monitor Rilevati da Windows" : "Windows Detected Displays";
-                            color: #ffffff;
-                            font-size: 17px;
-                            font-weight: 700;
+                        VerticalLayout {
+                            spacing: 2px;
+                            Text {
+                                text: is-it ? "Impostazioni Schermo Avanzate — Monitor Rilevati" : "Advanced Display Settings — Detected Displays";
+                                color: #ffffff;
+                                font-size: 17px;
+                                font-weight: 700;
+                            }
+                            Text {
+                                text: is-it ? "Scheda video associata, risoluzione segnale attivo, profondità bit e spazio colore." : "Connected GPU adapter, active signal resolution, bit depth and color space.";
+                                color: #8d96a8;
+                                font-size: 12px;
+                            }
                         }
                         Text {
                             text: is-it ? "\{root.monitors.length} collegati" : "\{root.monitors.length} connected";
@@ -422,98 +430,151 @@ export component WindowsSettingsView inherits Rectangle {
                     }
 
                     for mon[idx] in root.monitors : Rectangle {
-                        min-height: 54px;
-                        border-radius: 9px;
+                        border-radius: 10px;
                         background: #191d25;
                         border-width: 1px;
                         border-color: mon.is-primary ? root.accent.with-alpha(0.45) : #2d323e;
 
-                        HorizontalLayout {
-                            padding-left: 14px;
-                            padding-right: 14px;
-                            padding-top: 10px;
-                            padding-bottom: 10px;
+                        VerticalLayout {
+                            padding: 14px;
                             spacing: 12px;
-                            alignment: space-between;
 
+                            // Riga superiore: #idx + Nome + Primario + Scheda Video + Protocollo
                             HorizontalLayout {
                                 spacing: 10px;
-                                horizontal-stretch: 1;
+                                alignment: space-between;
 
-                                Rectangle {
-                                    width: 30px;
-                                    height: 26px;
-                                    y: (parent.height - self.height) / 2;
-                                    border-radius: 6px;
-                                    background: mon.is-primary ? root.accent.with-alpha(0.22) : #252b38;
-                                    Text {
-                                        text: "#\{idx + 1}";
-                                        color: mon.is-primary ? #ffffff : #b8c0cf;
-                                        font-size: 12px;
-                                        font-weight: 800;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    spacing: 2px;
+                                HorizontalLayout {
+                                    spacing: 10px;
                                     horizontal-stretch: 1;
-                                    HorizontalLayout {
-                                        spacing: 8px;
+
+                                    Rectangle {
+                                        width: 30px;
+                                        height: 26px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 6px;
+                                        background: mon.is-primary ? root.accent.with-alpha(0.22) : #252b38;
                                         Text {
-                                            text: mon.name;
-                                            color: #ffffff;
-                                            font-size: 14px;
-                                            font-weight: 700;
+                                            text: "#\{idx + 1}";
+                                            color: mon.is-primary ? #ffffff : #b8c0cf;
+                                            font-size: 12px;
+                                            font-weight: 800;
+                                            horizontal-alignment: center;
                                             vertical-alignment: center;
-                                            overflow: elide;
                                         }
-                                        if mon.is-primary : Rectangle {
-                                            height: 20px;
-                                            border-radius: 5px;
-                                            y: (parent.height - self.height) / 2;
-                                            background: root.accent.with-alpha(0.20);
-                                            border-width: 1px;
-                                            border-color: root.accent.with-alpha(0.55);
-                                            HorizontalLayout {
-                                                padding-left: 7px;
-                                                padding-right: 7px;
-                                                Text {
-                                                    text: is-it ? "Primario" : "Primary";
-                                                    color: root.accent.brighter(0.25);
-                                                    font-size: 10.5px;
-                                                    font-weight: 800;
-                                                    vertical-alignment: center;
+                                    }
+
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        horizontal-stretch: 1;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            Text {
+                                                text: mon.name;
+                                                color: #ffffff;
+                                                font-size: 14.5px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                            if mon.is-primary : Rectangle {
+                                                height: 20px;
+                                                border-radius: 5px;
+                                                y: (parent.height - self.height) / 2;
+                                                background: root.accent.with-alpha(0.20);
+                                                border-width: 1px;
+                                                border-color: root.accent.with-alpha(0.55);
+                                                HorizontalLayout {
+                                                    padding-left: 7px;
+                                                    padding-right: 7px;
+                                                    Text {
+                                                        text: is-it ? "Primario" : "Primary";
+                                                        color: root.accent.brighter(0.25);
+                                                        font-size: 10.5px;
+                                                        font-weight: 800;
+                                                        vertical-alignment: center;
+                                                    }
                                                 }
                                             }
                                         }
+                                        Text {
+                                            text: mon.adapter-name != ""
+                                                ? (is-it ? "Scheda video: " : "GPU: ") + mon.adapter-name
+                                                : (is-it ? "Scheda video: Predefinita" : "GPU: Default Adapter");
+                                            color: #9aa3b5;
+                                            font-size: 12px;
+                                            font-weight: 600;
+                                            overflow: elide;
+                                        }
                                     }
-                                    Text {
-                                        text: mon.resolution + " · DPI " + mon.dpi-scale-pct + "%" + (mon.hdr-supported ? (mon.hdr-enabled ? " · HDR ON" : " · HDR OFF") : "");
-                                        color: #9aa3b5;
-                                        font-size: 12px;
-                                        overflow: elide;
+                                }
+
+                                Rectangle {
+                                    height: 24px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 6px;
+                                    background: #232834;
+                                    border-width: 1px;
+                                    border-color: #323846;
+                                    HorizontalLayout {
+                                        padding-left: 9px;
+                                        padding-right: 9px;
+                                        Text {
+                                            text: mon.ddc-supported ? "DDC/CI" : (mon.is-internal-wmi ? "WMI" : (is-it ? "Solo Lettura" : "Read-Only"));
+                                            color: mon.ddc-supported ? #39d353 : (mon.is-internal-wmi ? #38bdf8 : #f59e0b);
+                                            font-size: 11px;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                        }
                                     }
                                 }
                             }
 
-                            Rectangle {
-                                height: 24px;
-                                y: (parent.height - self.height) / 2;
-                                border-radius: 6px;
-                                background: #232834;
-                                border-width: 1px;
-                                border-color: #323846;
+                            Rectangle { height: 1px; background: #262b36; }
+
+                            // Griglia Impostazioni Schermo Avanzate (2 righe x 3 colonne)
+                            VerticalLayout {
+                                spacing: 8px;
                                 HorizontalLayout {
-                                    padding-left: 9px;
-                                    padding-right: 9px;
-                                    Text {
-                                        text: mon.ddc-supported ? "DDC/CI" : (mon.is-internal-wmi ? "WMI" : (is-it ? "Solo Lettura" : "Read-Only"));
-                                        color: mon.ddc-supported ? #39d353 : (mon.is-internal-wmi ? #38bdf8 : #f59e0b);
-                                        font-size: 11px;
-                                        font-weight: 700;
-                                        vertical-alignment: center;
+                                    spacing: 12px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        Text { text: is-it ? "Risoluzione desktop" : "Desktop resolution"; color: #7e8799; font-size: 11px; font-weight: 600; }
+                                        Text { text: mon.resolution; color: #e4e8f2; font-size: 12.5px; font-weight: 700; overflow: elide; }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        Text { text: is-it ? "Risoluzione segnale attivo" : "Active signal resolution"; color: #7e8799; font-size: 11px; font-weight: 600; }
+                                        Text { text: mon.active-signal-res != "" ? mon.active-signal-res : mon.resolution; color: #e4e8f2; font-size: 12.5px; font-weight: 700; overflow: elide; }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        Text { text: is-it ? "Frequenza / Scala DPI" : "Refresh rate / DPI scale"; color: #7e8799; font-size: 11px; font-weight: 600; }
+                                        Text { text: mon.current-mode-label != "" ? "\{mon.current-mode-label} · DPI \{mon.dpi-scale-pct}%" : "DPI \{mon.dpi-scale-pct}%"; color: #e4e8f2; font-size: 12.5px; font-weight: 700; overflow: elide; }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        Text { text: is-it ? "Profondità bit" : "Bit depth"; color: #7e8799; font-size: 11px; font-weight: 600; }
+                                        Text { text: mon.bit-depth != "" ? mon.bit-depth : "8 bit"; color: #e4e8f2; font-size: 12.5px; font-weight: 700; overflow: elide; }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        Text { text: is-it ? "Formato colore" : "Color format"; color: #7e8799; font-size: 11px; font-weight: 600; }
+                                        Text { text: mon.color-format != "" ? mon.color-format : "RGB"; color: #e4e8f2; font-size: 12.5px; font-weight: 700; overflow: elide; }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        Text { text: is-it ? "Spazio colore" : "Color space"; color: #7e8799; font-size: 11px; font-weight: 600; }
+                                        Text { text: mon.win-color-space != "" ? mon.win-color-space : (mon.hdr-enabled ? "HDR (High Dynamic Range)" : "SDR (Standard Dynamic Range)"); color: mon.hdr-enabled ? #38bdf8 : #e4e8f2; font-size: 12.5px; font-weight: 700; overflow: elide; }
                                     }
                                 }
                             }

@@ -238,6 +238,10 @@ export component MonitorAdvancedView inherits Rectangle {
     callback aoc-set-eco-mode(int, int);
     callback aoc-set-audio-mute(int, bool);
     callback aoc-set-dcr(int, bool);
+    callback aoc-set-image-ratio(int, int);
+    callback aoc-set-frame-counter(int, int);
+    callback aoc-set-dial-point(int, bool);
+    callback aoc-dsub-auto(int);
     callback set-sw-lut(int, bool, int, int, int, int, int, int);
     callback reset-sw-lut(int);
     callback request-confirm-vcp(int, int, int, string, string);
@@ -839,10 +843,10 @@ export component MonitorAdvancedView inherits Rectangle {
                                     HorizontalLayout {
                                         horizontal-stretch: 1;
                                         spacing: 6px;
-                                        for od[idx] in (is-en ? ["Off", "Weak", "Medium", "Strong"] : ["Off", "Debole", "Medio", "Forte"]) : AdvChip {
+                                        for od[idx] in (is-en ? ["Off", "Weak", "Medium", "Strong", "Boost"] : ["Off", "Debole", "Medio", "Forte", "Boost"]) : AdvChip {
                                             horizontal-stretch: 1; min-width: 0px; text: od; active: mon.aoc-overdrive == idx; enabled: mon.aoc-overdrive-hw; wheel-enabled: true; accent: root.accent;
                                             clicked => { root.aoc-set-setting(mon.id, "overdrive", idx); }
-                                            wheel-step(d) => { root.aoc-set-setting(mon.id, "overdrive", Math.clamp(mon.aoc-overdrive + d, 0, 3)); }
+                                            wheel-step(d) => { root.aoc-set-setting(mon.id, "overdrive", Math.clamp(mon.aoc-overdrive + d, 0, 4)); }
                                         }
                                     }
                                 }
@@ -871,6 +875,105 @@ export component MonitorAdvancedView inherits Rectangle {
                                 opacity: mon.volume-sup ? 1.0 : 0.42;
                                 Text { text: is-en ? "Audio Mute" : "Disattiva Audio"; color: #e4e8f2; font-size: 14px; font-weight: 600; vertical-alignment: center; }
                                 AdvToggle { checked: mon.aoc-audio-mute; enabled: mon.volume-sup; accent: root.accent; toggled(v) => { root.aoc-set-audio-mute(mon.id, v); } }
+                            }
+
+                            AdvDivider {}
+
+                            // Dynamic Color Boost (DCB)
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Text { text: "Dynamic Color Boost"; color: #e4e8f2; font-size: 14px; font-weight: 600; width: 150px; vertical-alignment: center; }
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 6px;
+                                    for dcb[idx] in (is-en
+                                        ? ["Off", "Full", "Nature", "Green", "Sky", "Auto", "Demo"]
+                                        : ["Off", "Comp.", "Nat.", "Verde", "Cielo", "Auto", "Demo"]) : AdvChip {
+                                        horizontal-stretch: 1; min-width: 0px; text: dcb; active: mon.aoc-dcb-mode == idx; wheel-enabled: true; accent: root.accent;
+                                        clicked => { root.aoc-set-setting(mon.id, "dcb_mode", idx); }
+                                        wheel-step(d) => { root.aoc-set-setting(mon.id, "dcb_mode", Math.clamp(mon.aoc-dcb-mode + d, 0, 6)); }
+                                    }
+                                }
+                            }
+
+                            AdvDivider {}
+
+                            // Gamma AOC
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Text { text: "Gamma"; color: #e4e8f2; font-size: 14px; font-weight: 600; width: 150px; vertical-alignment: center; }
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 6px;
+                                    for gm[idx] in ["Gamma1 (2.2)", "Gamma2 (2.0)", "Gamma3 (2.4)"] : AdvChip {
+                                        horizontal-stretch: 1; min-width: 0px; text: gm; active: mon.aoc-gamma-mode == idx; wheel-enabled: true; accent: root.accent;
+                                        clicked => { root.aoc-set-setting(mon.id, "gamma", idx); }
+                                        wheel-step(d) => { root.aoc-set-setting(mon.id, "gamma", Math.clamp(mon.aoc-gamma-mode + d, 0, 2)); }
+                                    }
+                                }
+                            }
+
+                            if mon.aoc-image-ratio-options.length > 0 : AdvDivider {}
+
+                            if mon.aoc-image-ratio-options.length > 0 : HorizontalLayout {
+                                spacing: 12px;
+                                Text { text: is-en ? "Image Ratio" : "Rapporto Immagine"; color: #e4e8f2; font-size: 14px; font-weight: 600; width: 150px; vertical-alignment: center; }
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 6px;
+                                    for opt in mon.aoc-image-ratio-options : AdvChip {
+                                        horizontal-stretch: 1; min-width: 0px; text: opt.label; active: mon.aoc-image-ratio == opt.value; accent: root.accent;
+                                        clicked => { root.aoc-set-image-ratio(mon.id, opt.value); }
+                                    }
+                                }
+                            }
+
+                            AdvDivider {}
+
+                            // Frame Counter OSD AOC
+                            HorizontalLayout {
+                                spacing: 12px;
+                                opacity: mon.aoc-frame-counter-hw ? 1.0 : 0.42;
+                                Text { text: is-en ? "Frame Counter (OSD)" : "Contatore FPS (OSD)"; color: #e4e8f2; font-size: 14px; font-weight: 600; width: 150px; vertical-alignment: center; }
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 6px;
+                                    for pos in [
+                                        { id: 0, lbl: "Off" },
+                                        { id: 1, lbl: "↖" },
+                                        { id: 2, lbl: "↗" },
+                                        { id: 3, lbl: "↙" },
+                                        { id: 4, lbl: "↘" },
+                                    ] : AdvChip {
+                                        horizontal-stretch: 1; min-width: 0px; text: pos.lbl; active: mon.aoc-frame-counter-pos == pos.id; enabled: mon.aoc-frame-counter-hw; wheel-enabled: true; accent: root.accent;
+                                        clicked => { root.aoc-set-frame-counter(mon.id, pos.id); }
+                                        wheel-step(d) => { root.aoc-set-frame-counter(mon.id, Math.clamp(mon.aoc-frame-counter-pos + d, 0, 4)); }
+                                    }
+                                }
+                            }
+
+                            AdvDivider {}
+
+                            // Dial Point OSD AOC
+                            HorizontalLayout {
+                                alignment: space-between;
+                                opacity: mon.aoc-dial-point-hw ? 1.0 : 0.42;
+                                Text { text: is-en ? "Dial Point Crosshair (OSD)" : "Mirino Dial Point (OSD)"; color: #e4e8f2; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                                AdvToggle { checked: mon.aoc-dial-point; enabled: mon.aoc-dial-point-hw; accent: root.accent; toggled(v) => { root.aoc-set-dial-point(mon.id, v); } }
+                            }
+
+                            AdvDivider {}
+
+                            // D-Sub Auto Adjust
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text { text: is-en ? "D-Sub / VGA Auto Adjust" : "Regolazione Auto D-Sub / VGA"; color: #e4e8f2; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                                AdvChip {
+                                    width: 140px;
+                                    text: is-en ? "Auto Adjust" : "Regola Auto";
+                                    accent: root.accent;
+                                    clicked => { root.aoc-dsub-auto(mon.id); }
+                                }
                             }
                         }
                     }

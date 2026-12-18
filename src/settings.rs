@@ -145,9 +145,9 @@ pub struct AppSettings {
     /// Configurazione HUD Overlay prestazioni stile NVIDIA
     #[serde(default)]
     pub perf_overlay: PerfOverlayConfig,
-    /// Preset rapidi di luminositÃ  individuali per singolo monitor (chiave = nome monitor)
+    /// Preset rapidi di luminosità individuali per singolo monitor (chiave = nome monitor)
     #[serde(default)]
-    pub monitor_brightness_presets: HashMap<String, [u8; 3]>,
+    pub monitor_brightness_presets: HashMap<String, Vec<u8>>,
 }
 
 impl Default for AppSettings {

@@ -12,16 +12,9 @@ import {
     GamePlusView,
     HotkeysView,
 } from "dwc_views.slint";
-import {
-    AocGameModeView,
-    AocLowBlueView,
-    AocEcoView,
-    AocDisplayView,
-} from "aoc_views.slint";
-import { NativeDisplayView } from "laptop_view.slint";
 import { WindowsSettingsView } from "windows_view.slint";
 import { ParamActionBar } from "param_action_bar.slint";
-import { UnifiedDashboardView } from "dashboard_view.slint";
+import { UnifiedDashboardView, DashArcGauge } from "dashboard_view.slint";
 import { MonitorAdvancedView } from "advanced_view.slint";
 import { PerfOverlayView } from "perf_overlay_view.slint";
 
@@ -534,6 +527,159 @@ component NeonSlider inherits Rectangle {
     }
 }
 
+component VerticalBlueLightFader inherits Rectangle {
+    in property <int> value: 0;
+    in property <int> minimum: 0;
+    in property <int> maximum: 4;
+    in property <color> track-color: #ff5733;
+    in property <string> glow-style: "subtle";
+    in property <bool> enabled: true;
+    callback changed(int);
+
+    property <bool> is-dragging: false;
+    property <bool> wheel-stepping: false;
+    property <int> drag-val: 0;
+    property <bool> instant-track: root.is-dragging || root.wheel-stepping;
+    property <int> effective-val: root.instant-track ? root.drag-val : root.value;
+
+    width: 52px;
+    height: 118px;
+    border-radius: 14px;
+    background: #171b23;
+    border-width: 1px;
+    border-color: root.enabled && (ta.has-hover || root.is-dragging)
+        ? root.track-color.with-alpha(0.65)
+        : #2e3442;
+    clip: true;
+
+    wheel-timer := Timer {
+        interval: 140ms;
+        running: root.wheel-stepping;
+        triggered => {
+            root.wheel-stepping = false;
+        }
+    }
+
+    property <float> ratio: Math.clamp(
+        root.maximum > root.minimum ? (root.effective-val - root.minimum) / (root.maximum - root.minimum) : 0.0,
+        0.0,
+        1.0
+    );
+
+    public function step-by(delta: int) {
+        let nv = Math.clamp(root.effective-val + delta, root.minimum, root.maximum);
+        if (nv != root.effective-val) {
+            root.wheel-stepping = true;
+            root.drag-val = nv;
+            root.changed(nv);
+        }
+    }
+
+    fs := FocusScope {
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+
+        key-pressed(ev) => {
+            if (ev.text == Key.LeftArrow || ev.text == Key.DownArrow) {
+                root.step-by(-1);
+                return accept;
+            }
+            if (ev.text == Key.RightArrow || ev.text == Key.UpArrow) {
+                root.step-by(1);
+                return accept;
+            }
+            reject
+        }
+
+        // Tacche orizzontali di riferimento sullo sfondo
+        Rectangle { x: 10px; width: parent.width - 20px; height: 1px; y: parent.height * 0.25; background: #ffffff.with-alpha(0.08); }
+        Rectangle { x: 10px; width: parent.width - 20px; height: 1px; y: parent.height * 0.50; background: #ffffff.with-alpha(0.08); }
+        Rectangle { x: 10px; width: parent.width - 20px; height: 1px; y: parent.height * 0.75; background: #ffffff.with-alpha(0.08); }
+
+        // Riempimento attivo dal basso verso l'alto
+        active-fill := Rectangle {
+            x: 0px;
+            width: 100%;
+            height: parent.height * root.ratio;
+            y: parent.height - self.height;
+            background: root.enabled
+                ? root.track-color.with-alpha(root.glow-style == "intense" ? 0.88 : 0.76)
+                : #555b69;
+
+            animate height, y {
+                duration: SpringTheme.animations-enabled && !root.instant-track ? 180ms : 0ms;
+                easing: cubic-bezier(0.34, 1.4, 0.64, 1);
+            }
+        }
+
+        // Cursore orizzontale nitido in cima al livello attivo
+        handle := Rectangle {
+            width: 28px;
+            height: 4px;
+            border-radius: 2px;
+            x: (parent.width - self.width) / 2;
+            y: Math.clamp((parent.height - 12px) * (1.0 - root.ratio) + 4px, 6px, parent.height - 10px);
+            background: root.enabled ? #ffffff : #8a92a2;
+            opacity: root.enabled ? (ta.has-hover || root.is-dragging ? 1.0 : 0.85) : 0.45;
+
+            animate y {
+                duration: SpringTheme.animations-enabled && !root.instant-track ? 180ms : 0ms;
+                easing: cubic-bezier(0.34, 1.4, 0.64, 1);
+            }
+        }
+
+        ta := TouchArea {
+            width: 100%;
+            height: 100%;
+            enabled: root.enabled;
+            mouse-cursor: root.enabled ? pointer : default;
+
+            function update-from-mouse(my: length) {
+                if (root.height > 0px) {
+                    let r = Math.clamp(1.0 - (my / root.height), 0.0, 1.0);
+                    let nv = Math.round(root.minimum + r * (root.maximum - root.minimum));
+                    if (nv != root.effective-val) {
+                        root.drag-val = nv;
+                        root.changed(nv);
+                    }
+                }
+            }
+
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                    fs.focus();
+                    root.is-dragging = true;
+                    root.drag-val = root.value;
+                    self.update-from-mouse(self.mouse-y);
+                } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                    root.is-dragging = false;
+                }
+            }
+
+            moved => {
+                if (self.enabled && self.pressed) {
+                    self.update-from-mouse(self.mouse-y);
+                }
+            }
+
+            scroll-event(ev) => {
+                if (root.enabled) {
+                    fs.focus();
+                    let wstep = (root.maximum - root.minimum) >= 20 ? 2 : 1;
+                    let d = ev.delta-y != 0px
+                        ? (ev.delta-y > 0px ? wstep : -wstep)
+                        : (ev.delta-x > 0px ? wstep : (ev.delta-x < 0px ? -wstep : 0));
+                    if (d != 0) {
+                        root.step-by(d);
+                    }
+                }
+                accept
+            }
+        }
+    }
+}
+
 // ============================================================================
 // SWITCH TOGGLE TITANIUM PER LE IMPOSTAZIONI CON RIMBALZO A MOLLA ELASTICO
 // ============================================================================
@@ -688,10 +834,17 @@ component HomeMonitorCard inherits Rectangle {
     in property <int> preset-1: 100;
     in property <int> preset-2: 65;
     in property <int> preset-3: 35;
+    in property <int> preset-4: 15;
     callback set-vcp(int, int, int);
+    callback set-gamevisual-setting(int, string, int);
+    callback aoc-set-low-blue(int, int);
     callback open-details(int);
 
-    height: 272px;
+    property <bool> bl-sup: (root.mon.is-asus && root.mon.blue-light-sup) || root.mon.is-aoc;
+    property <[string]> aoc-bl-it: ["Off", "Media", "Web", "Ufficio", "Lettura"];
+    property <[string]> aoc-bl-en: ["Off", "Media", "Web", "Office", "Read"];
+
+    height: 242px;
     border-radius: 12px;
     background: card-hover.has-hover ? #252a35 : #21252e;
     border-width: 1px;
@@ -710,8 +863,8 @@ component HomeMonitorCard inherits Rectangle {
     }
 
     VerticalLayout {
-        padding: 18px;
-        spacing: 14px;
+        padding: 16px;
+        spacing: 12px;
         alignment: start;
 
         // Intestazione card monitor
@@ -797,104 +950,122 @@ component HomeMonitorCard inherits Rectangle {
             }
         }
 
-        // Controllo Luminosità + Preset rapidi
-        if !root.hide-unsupported || root.mon.brightness-sup : VerticalLayout {
-            spacing: 6px;
-            opacity: root.mon.brightness-sup ? 1.0 : 0.45;
-            HorizontalLayout {
-                alignment: space-between;
-                Text {
-                    text: root.mon.brightness-sup
-                        ? (root.is-en ? "Brightness" : "Luminosità")
-                        : (root.is-en ? "Brightness (N/A)" : "Luminosità (N/D)");
-                    color: root.mon.brightness-sup ? #c5cbd6 : #6b7280;
-                    font-size: 12px;
-                    font-weight: 600;
-                }
-                Text {
-                    text: root.mon.brightness-sup
-                        ? "\{Math.round(root.mon.brightness * 100 / Math.max(1, root.mon.brightness-max))}%"
-                        : "--";
-                    color: root.mon.brightness-sup ? root.accent-main : #6b7280;
-                    font-size: 12px;
-                    font-weight: 700;
-                }
-            }
-            NeonSlider {
+        // Controllo Luminosità circolare (ingrandito) + 4 Preset verticali + Slider Luce Blu verticale a destra
+        HorizontalLayout {
+            spacing: 16px;
+            padding-left: 12px;
+            padding-right: 12px;
+            alignment: space-between;
+            vertical-stretch: 1;
+
+            if !root.hide-unsupported || root.mon.brightness-sup : DashArcGauge {
+                opacity: root.mon.brightness-sup ? 1.0 : 0.45;
+                gauge-size: 162px;
+                value-font-size: 28px;
                 value: root.mon.brightness;
                 minimum: 0;
                 maximum: root.mon.brightness-max;
-                track-color: root.accent-main;
+                value-text: root.mon.brightness-sup
+                    ? "\{Math.round(root.mon.brightness * 100 / Math.max(1, root.mon.brightness-max))}%"
+                    : "--";
+                label: root.mon.brightness-sup
+                    ? (root.is-en ? "Brightness" : "Luminosità")
+                    : (root.is-en ? "N/A" : "N/D");
+                accent: root.accent-main;
                 glow-style: root.glow-style;
                 enabled: root.mon.brightness-sup;
-                changed(v) => { root.set-vcp(root.mon.id, 16, v); }
+                adjusted(v) => { root.set-vcp(root.mon.id, 16, v); }
             }
-            if root.mon.brightness-sup : HorizontalLayout {
+
+            if root.mon.brightness-sup : VerticalLayout {
                 spacing: 6px;
-                padding-top: 2px;
-                TitaniumChip {
-                    horizontal-stretch: 1;
-                    height: 26px;
-                    text: "\{root.preset-1}%";
-                    active: root.mon.brightness == root.preset-1;
-                    accent: root.accent-main;
-                    glow-style: root.glow-style;
-                    clicked => { root.set-vcp(root.mon.id, 16, root.preset-1); }
-                }
-                TitaniumChip {
-                    horizontal-stretch: 1;
-                    height: 26px;
-                    text: "\{root.preset-2}%";
-                    active: root.mon.brightness == root.preset-2;
-                    accent: root.accent-main;
-                    glow-style: root.glow-style;
-                    clicked => { root.set-vcp(root.mon.id, 16, root.preset-2); }
-                }
-                TitaniumChip {
-                    horizontal-stretch: 1;
-                    height: 26px;
-                    text: "\{root.preset-3}%";
-                    active: root.mon.brightness == root.preset-3;
-                    accent: root.accent-main;
-                    glow-style: root.glow-style;
-                    clicked => { root.set-vcp(root.mon.id, 16, root.preset-3); }
-                }
-            }
-        }
+                alignment: center;
+                width: 76px;
 
-        // Controllo Contrasto (nascosto automaticamente se non supportato con filtro attivo)
-        if !root.hide-unsupported || root.mon.contrast-sup : VerticalLayout {
-            spacing: 6px;
-            opacity: root.mon.contrast-sup ? 1.0 : 0.45;
-            HorizontalLayout {
-                alignment: space-between;
+                    TitaniumChip {
+                        height: 30px;
+                        text: "\{root.preset-1}%";
+                        active: root.mon.brightness == root.preset-1;
+                        accent: root.accent-main;
+                        glow-style: root.glow-style;
+                        clicked => { root.set-vcp(root.mon.id, 16, root.preset-1); }
+                    }
+                    TitaniumChip {
+                        height: 30px;
+                        text: "\{root.preset-2}%";
+                        active: root.mon.brightness == root.preset-2;
+                        accent: root.accent-main;
+                        glow-style: root.glow-style;
+                        clicked => { root.set-vcp(root.mon.id, 16, root.preset-2); }
+                    }
+                    TitaniumChip {
+                        height: 30px;
+                        text: "\{root.preset-3}%";
+                        active: root.mon.brightness == root.preset-3;
+                        accent: root.accent-main;
+                        glow-style: root.glow-style;
+                        clicked => { root.set-vcp(root.mon.id, 16, root.preset-3); }
+                    }
+                    TitaniumChip {
+                        height: 30px;
+                        text: "\{root.preset-4}%";
+                        active: root.mon.brightness == root.preset-4;
+                        accent: root.accent-main;
+                        glow-style: root.glow-style;
+                        clicked => { root.set-vcp(root.mon.id, 16, root.preset-4); }
+                    }
+                }
+
+            // Controllo Filtro Luce Blu verticale sulla destra del box (stile fader largo)
+            if !root.hide-unsupported || root.bl-sup : VerticalLayout {
+                spacing: 6px;
+                alignment: center;
+                width: 82px;
+                opacity: root.bl-sup ? 1.0 : 0.45;
+
                 Text {
-                    text: root.mon.contrast-sup
-                        ? (root.is-en ? "Contrast" : "Contrasto")
-                        : (root.is-en ? "Contrast (N/A)" : "Contrasto (N/D)");
-                    color: root.mon.contrast-sup ? #c5cbd6 : #6b7280;
-                    font-size: 12px;
+                    text: root.is-en ? "Blue Light" : "Luce Blu";
+                    color: root.bl-sup ? #c5cbd6 : #6b7280;
+                    font-size: 11px;
                     font-weight: 600;
+                    horizontal-alignment: center;
                 }
+
+                HorizontalLayout {
+                    alignment: center;
+                    VerticalBlueLightFader {
+                        height: 114px;
+                        value: (root.mon.is-asus && root.mon.blue-light-sup) ? root.mon.blue-light : (root.mon.is-aoc ? root.mon.aoc-low-blue : 0);
+                        minimum: 0;
+                        maximum: (root.mon.is-asus && root.mon.blue-light-sup) ? Math.max(1, root.mon.blue-light-max) : 4;
+                        track-color: root.accent-main;
+                        glow-style: root.glow-style;
+                        enabled: root.bl-sup;
+                        changed(v) => {
+                            if (root.mon.is-asus && root.mon.blue-light-sup) {
+                                root.set-gamevisual-setting(root.mon.id, "blue_light", v);
+                            } else if (root.mon.is-aoc) {
+                                root.aoc-set-low-blue(root.mon.id, v);
+                            }
+                        }
+                    }
+                }
+
                 Text {
-                    text: root.mon.contrast-sup ? "\{root.mon.contrast}%" : "--";
-                    color: root.mon.contrast-sup ? root.accent-main : #6b7280;
-                    font-size: 12px;
+                    text: (root.mon.is-asus && root.mon.blue-light-sup)
+                        ? (root.is-en ? "Lv. \{root.mon.blue-light}" : "Liv. \{root.mon.blue-light}")
+                        : (root.mon.is-aoc
+                            ? (root.is-en ? root.aoc-bl-en[Math.clamp(root.mon.aoc-low-blue, 0, 4)] : root.aoc-bl-it[Math.clamp(root.mon.aoc-low-blue, 0, 4)])
+                            : "--");
+                    color: root.bl-sup ? root.accent-main : #6b7280;
+                    font-size: 11px;
                     font-weight: 700;
+                    horizontal-alignment: center;
                 }
-            }
-            NeonSlider {
-                value: root.mon.contrast;
-                minimum: 0;
-                maximum: root.mon.contrast-max;
-                track-color: root.accent-main;
-                glow-style: root.glow-style;
-                enabled: root.mon.contrast-sup;
-                changed(v) => { root.set-vcp(root.mon.id, 18, v); }
             }
         }
 
-        if root.hide-unsupported && !root.mon.brightness-sup && !root.mon.contrast-sup : Rectangle {
+        if root.hide-unsupported && !root.mon.brightness-sup && !root.bl-sup : Rectangle {
             border-radius: 8px;
             background: #1b1e27;
             HorizontalLayout {
@@ -1210,6 +1381,7 @@ export component AppWindow inherits Window {
             bright-preset-1: 100,
             bright-preset-2: 65,
             bright-preset-3: 35,
+            bright-preset-4: 15,
         }
     ];
     in-out property <int> selected-monitor-index: 0;
@@ -1272,12 +1444,13 @@ export component AppWindow inherits Window {
     in-out property <int> bright-preset-1: 100;
     in-out property <int> bright-preset-2: 65;
     in-out property <int> bright-preset-3: 35;
+    in-out property <int> bright-preset-4: 15;
 
     // Stato Auto-Updater GitHub
-    in-out property <string> app-version: "2.01";
+    in-out property <string> app-version: "2.02";
     in-out property <string> update-status-text: "Monitor Manager v\{root.app-version} (Universal Monitor Suite, ASUS TUF/ROG, AOC G-Menu & Native Laptop)";
     in-out property <bool> update-available: false;
-    in-out property <string> latest-version: "2.01";
+    in-out property <string> latest-version: "2.02";
     property <color> accent-fg: (root.accent-palette == "cyan" || root.accent-palette == "emerald" || root.accent-palette == "amber") ? #11141a : #ffffff;
     in-out property <bool> update-checking: false;
     in-out property <bool> update-downloading: false;
@@ -1350,7 +1523,7 @@ export component AppWindow inherits Window {
     // --- Callbacks verso Rust ---
     callback perf-overlay-changed();
     callback set-vcp(int /* monitor_id */, int /* vcp_code */, int /* value */);
-    callback set-monitor-brightness-presets(int /* monitor_id */, int /* p1 */, int /* p2 */, int /* p3 */);
+    callback set-monitor-brightness-presets(int /* monitor_id */, int /* p1 */, int /* p2 */, int /* p3 */, int /* p4 */);
     callback apply-preset(int /* monitor_id */, int /* lum */, int /* con */);
     callback reset-rgb(int /* monitor_id */);
     callback rescan-monitors();
@@ -1493,16 +1666,11 @@ export component AppWindow inherits Window {
             aoc-dsub-avail: false, aoc-usb-charge-sup: false, aoc-light-fx-sup: false,
             dpi-scale-pct: 100, available-dpi-scales: [100, 125, 150, 175],
             uniform-brightness: false, uniform-brightness-sup: false, input-options: [],
-            bright-preset-1: 100, bright-preset-2: 65, bright-preset-3: 35,
+            bright-preset-1: 100, bright-preset-2: 65, bright-preset-3: 35, bright-preset-4: 15,
+            adapter-name: "", active-signal-res: "", bit-depth: "8 bit", color-format: "RGB", win-color-space: "SDR",
         };
 
     public function normalize-view-for-selected-monitor() {
-        if (root.active-view == "aoc_gamemode"
-            || root.active-view == "aoc_lowblue" || root.active-view == "aoc_eco"
-            || root.active-view == "aoc_display"
-            || root.active-view == "native_display" || root.active-view == "gamevisual") {
-            root.active-view = "dashboard";
-        }
         if (root.active-view == "gameplus" && !root.current-monitor.is-asus) {
             root.active-view = "dashboard";
         }
@@ -2507,7 +2675,10 @@ export component AppWindow inherits Window {
                                                 preset-1: root.monitors[row-idx * 2].bright-preset-1;
                                                 preset-2: root.monitors[row-idx * 2].bright-preset-2;
                                                 preset-3: root.monitors[row-idx * 2].bright-preset-3;
+                                                preset-4: root.monitors[row-idx * 2].bright-preset-4;
                                                 set-vcp(id, code, val) => { root.set-vcp(id, code, val); }
+                                                set-gamevisual-setting(id, k, val) => { root.set-gamevisual-setting(id, k, val); }
+                                                aoc-set-low-blue(id, val) => { root.aoc-set-low-blue(id, val); }
                                                 open-details(idx) => {
                                                     root.selected-monitor-index = idx;
                                                     root.sync-current-values();
@@ -2527,7 +2698,10 @@ export component AppWindow inherits Window {
                                                 preset-1: root.monitors[row-idx * 2 + 1].bright-preset-1;
                                                 preset-2: root.monitors[row-idx * 2 + 1].bright-preset-2;
                                                 preset-3: root.monitors[row-idx * 2 + 1].bright-preset-3;
+                                                preset-4: root.monitors[row-idx * 2 + 1].bright-preset-4;
                                                 set-vcp(id, code, val) => { root.set-vcp(id, code, val); }
+                                                set-gamevisual-setting(id, k, val) => { root.set-gamevisual-setting(id, k, val); }
+                                                aoc-set-low-blue(id, val) => { root.aoc-set-low-blue(id, val); }
                                                 open-details(idx) => {
                                                     root.selected-monitor-index = idx;
                                                     root.sync-current-values();
@@ -2592,7 +2766,8 @@ export component AppWindow inherits Window {
                                 preset-1: root.current-monitor.bright-preset-1;
                                 preset-2: root.current-monitor.bright-preset-2;
                                 preset-3: root.current-monitor.bright-preset-3;
-                                save-brightness-presets(id, p1, p2, p3) => { root.set-monitor-brightness-presets(id, p1, p2, p3); }
+                                preset-4: root.current-monitor.bright-preset-4;
+                                save-brightness-presets(id, p1, p2, p3, p4) => { root.set-monitor-brightness-presets(id, p1, p2, p3, p4); }
                                 set-vcp(id, code, val) => { root.set-vcp(id, code, val); }
                                 set-vcp-preview(id, code, val) => { root.set-vcp-preview(id, code, val); }
                                 set-hdr(id, en) => { root.set-hdr-enabled(id, en); }
@@ -2617,224 +2792,6 @@ export component AppWindow inherits Window {
                                 reset-param(id, k) => { root.reset-param(id, k); }
                                 undo-param(id, k) => { root.undo-param(id, k); }
                                 save-param(id, k) => { root.save-param(id, k); }
-                            }
-
-                            // ========================================================
-                            // VISTA 2: PROFILI COLORE, TEMPERATURA, AUDIO & INPUT
-                            // ========================================================
-                            if root.active-view == "profiles" : VerticalLayout {
-                                spacing: 14px;
-
-                                // Header + Preset Rapidi + Temperatura Colore
-                                Rectangle {
-                                    border-radius: 12px;
-                                    background: #21252e;
-                                    border-width: 1px;
-                                    border-color: #2d323e;
-
-                                    VerticalLayout {
-                                        padding: 20px;
-                                        spacing: 14px;
-
-                                        Text {
-                                            text: root.is-en
-                                                ? "Color Profiles & Quick Presets — \{root.current-monitor.name}"
-                                                : "Profili Colore & Preset Rapidi — \{root.current-monitor.name}";
-                                            color: #f3f5f9;
-                                            font-size: 16px;
-                                            font-weight: 700;
-                                        }
-
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            TitaniumChip {
-                                                horizontal-stretch: 1;
-                                                text: root.is-en ? "Gaming Vivid (90/75)" : "Gaming Vivace (90/75)";
-                                                accent: root.accent-main;
-                                                glow-style: root.glow-style;
-                                                clicked => {
-                                                    root.current-brightness = 90;
-                                                    if (root.current-monitor.contrast-sup) {
-                                                        root.current-contrast = 75;
-                                                    }
-                                                    root.apply-preset(root.current-monitor.id, 90, 75);
-                                                }
-                                            }
-                                            TitaniumChip {
-                                                horizontal-stretch: 1;
-                                                text: root.is-en ? "Standard sRGB (75/50)" : "Standard sRGB (75/50)";
-                                                accent: root.accent-main;
-                                                glow-style: root.glow-style;
-                                                clicked => {
-                                                    root.current-brightness = 75;
-                                                    if (root.current-monitor.contrast-sup) {
-                                                        root.current-contrast = 50;
-                                                    }
-                                                    root.apply-preset(root.current-monitor.id, 75, 50);
-                                                }
-                                            }
-                                            TitaniumChip {
-                                                horizontal-stretch: 1;
-                                                text: root.is-en ? "Eye Care Night (35/45)" : "Comfort Notturno (35/45)";
-                                                accent: root.accent-main;
-                                                glow-style: root.glow-style;
-                                                clicked => {
-                                                    root.current-brightness = 35;
-                                                    if (root.current-monitor.contrast-sup) {
-                                                        root.current-contrast = 45;
-                                                    }
-                                                    root.apply-preset(root.current-monitor.id, 35, 45);
-                                                }
-                                            }
-                                        }
-
-                                        if !root.hide-unsupported || root.current-monitor.color-temp-sup : VerticalLayout {
-                                            spacing: 10px;
-
-                                            Text {
-                                                text: root.is-en ? "Color Temperature (VCP 0x14)" : "Temperatura Colore (VCP 0x14)";
-                                                color: #c5cbd6;
-                                                font-size: 13px;
-                                                font-weight: 600;
-                                            }
-
-                                            HorizontalLayout {
-                                                spacing: 10px;
-                                                TitaniumChip {
-                                                    horizontal-stretch: 1;
-                                                    text: root.is-en ? "5000K Warm" : "5000K Caldo";
-                                                    active: root.current-monitor.color-temp == 4;
-                                                    enabled: root.current-monitor.color-temp-sup;
-                                                    accent: root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    clicked => { root.set-vcp(root.current-monitor.id, 20, 4); }
-                                                }
-                                                TitaniumChip {
-                                                    horizontal-stretch: 1;
-                                                    text: "6500K Standard";
-                                                    active: root.current-monitor.color-temp == 5;
-                                                    enabled: root.current-monitor.color-temp-sup;
-                                                    accent: root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    clicked => { root.set-vcp(root.current-monitor.id, 20, 5); }
-                                                }
-                                                TitaniumChip {
-                                                    horizontal-stretch: 1;
-                                                    text: root.is-en ? "9300K Cool" : "9300K Freddo";
-                                                    active: root.current-monitor.color-temp == 8;
-                                                    enabled: root.current-monitor.color-temp-sup;
-                                                    accent: root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    clicked => { root.set-vcp(root.current-monitor.id, 20, 8); }
-                                                }
-                                                TitaniumChip {
-                                                    horizontal-stretch: 1;
-                                                    text: root.is-en ? "User RGB" : "Utente RGB";
-                                                    active: root.current-monitor.color-temp == 11;
-                                                    enabled: root.current-monitor.color-temp-sup;
-                                                    accent: root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    clicked => { root.set-vcp(root.current-monitor.id, 20, 11); }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Card Audio Volume & Video Input Source
-                                if !root.hide-unsupported || root.current-monitor.volume-sup || root.current-monitor.input-sup : Rectangle {
-                                    border-radius: 12px;
-                                    background: #21252e;
-                                    border-width: 1px;
-                                    border-color: #2d323e;
-
-                                    VerticalLayout {
-                                        padding: 20px;
-                                        spacing: 14px;
-
-                                        if !root.hide-unsupported || root.current-monitor.volume-sup : VerticalLayout {
-                                            spacing: 10px;
-                                            HorizontalLayout {
-                                                alignment: space-between;
-                                                Text {
-                                                    text: root.is-en ? "Speaker Volume (VCP 0x62)" : "Volume Altoparlanti (VCP 0x62)";
-                                                    color: #e9edf5;
-                                                    font-size: 14px;
-                                                    font-weight: 600;
-                                                }
-                                                Text {
-                                                    text: root.current-monitor.volume-sup ? "\{root.current-volume}%" : "--";
-                                                    color: root.accent-main;
-                                                    font-size: 14px;
-                                                    font-weight: 700;
-                                                }
-                                            }
-
-                                            NeonSlider {
-                                                value <=> root.current-volume;
-                                                minimum: 0;
-                                                maximum: 100;
-                                                track-color: root.accent-main;
-                                                glow-style: root.glow-style;
-                                                enabled: root.current-monitor.volume-sup;
-                                                changed(v) => { root.set-vcp(root.current-monitor.id, 98, v); }
-                                            }
-                                        }
-
-                                        if !root.hide-unsupported || root.current-monitor.input-sup : VerticalLayout {
-                                            spacing: 10px;
-                                            Text {
-                                                text: root.is-en ? "Video Input Source (VCP 0x60)" : "Sorgente Input Video (VCP 0x60)";
-                                                color: #c5cbd6;
-                                                font-size: 13px;
-                                                font-weight: 600;
-                                            }
-
-                                             HorizontalLayout {
-                                                spacing: 8px;
-                                                for inp in (root.current-monitor.input-options.length > 0
-                                                    ? root.current-monitor.input-options
-                                                    : [
-                                                        { value: 15, label: "DisplayPort 1" },
-                                                        { value: 16, label: "DisplayPort 2" },
-                                                        { value: 17, label: "HDMI 1" },
-                                                        { value: 18, label: "HDMI 2" },
-                                                        { value: 27, label: "USB-C" },
-                                                    ]) : TitaniumChip {
-                                                    horizontal-stretch: 1;
-                                                    text: inp.label;
-                                                    active: root.current-monitor.input-source == inp.value;
-                                                    enabled: root.current-monitor.input-sup;
-                                                    accent: root.accent-main;
-                                                    glow-style: root.glow-style;
-                                                    clicked => { root.set-vcp(root.current-monitor.id, 96, inp.value); }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if root.hide-unsupported && !root.current-monitor.volume-sup && !root.current-monitor.input-sup : Rectangle {
-                                    min-height: 54px;
-                                    border-radius: 12px;
-                                    background: #21252e;
-                                    border-width: 1px;
-                                    border-color: #2d323e;
-                                    HorizontalLayout {
-                                        padding: 14px;
-                                        Text {
-                                            horizontal-stretch: 1;
-                                            text: root.is-en
-                                                ? "Audio volume & video input switching are hidden because this panel does not expose them via DDC/CI."
-                                                : "Volume altoparlanti e cambio ingresso video sono nascosti perché questo display non li espone via DDC/CI.";
-                                            color: #9da5b4;
-                                            font-size: 12px;
-                                            wrap: word-wrap;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                }
                             }
 
                             // ========================================================
@@ -3062,118 +3019,6 @@ export component AppWindow inherits Window {
                             }
 
                             // ========================================================
-                            // VISTE AOC G-MENU SUITE
-                            // ========================================================
-                            if root.active-view == "aoc_gamemode" : AocGameModeView {
-                                mon: root.current-monitor;
-                                is-it: !root.is-en;
-                                profiles: root.aoc-profiles;
-                                active-profile-id: root.aoc-active-profile-id;
-                                accent: root.accent-main;
-                                select-profile(id) => { root.aoc-select-profile(id); }
-                                create-profile(n) => { root.aoc-create-profile(n); }
-                                rename-profile(id, n) => { root.aoc-rename-profile(id, n); }
-                                import-profile => { root.aoc-import-profile(root.current-monitor.id); }
-                                export-profile => { root.aoc-export-profile(root.current-monitor.id); }
-                                set-game-mode(m) => { root.aoc-set-game-mode(root.current-monitor.id, m); }
-                                select-adv-slot(s) => { root.aoc-select-adv-slot(root.current-monitor.id, s); }
-                                set-setting(k, v) => { root.aoc-set-setting(root.current-monitor.id, k, v); }
-                                cancel-changes => { root.aoc-cancel-changes(root.current-monitor.id); }
-                                save-profile => { root.aoc-save-profile(root.current-monitor.id); }
-                                reset-all => { root.aoc-reset-all(root.current-monitor.id); }
-                            }
-
-                            if root.active-view == "aoc_lowblue" : AocLowBlueView {
-                                mon: root.current-monitor;
-                                is-it: !root.is-en;
-                                profiles: root.aoc-profiles;
-                                active-profile-id: root.aoc-active-profile-id;
-                                accent: root.accent-main;
-                                select-profile(id) => { root.aoc-select-profile(id); }
-                                create-profile(n) => { root.aoc-create-profile(n); }
-                                rename-profile(id, n) => { root.aoc-rename-profile(id, n); }
-                                import-profile => { root.aoc-import-profile(root.current-monitor.id); }
-                                export-profile => { root.aoc-export-profile(root.current-monitor.id); }
-                                set-low-blue(m) => { root.aoc-set-low-blue(root.current-monitor.id, m); }
-                                cancel-changes => { root.aoc-cancel-changes(root.current-monitor.id); }
-                                save-profile => { root.aoc-save-profile(root.current-monitor.id); }
-                                reset-all => { root.aoc-reset-all(root.current-monitor.id); }
-                            }
-
-                            if root.active-view == "aoc_eco" : AocEcoView {
-                                mon: root.current-monitor;
-                                is-it: !root.is-en;
-                                profiles: root.aoc-profiles;
-                                active-profile-id: root.aoc-active-profile-id;
-                                ext-bright-enabled: root.aoc-ext-bright-enabled;
-                                ext-day-bright: root.aoc-ext-day-bright;
-                                ext-evening-bright: root.aoc-ext-evening-bright;
-                                ext-night-bright: root.aoc-ext-night-bright;
-                                accent: root.accent-main;
-                                select-profile(id) => { root.aoc-select-profile(id); }
-                                create-profile(n) => { root.aoc-create-profile(n); }
-                                rename-profile(id, n) => { root.aoc-rename-profile(id, n); }
-                                import-profile => { root.aoc-import-profile(root.current-monitor.id); }
-                                export-profile => { root.aoc-export-profile(root.current-monitor.id); }
-                                set-eco-mode(m) => { root.aoc-set-eco-mode(root.current-monitor.id, m); }
-                                set-ext-brightness(en, d, e, n) => { root.aoc-set-ext-brightness(root.current-monitor.id, en, d, e, n); }
-                                cancel-changes => { root.aoc-cancel-changes(root.current-monitor.id); }
-                                save-profile => { root.aoc-save-profile(root.current-monitor.id); }
-                                reset-all => { root.aoc-reset-all(root.current-monitor.id); }
-                            }
-
-                            if root.active-view == "aoc_display" : AocDisplayView {
-                                mon: root.current-monitor;
-                                is-it: !root.is-en;
-                                profiles: root.aoc-profiles;
-                                active-profile-id: root.aoc-active-profile-id;
-                                sync-osd-msg: root.aoc-sync-osd-msg;
-                                accent: root.accent-main;
-                                select-profile(id) => { root.aoc-select-profile(id); }
-                                create-profile(n) => { root.aoc-create-profile(n); }
-                                rename-profile(id, n) => { root.aoc-rename-profile(id, n); }
-                                import-profile => { root.aoc-import-profile(root.current-monitor.id); }
-                                export-profile => { root.aoc-export-profile(root.current-monitor.id); }
-                                set-sync-msg(v) => { root.aoc-set-sync-msg(v); }
-                                toggle-hdr(en) => { root.set-hdr-enabled(root.current-monitor.id, en); }
-                                set-display-mode(w, h, hz) => { root.set-display-mode(root.current-monitor.id, w, h, hz); }
-                                set-orientation(deg) => { root.set-orientation(root.current-monitor.id, deg); }
-                                set-image-ratio(v) => { root.aoc-set-image-ratio(root.current-monitor.id, v); }
-                                set-volume(v) => { root.set-vcp(root.current-monitor.id, 98, v); }
-                                set-audio-mute(v) => { root.aoc-set-audio-mute(root.current-monitor.id, v); }
-                                set-input-source(v) => { root.set-vcp(root.current-monitor.id, 96, v); }
-                                dsub-auto-adjust => { root.aoc-dsub-auto(root.current-monitor.id); }
-                                open-hotkeys => { root.active-view = "hotkeys"; }
-                                set-frame-counter(pos) => { root.aoc-set-frame-counter(root.current-monitor.id, pos); }
-                                set-dial-point(en) => { root.aoc-set-dial-point(root.current-monitor.id, en); }
-                                set-dcr(en) => { root.aoc-set-dcr(root.current-monitor.id, en); }
-                                cancel-changes => { root.aoc-cancel-changes(root.current-monitor.id); }
-                                save-profile => { root.aoc-save-profile(root.current-monitor.id); }
-                                reset-all => { root.aoc-reset-all(root.current-monitor.id); }
-                            }
-
-                            if root.active-view == "native_display" : NativeDisplayView {
-                                mon: root.current-monitor;
-                                is-it: !root.is-en;
-                                accent: root.accent-main;
-                                night-light-enabled: root.night-light-enabled;
-                                night-light-strength: root.night-light-strength;
-                                asus-laptop-detected: root.asus-laptop-detected;
-                                asus-laptop-model: root.asus-laptop-model;
-                                asus-panel-od-sup: root.asus-panel-od-sup;
-                                asus-panel-od-en: root.asus-panel-od-en;
-                                set-brightness(v) => { root.set-vcp(root.current-monitor.id, 16, v); }
-                                set-night-light(en, s) => { root.set-windows-night-light(en, s); }
-                                set-display-mode(w, h, hz) => { root.set-display-mode(root.current-monitor.id, w, h, hz); }
-                                set-orientation(d) => { root.set-orientation(root.current-monitor.id, d); }
-                                set-dpi-scale(p) => { root.set-dpi-scale(root.current-monitor.id, p); }
-                                set-hdr(en) => { root.set-hdr-enabled(root.current-monitor.id, en); }
-                                set-panel-overdrive(en) => { root.set-asus-panel-overdrive(en); }
-                                set-volume(v) => { root.set-vcp(root.current-monitor.id, 98, v); }
-                                set-input-source(v) => { root.set-vcp(root.current-monitor.id, 96, v); }
-                            }
-
-                            // ========================================================
                             // VISTE DISPLAYWIDGET CENTER SUITE
                             // ========================================================
                             if root.active-view == "gameplus" : GamePlusView {
@@ -3294,6 +3139,10 @@ export component AppWindow inherits Window {
                         aoc-set-eco-mode(id, m) => { root.aoc-set-eco-mode(id, m); }
                         aoc-set-audio-mute(id, en) => { root.aoc-set-audio-mute(id, en); }
                         aoc-set-dcr(id, en) => { root.aoc-set-dcr(id, en); }
+                        aoc-set-image-ratio(id, v) => { root.aoc-set-image-ratio(id, v); }
+                        aoc-set-frame-counter(id, pos) => { root.aoc-set-frame-counter(id, pos); }
+                        aoc-set-dial-point(id, en) => { root.aoc-set-dial-point(id, en); }
+                        aoc-dsub-auto(id) => { root.aoc-dsub-auto(id); }
                         set-sw-lut(id, en, g, w, c, r, gr, b) => { root.set-software-lut(id, en, g, w, c, r, gr, b); }
                         reset-sw-lut(id) => { root.reset-software-lut(id); }
                         reset-param(id, k) => { root.reset-param(id, k); }
