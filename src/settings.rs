@@ -2,7 +2,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const MAX_CONFIG_FILE_BYTES: u64 = 4 * 1024 * 1024;
+static SETTINGS_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn default_language() -> String {
     "it".to_string()
@@ -133,7 +138,7 @@ pub struct AppSettings {
     /// Stile Glow dei bordi: "none" | "subtle" | "intense"
     #[serde(default = "default_glow_style")]
     pub glow_style: String,
-    /// DensitÃ  del layout: "standard" | "compact"
+    /// Densità del layout: "standard" | "compact"
     #[serde(default = "default_layout_density")]
     pub layout_density: String,
     /// Elenco ordinato dei monitor per memorizzare l'ordinamento manuale utente
@@ -171,11 +176,39 @@ impl Default for AppSettings {
     }
 }
 
+impl PerfOverlayConfig {
+    /// Normalizza e limita tutti i parametri dell'HUD per prevenire busy-loop (refresh_ms=0)
+    /// o allocazioni GDI anomale (scale=0/255).
+    pub fn sanitize(&mut self) {
+        if !matches!(self.layout.as_str(), "horizontal" | "vertical") {
+            self.layout = default_perf_layout();
+        }
+        if !matches!(
+            self.position.as_str(),
+            "top_left" | "top_right" | "bottom_left" | "bottom_right"
+        ) {
+            self.position = default_perf_position();
+        }
+        if !matches!(
+            self.accent_color.as_str(),
+            "nvidia_green" | "coral" | "cyan" | "white"
+        ) {
+            self.accent_color = default_perf_accent();
+        }
+        self.offset_x = self.offset_x.clamp(-4000, 4000);
+        self.offset_y = self.offset_y.clamp(-4000, 4000);
+        self.opacity = self.opacity.clamp(10, 100);
+        self.scale = self.scale.clamp(50, 200);
+        self.refresh_ms = self.refresh_ms.clamp(100, 10_000);
+    }
+}
+
 impl AppSettings {
     fn settings_path() -> PathBuf {
         let base = env::var("APPDATA")
+            .or_else(|_| env::var("LOCALAPPDATA"))
             .map(PathBuf::from)
-            .unwrap_or_else(|_| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            .unwrap_or_else(|_| env::temp_dir());
         let dir = base.join("MonitorManager");
         let _ = fs::create_dir_all(&dir);
         dir.join("settings.json")
@@ -183,36 +216,76 @@ impl AppSettings {
 
     pub fn load() -> Self {
         let path = Self::settings_path();
-        if let Ok(content) = fs::read_to_string(&path) {
-            if let Ok(mut settings) = serde_json::from_str::<AppSettings>(&content) {
-                // Normalizza eventuali valori legacy
-                if settings.accent_palette == "purple" {
-                    settings.accent_palette = "violet".to_string();
-                } else if !matches!(
-                    settings.accent_palette.as_str(),
-                    "coral" | "cyan" | "emerald" | "violet" | "amber"
-                ) {
-                    settings.accent_palette = "coral".to_string();
+        match fs::metadata(&path) {
+            Ok(meta) if meta.len() > MAX_CONFIG_FILE_BYTES => {
+                // File anomalo/corrotto (>4 MB): salva backup senza OOM e usa default in memoria
+                let _ = fs::copy(&path, path.with_extension("json.corrupt.bak"));
+                let mut d = Self::default();
+                d.start_with_windows = Self::has_autostart_registry();
+                return d;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let mut default = Self::default();
+                default.start_with_windows = Self::has_autostart_registry();
+                let _ = default.save();
+                return default;
+            }
+            Err(_) => {
+                // Errore I/O transitorio (es. lock antivirus/daemon): NON sovrascrivere su disco!
+                let mut d = Self::default();
+                d.start_with_windows = Self::has_autostart_registry();
+                return d;
+            }
+            Ok(_) => {}
+        }
+
+        match fs::read_to_string(&path) {
+            Ok(content) => match serde_json::from_str::<AppSettings>(&content) {
+                Ok(mut settings) => {
+                    // Normalizza eventuali valori legacy o fuori range
+                    if settings.accent_palette == "purple" {
+                        settings.accent_palette = "violet".to_string();
+                    } else if !matches!(
+                        settings.accent_palette.as_str(),
+                        "coral" | "cyan" | "emerald" | "violet" | "amber"
+                    ) {
+                        settings.accent_palette = "coral".to_string();
+                    }
+                    if !matches!(settings.glow_style.as_str(), "none" | "subtle" | "intense") {
+                        settings.glow_style = "subtle".to_string();
+                    }
+                    if !matches!(settings.layout_density.as_str(), "standard" | "compact") {
+                        settings.layout_density = "standard".to_string();
+                    }
+                    if !matches!(settings.language.as_str(), "it" | "en") {
+                        settings.language = "it".to_string();
+                    }
+                    if !matches!(settings.layout_mode.as_str(), "single" | "multi") {
+                        settings.layout_mode = "single".to_string();
+                    }
+                    settings.perf_overlay.sanitize();
+                    for vals in settings.monitor_brightness_presets.values_mut() {
+                        for v in vals.iter_mut() {
+                            *v = (*v).min(100);
+                        }
+                    }
+                    settings
                 }
-                if !matches!(settings.glow_style.as_str(), "none" | "subtle" | "intense") {
-                    settings.glow_style = "subtle".to_string();
+                Err(_) => {
+                    // JSON corrotto: preserva copia di sicurezza prima di tornare ai default
+                    let _ = fs::copy(&path, path.with_extension("json.corrupt.bak"));
+                    let mut d = Self::default();
+                    d.start_with_windows = Self::has_autostart_registry();
+                    d
                 }
-                if !matches!(settings.layout_density.as_str(), "standard" | "compact") {
-                    settings.layout_density = "standard".to_string();
-                }
-                if !matches!(settings.language.as_str(), "it" | "en") {
-                    settings.language = "it".to_string();
-                }
-                if !matches!(settings.layout_mode.as_str(), "single" | "multi") {
-                    settings.layout_mode = "single".to_string();
-                }
-                return settings;
+            },
+            Err(_) => {
+                // Errore lettura transitorio: non sovrascrivere il file dell'utente
+                let mut d = Self::default();
+                d.start_with_windows = Self::has_autostart_registry();
+                d
             }
         }
-        let mut default = Self::default();
-        default.start_with_windows = Self::has_autostart_registry();
-        let _ = default.save();
-        default
     }
 
     fn read_autostart_registry_value() -> Option<String> {
@@ -284,13 +357,35 @@ impl AppSettings {
 
     fn save_to_path(&self, path: &std::path::Path) -> Result<(), String> {
         let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        let tmp_path = path.with_extension("json.tmp");
-        fs::write(&tmp_path, &json).map_err(|e| e.to_string())?;
-        if fs::rename(&tmp_path, path).is_err() {
-            fs::write(path, &json).map_err(|e| e.to_string())?;
-            let _ = fs::remove_file(&tmp_path);
+        let seq = SETTINGS_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_name = format!(
+            "{}.{}.{}.tmp",
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("settings.json"),
+            std::process::id(),
+            seq
+        );
+        let tmp_path = path.with_file_name(tmp_name);
+        {
+            let mut f = fs::File::create(&tmp_path).map_err(|e| e.to_string())?;
+            f.write_all(json.as_bytes()).map_err(|e| e.to_string())?;
+            let _ = f.sync_all();
         }
-        Ok(())
+        let mut last_err = None;
+        for _ in 0..4 {
+            match fs::rename(&tmp_path, path) {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    last_err = Some(e);
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+            }
+        }
+        let _ = fs::remove_file(&tmp_path);
+        Err(last_err
+            .map(|e| e.to_string())
+            .unwrap_or_else(|| "Impossibile rinominare settings.json".to_string()))
     }
 
     pub fn apply_autostart(&self) {

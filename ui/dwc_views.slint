@@ -1,4 +1,4 @@
-import { UiMonitor, UiHotkeyItem } from "types.slint";
+import { SpringTheme, UiMonitor, UiHotkeyItem } from "types.slint";
 
 // ============================================================================
 // COMPONENTI NATIVI MONITOR MANAGER PER VISTE GAMING & HOTKEYS
@@ -70,7 +70,7 @@ component MmChipButton inherits Rectangle {
         ? #2c313d
         : (active ? accent : (ta.has-hover ? accent.with-alpha(0.4) : #363c4a));
 
-    animate background, border-color { duration: 140ms; }
+    animate background, border-color { duration: SpringTheme.animations-enabled ? 140ms : 0ms; }
 
     HorizontalLayout {
         padding-left: 11px;
@@ -108,7 +108,7 @@ component MmToggle inherits Rectangle {
     border-width: 1px;
     border-color: checked ? accent : #454b59;
 
-    animate background, border-color { duration: 160ms; }
+    animate background, border-color { duration: SpringTheme.animations-enabled ? 160ms : 0ms; }
 
     Rectangle {
         width: 18px;
@@ -117,7 +117,7 @@ component MmToggle inherits Rectangle {
         x: checked ? parent.width - self.width - 3px : 3px;
         y: 3px;
         background: #ffffff;
-        animate x { duration: 180ms; easing: ease-out; }
+        animate x { duration: SpringTheme.animations-enabled ? 180ms : 0ms; easing: ease-out; }
     }
 
     TouchArea {
@@ -405,7 +405,7 @@ component GameVisualModeTile inherits Rectangle {
     border-color: selected ? accent : (mta.has-hover ? accent.with-alpha(0.45) : #2e3442);
     background: selected ? accent.with-alpha(0.18) : (mta.has-hover ? #282d38 : #1a1e26);
     opacity: enabled ? 1.0 : 0.45;
-    animate background, border-color { duration: 140ms; }
+    animate background, border-color { duration: SpringTheme.animations-enabled ? 140ms : 0ms; }
 
     property <color> fg: selected ? #ffffff : accent;
 
@@ -1125,7 +1125,7 @@ component GamePlusTabCard inherits Rectangle {
     background: selected ? accent.with-alpha(0.18) : (ta.has-hover ? #282d38 : #21252e);
     border-width: selected ? (glow-style == "intense" ? 2px : 1.5px) : 1px;
     border-color: selected ? accent : (ta.has-hover ? accent.with-alpha(0.45) : #2d323e);
-    animate background, border-color { duration: 140ms; }
+    animate background, border-color { duration: SpringTheme.animations-enabled ? 140ms : 0ms; }
 
     if active-dot : Rectangle {
         x: parent.width - 13px;
@@ -1308,8 +1308,8 @@ component GamePlusConfigCard inherits MmCard {
                     }
                     Text {
                         text: mon.crosshair-style > 0
-                            ? ((is-it ? "Attivo: " : "Active: ") + (is-it ? crosshair-names-it[mon.crosshair-style] : crosshair-names-en[mon.crosshair-style]))
-                            : ((is-it ? "Pronto: " : "Ready: ") + (is-it ? crosshair-names-it[preferred-crosshair-style] : crosshair-names-en[preferred-crosshair-style]));
+                            ? ((is-it ? "Attivo: " : "Active: ") + (is-it ? crosshair-names-it[Math.clamp(mon.crosshair-style, 0, 6)] : crosshair-names-en[Math.clamp(mon.crosshair-style, 0, 6)]))
+                            : ((is-it ? "Pronto: " : "Ready: ") + (is-it ? crosshair-names-it[Math.clamp(preferred-crosshair-style, 0, 6)] : crosshair-names-en[Math.clamp(preferred-crosshair-style, 0, 6)]));
                         color: mon.crosshair-style > 0 ? accent.brighter(0.25) : #9ba3b5;
                         font-size: 13px;
                     }
@@ -2103,7 +2103,8 @@ export component HotkeysView inherits VerticalLayout {
                                 }
 
                                 kta := TouchArea {
-                                    mouse-cursor: pointer;
+                                    enabled: hotkeys-enabled;
+                                    mouse-cursor: hotkeys-enabled ? pointer : default;
                                     clicked => {
                                         editing-id = editing-id == hk.id ? -1 : hk.id;
                                         draft-shortcut = hk.shortcut;
@@ -2114,12 +2115,13 @@ export component HotkeysView inherits VerticalLayout {
                             MmToggle {
                                 y: (parent.height - self.height) / 2;
                                 checked: hk.enabled;
+                                enabled: hotkeys-enabled;
                                 accent: accent;
                                 toggled(v) => { toggle-item(hk.id, v); }
                             }
                         }
 
-                        if editing-id == hk.id : HorizontalLayout {
+                        if hotkeys-enabled && editing-id == hk.id : HorizontalLayout {
                             spacing: 8px;
                             MmDarkInput {
                                 horizontal-stretch: 1;
@@ -2127,18 +2129,23 @@ export component HotkeysView inherits VerticalLayout {
                                 placeholder-text: "Ctrl + Alt + F1";
                                 accent: accent;
                                 accepted => {
-                                    update-shortcut(hk.id, draft-shortcut);
-                                    editing-id = -1;
+                                    if draft-shortcut != "" {
+                                        update-shortcut(hk.id, draft-shortcut);
+                                        editing-id = -1;
+                                    }
                                 }
                             }
                             MmChipButton {
                                 label: is-it ? "Salva" : "Save";
                                 active: true;
+                                enabled: draft-shortcut != "";
                                 accent: accent;
                                 glow-style: glow-style;
                                 clicked => {
-                                    update-shortcut(hk.id, draft-shortcut);
-                                    editing-id = -1;
+                                    if draft-shortcut != "" {
+                                        update-shortcut(hk.id, draft-shortcut);
+                                        editing-id = -1;
+                                    }
                                 }
                             }
                             MmChipButton {

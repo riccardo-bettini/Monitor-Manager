@@ -10,11 +10,11 @@ use crate::win_display::{
 };
 use ddc::Ddc;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Devices::Display::{
     CapabilitiesRequestAndCapabilitiesReply, DestroyPhysicalMonitors, DisplayConfigGetDeviceInfo,
     GetCapabilitiesStringLength, GetNumberOfPhysicalMonitorsFromHMONITOR,
@@ -124,13 +124,26 @@ struct ManagedMonitor {
     pub handle: Arc<Mutex<PhysicalHandleWrap>>,
 }
 
-/// Coda per-monitor con coalescenza latest-wins per codice VCP e pacing I2C dedicato
+/// Coda per-monitor con coalescenza latest-wins ordinata per inserimento e priorità mode-switch
 struct MonitorActorQueue {
-    /// Mappa ordinata vcp_code -> valore_piu_recente
-    pending: BTreeMap<u8, u32>,
+    /// Coppie ordinate per inserimento (vcp_code, valore_piu_recente)
+    pending: Vec<(u8, u32)>,
     /// Comandi discreti ordinati che non vanno coalesciti (es. D-Pad GamePlus, Reset)
     discrete: VecDeque<(u8, u32)>,
     shutdown: bool,
+}
+
+fn is_mode_or_reset_vcp(code: u8) -> bool {
+    matches!(
+        code,
+        crate::asus_vcp::vcp::FACTORY_RESET
+            | crate::asus_vcp::vcp::COLOR_RESET
+            | 0x05 // Brightness/Contrast Reset
+            | crate::asus_vcp::vcp::COLOR_PRESET
+            | crate::asus_vcp::vcp::GAME_VISUAL
+            | crate::asus_vcp::vcp::COLOR_SPACE
+            | crate::aoc_vcp::vcp::GAME_MODE
+    )
 }
 
 #[derive(Clone)]
@@ -146,7 +159,7 @@ impl MonitorActor {
     ) -> Self {
         let queue = Arc::new((
             Mutex::new(MonitorActorQueue {
-                pending: BTreeMap::new(),
+                pending: Vec::new(),
                 discrete: VecDeque::new(),
                 shutdown: false,
             }),
@@ -168,16 +181,33 @@ impl MonitorActor {
                             return;
                         }
                         let discrete: Vec<(u8, u32)> = q.discrete.drain(..).collect();
-                        let coalesced: Vec<(u8, u32)> = q.pending.iter().map(|(&k, &v)| (k, v)).collect();
-                        q.pending.clear();
+                        let coalesced: Vec<(u8, u32)> = q.pending.drain(..).collect();
                         (discrete, coalesced)
                     };
 
+                    // Esegui SEMPRE i cambi modalità/preset/reset PRIMA degli slider continui
+                    // così un preset (es. GameVisual 0xDC + Luminosità 0x10) non sovrascrive gli slider!
+                    let mut mode_ops = Vec::new();
+                    let mut normal_ops = Vec::new();
+                    for item in next_discrete.into_iter().chain(next_batch) {
+                        if is_mode_or_reset_vcp(item.0) {
+                            mode_ops.push(item);
+                        } else {
+                            normal_ops.push(item);
+                        }
+                    }
+                    let has_both = !mode_ops.is_empty() && !normal_ops.is_empty();
+
                     let mut need_resync = false;
-                    for (vcp_code, value) in next_discrete.into_iter().chain(next_batch.into_iter()) {
+                    let mut factory_reset_sent = false;
+                    for (idx, (vcp_code, value)) in mode_ops
+                        .into_iter()
+                        .chain(normal_ops)
+                        .enumerate()
+                    {
                         if let Some(prev) = last_i2c_write {
                             let elapsed = prev.elapsed();
-                            let min_gap = Duration::from_millis(35);
+                            let min_gap = Duration::from_millis(45);
                             if elapsed < min_gap {
                                 thread::sleep(min_gap - elapsed);
                             }
@@ -208,30 +238,30 @@ impl MonitorActor {
                                     write_vcp_ddc_hi_fallback(&mon_name, vcp_code, value);
                                 }
                                 last_i2c_write = Some(Instant::now());
-                                if matches!(
-                                    vcp_code,
-                                    crate::asus_vcp::vcp::GAME_VISUAL
-                                        | crate::asus_vcp::vcp::COLOR_PRESET
-                                        | crate::asus_vcp::vcp::FACTORY_RESET
-                                        | crate::asus_vcp::vcp::COLOR_RESET
-                                ) {
+                                if vcp_code == crate::asus_vcp::vcp::FACTORY_RESET {
+                                    factory_reset_sent = true;
                                     need_resync = true;
+                                } else if is_mode_or_reset_vcp(vcp_code) {
+                                    need_resync = true;
+                                    // Lascia assestare il firmware del monitor prima di scrivere slider successivi
+                                    if has_both && idx == 0 {
+                                        thread::sleep(Duration::from_millis(180));
+                                    }
                                 }
                             }
                         }
                     }
 
                     if need_resync {
-                        thread::sleep(Duration::from_millis(140));
+                        thread::sleep(Duration::from_millis(if factory_reset_sent { 1500 } else { 220 }));
                         readback_picture_and_asus(&monitors_ref, monitor_id);
                         let snapshot = {
                             let guard = monitors_ref.lock().unwrap_or_else(|e| e.into_inner());
                             guard.iter().map(|m| m.info.clone()).collect::<Vec<_>>()
                         };
-                        if let Ok(cb_guard) = resync_ref.lock() {
-                            if let Some(ref cb) = *cb_guard {
-                                cb(snapshot);
-                            }
+                        let cb_opt = resync_ref.lock().ok().and_then(|g| g.clone());
+                        if let Some(cb) = cb_opt {
+                            cb(snapshot);
                         }
                     }
                 }
@@ -242,7 +272,11 @@ impl MonitorActor {
     fn enqueue_coalesced(&self, vcp_code: u8, value: u32) {
         let (lock, cvar) = &*self.queue;
         let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
-        q.pending.insert(vcp_code, value);
+        if let Some(entry) = q.pending.iter_mut().find(|(c, _)| *c == vcp_code) {
+            entry.1 = value;
+        } else {
+            q.pending.push((vcp_code, value));
+        }
         cvar.notify_one();
     }
 
@@ -278,10 +312,8 @@ pub struct DdcEngine {
 }
 
 fn now_epoch_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
 impl DdcEngine {
@@ -441,6 +473,12 @@ impl DdcEngine {
             }
         }
 
+        {
+            let mut actors_guard = self.actors.lock().unwrap_or_else(|e| e.into_inner());
+            for (_, actor) in actors_guard.drain() {
+                actor.shutdown();
+            }
+        }
         let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
         *guard = discovered;
         let snapshot = guard.iter().map(|m| m.info.clone()).collect();
@@ -811,7 +849,7 @@ impl DdcEngine {
 
     pub fn set_monitor_refresh_rate(&self, monitor_id: usize, hz: u32) -> Result<Vec<MonitorInfo>, String> {
         let gdi_device = {
-            let guard = self.monitors.lock().unwrap();
+            let guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
             guard
                 .iter()
                 .find(|m| m.info.id == monitor_id)
@@ -820,14 +858,19 @@ impl DdcEngine {
         };
         set_refresh_rate(&gdi_device, hz)?;
         let (cur_hz, avail) = query_refresh_rates(&gdi_device);
-        let mut guard = self.monitors.lock().unwrap();
+        let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(m) = guard.iter_mut().find(|m| m.info.id == monitor_id) {
             m.info.os_info.current_refresh_rate = cur_hz;
             m.info.os_info.available_refresh_rates = avail;
-            if let Some((base_res, _)) = m.info.resolution.split_once(" | ") {
-                if cur_hz > 0 {
-                    m.info.resolution = format!("{} | {}Hz", base_res, cur_hz);
-                }
+            if cur_hz > 0 {
+                let base_res = m
+                    .info
+                    .resolution
+                    .split_once(" | ")
+                    .map(|(b, _)| b)
+                    .unwrap_or(&m.info.resolution)
+                    .to_string();
+                m.info.resolution = format!("{} | {}Hz", base_res, cur_hz);
             }
         }
         Ok(guard.iter().map(|m| m.info.clone()).collect())
@@ -841,7 +884,7 @@ impl DdcEngine {
         hz: u32,
     ) -> Result<Vec<MonitorInfo>, String> {
         let gdi_device = {
-            let guard = self.monitors.lock().unwrap();
+            let guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
             guard
                 .iter()
                 .find(|m| m.info.id == monitor_id)
@@ -851,7 +894,7 @@ impl DdcEngine {
         set_display_mode(&gdi_device, width, height, hz)?;
         let (cur_hz, avail) = query_refresh_rates(&gdi_device);
         let (cur_w, cur_h, orient_deg, avail_modes) = query_display_modes(&gdi_device);
-        let mut guard = self.monitors.lock().unwrap();
+        let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(m) = guard.iter_mut().find(|m| m.info.id == monitor_id) {
             m.info.os_info.current_refresh_rate = cur_hz;
             m.info.os_info.available_refresh_rates = avail;
@@ -876,7 +919,7 @@ impl DdcEngine {
         degrees: u32,
     ) -> Result<Vec<MonitorInfo>, String> {
         let gdi_device = {
-            let guard = self.monitors.lock().unwrap();
+            let guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
             guard
                 .iter()
                 .find(|m| m.info.id == monitor_id)
@@ -886,7 +929,7 @@ impl DdcEngine {
         set_orientation(&gdi_device, degrees)?;
         let (cur_w, cur_h, orient_deg, avail_modes) = query_display_modes(&gdi_device);
         let (cur_hz, avail) = query_refresh_rates(&gdi_device);
-        let mut guard = self.monitors.lock().unwrap();
+        let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(m) = guard.iter_mut().find(|m| m.info.id == monitor_id) {
             m.info.os_info.current_width = cur_w;
             m.info.os_info.current_height = cur_h;
@@ -907,7 +950,7 @@ impl DdcEngine {
 
     pub fn set_monitor_hdr(&self, monitor_id: usize, enabled: bool) -> Result<Vec<MonitorInfo>, String> {
         let gdi_device = {
-            let guard = self.monitors.lock().unwrap();
+            let guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
             guard
                 .iter()
                 .find(|m| m.info.id == monitor_id)
@@ -916,7 +959,7 @@ impl DdcEngine {
         };
         set_hdr_enabled(&gdi_device, enabled)?;
         let hdr_map = query_hdr_map();
-        let mut guard = self.monitors.lock().unwrap();
+        let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(m) = guard.iter_mut().find(|m| m.info.id == monitor_id) {
             if let Some(&(sup, en)) = hdr_map.get(&gdi_device) {
                 m.info.os_info.hdr_supported = sup;
@@ -930,7 +973,7 @@ impl DdcEngine {
 
     pub fn update_software_lut(&self, monitor_id: usize, cfg: SoftwareLutSettings) -> Vec<MonitorInfo> {
         let gdi_device = {
-            let mut guard = self.monitors.lock().unwrap();
+            let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
             let mut dev = String::new();
             if let Some(m) = guard.iter_mut().find(|m| m.info.id == monitor_id) {
                 m.info.software_lut = cfg.clone();
@@ -946,7 +989,7 @@ impl DdcEngine {
 
     pub fn reset_monitor_software_lut(&self, monitor_id: usize) -> Vec<MonitorInfo> {
         let gdi_device = {
-            let mut guard = self.monitors.lock().unwrap();
+            let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
             let mut dev = String::new();
             if let Some(m) = guard.iter_mut().find(|m| m.info.id == monitor_id) {
                 m.info.software_lut = SoftwareLutSettings::default();
@@ -962,7 +1005,7 @@ impl DdcEngine {
 
     pub fn set_monitor_dpi_scale(&self, monitor_id: usize, pct: u32) -> Result<Vec<MonitorInfo>, String> {
         let gdi_device = {
-            let guard = self.monitors.lock().unwrap();
+            let guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
             guard
                 .iter()
                 .find(|m| m.info.id == monitor_id)
@@ -971,7 +1014,7 @@ impl DdcEngine {
         };
         set_dpi_scale(&gdi_device, pct)?;
         let (cur_dpi, avail_dpi) = query_dpi_scale(&gdi_device);
-        let mut guard = self.monitors.lock().unwrap();
+        let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(m) = guard.iter_mut().find(|m| m.info.id == monitor_id) {
             m.info.os_info.dpi_scale_pct = cur_dpi;
             m.info.os_info.available_dpi_scales = avail_dpi;
@@ -1007,22 +1050,29 @@ impl DdcEngine {
 
     /// Sincronizza in modo leggero le impostazioni OS/Windows (HDR, Hz, Risoluzione, Orientamento, DPI, WMI brightness)
     pub fn sync_os_display_state(&self) -> Option<Vec<MonitorInfo>> {
-        let hdr_map = query_hdr_map();
-        let wmi_panels = crate::wmi_brightness::query_wmi_panels();
-
-        let gdi_targets: Vec<(usize, String)> = {
+        let (gdi_targets, has_wmi): (Vec<(usize, String)>, bool) = {
             let guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
-            guard
+            let targets = guard
                 .iter()
                 .filter(|m| !m.info.gdi_device.is_empty())
                 .map(|m| (m.info.id, m.info.gdi_device.clone()))
-                .collect()
+                .collect();
+            let wmi = guard.iter().any(|m| m.info.is_internal_wmi);
+            (targets, wmi)
+        };
+
+        let hdr_map = query_hdr_map();
+        let wmi_panels = if has_wmi {
+            crate::wmi_brightness::query_wmi_panels()
+        } else {
+            Vec::new()
         };
 
         let mut os_snapshots: HashMap<usize, (u32, u32, u32, u32, u32)> = HashMap::new();
         for (id, gdi) in gdi_targets {
-            let (cur_hz, _) = query_refresh_rates(&gdi);
-            let (cur_w, cur_h, orient_deg, _) = query_display_modes(&gdi);
+            // Lettura ultra-leggera (1 sola EnumDisplaySettingsExW, zero enumerazione 4096 modalità!)
+            let (cur_w, cur_h, cur_hz, orient_deg) =
+                crate::win_display::query_current_display_settings(&gdi).unwrap_or((0, 0, 0, 0));
             let (cur_dpi, _) = query_dpi_scale(&gdi);
             os_snapshots.insert(id, (cur_hz, cur_w, cur_h, orient_deg, cur_dpi));
         }
@@ -1107,7 +1157,7 @@ impl DdcEngine {
             return None;
         }
 
-        let (handle_arc, is_asus, is_aoc) = {
+        let (handle_arc, codes) = {
             let guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
             let m = guard.iter().find(|m| m.info.id == monitor_id)?;
             if m.info.is_internal_wmi || !m.info.ddc_supported {
@@ -1116,37 +1166,42 @@ impl DdcEngine {
             if m.handle.lock().unwrap_or_else(|e| e.into_inner()).0.is_null() {
                 return None;
             }
-            (Arc::clone(&m.handle), m.info.asus.is_asus, m.info.aoc.is_aoc)
+            // Interroga SOLO i VCP realmente supportati sul monitor (zero timeout I2C su registri inesistenti)
+            let mut codes = Vec::with_capacity(20);
+            if m.info.brightness.supported { codes.push(VCP_BRIGHTNESS); }
+            if m.info.contrast.supported { codes.push(VCP_CONTRAST); }
+            if m.info.color_temp.supported { codes.push(VCP_COLOR_TEMP); }
+            if m.info.red_gain.supported { codes.push(VCP_RED_GAIN); }
+            if m.info.green_gain.supported { codes.push(VCP_GREEN_GAIN); }
+            if m.info.blue_gain.supported { codes.push(VCP_BLUE_GAIN); }
+            if m.info.input_source.supported { codes.push(VCP_INPUT_SOURCE); }
+            if m.info.volume.supported { codes.push(VCP_VOLUME); }
+            if m.info.sharpness.supported { codes.push(VCP_SHARPNESS); }
+            if m.info.saturation.supported { codes.push(VCP_SATURATION); }
+            if m.info.asus.is_asus {
+                if m.info.asus.gamevisual_supported { codes.push(crate::asus_vcp::vcp::GAME_VISUAL); }
+                if m.info.asus.aspect_control_supported { codes.push(crate::asus_vcp::vcp::ASPECT_CONTROL); }
+                if m.info.asus.variable_od_supported { codes.push(crate::asus_vcp::vcp::VARIABLE_OD); }
+                if m.info.asus.blue_light_supported { codes.push(m.info.asus.blue_light_vcp); }
+                if m.info.asus.shadow_boost_supported { codes.push(m.info.asus.shadow_boost_vcp); }
+                if m.info.asus.dynamic_shadow_boost_supported { codes.push(m.info.asus.dynamic_shadow_boost_vcp); }
+                if m.info.asus.elmb_supported { codes.push(crate::asus_vcp::vcp::ELMB); }
+                if m.info.asus.vrr_supported { codes.push(m.info.asus.vrr_vcp); }
+                if m.info.asus.color_space_supported { codes.push(crate::asus_vcp::vcp::COLOR_SPACE); }
+                if m.info.asus.uniform_brightness_supported { codes.push(crate::asus_vcp::vcp::UNIFORM_BRIGHTNESS); }
+                if m.info.asus.oled_anti_flicker_supported { codes.push(crate::asus_vcp::vcp::OLED_ANTI_FLICKER); }
+            } else if m.info.aoc.is_aoc {
+                if m.info.aoc.eco_hw { codes.push(crate::aoc_vcp::vcp::ECO_MODE); }
+                if m.info.aoc.gamma_hw { codes.push(crate::aoc_vcp::vcp::GAMMA); }
+                if m.info.aoc.dcr_hw { codes.push(crate::aoc_vcp::vcp::DCR); }
+                if m.info.aoc.game_mode_hw { codes.push(crate::aoc_vcp::vcp::GAME_MODE); }
+                if m.info.aoc.shadow_control_hw { codes.push(crate::aoc_vcp::vcp::SHADOW_CONTROL); }
+                if m.info.aoc.low_blue_hw { codes.push(crate::aoc_vcp::vcp::LOW_BLUE); }
+                if m.info.aoc.overdrive_hw { codes.push(crate::aoc_vcp::vcp::OVERDRIVE); }
+                codes.push(crate::aoc_vcp::vcp::AUDIO_MUTE);
+            }
+            (Arc::clone(&m.handle), codes)
         };
-
-        let mut codes = vec![
-            VCP_BRIGHTNESS,
-            VCP_CONTRAST,
-            VCP_COLOR_TEMP,
-            VCP_RED_GAIN,
-            VCP_GREEN_GAIN,
-            VCP_BLUE_GAIN,
-            VCP_INPUT_SOURCE,
-            VCP_VOLUME,
-            crate::aoc_vcp::vcp::AUDIO_MUTE,
-            crate::asus_vcp::vcp::GAME_VISUAL,
-        ];
-        if is_asus {
-            codes.extend_from_slice(&[
-                crate::asus_vcp::vcp::VARIABLE_OD,
-                crate::asus_vcp::vcp::BLUE_LIGHT_FILTER,
-                crate::asus_vcp::vcp::SHADOW_BOOST,
-                crate::asus_vcp::vcp::ELMB,
-                crate::asus_vcp::vcp::VRR_ENABLE,
-                crate::asus_vcp::vcp::COLOR_SPACE,
-                crate::asus_vcp::vcp::ASPECT_CONTROL,
-            ]);
-        } else if is_aoc {
-            codes.extend_from_slice(&[
-                crate::aoc_vcp::vcp::DCR,
-                crate::aoc_vcp::vcp::IMAGE_RATIO,
-            ]);
-        }
 
         let mut readings = Vec::new();
         {
@@ -1155,13 +1210,17 @@ impl DdcEngine {
                 return None;
             }
             for c in codes {
+                // Bail early if a user write started while we were polling
+                if self.last_write_ms.load(Ordering::Relaxed) != last_w {
+                    return None;
+                }
                 let v = read_vcp(h_guard.0, c, 100);
                 if v.supported {
                     readings.push((c, v.current));
                 }
             }
         }
-        if readings.is_empty() {
+        if readings.is_empty() || self.last_write_ms.load(Ordering::Relaxed) != last_w {
             return None;
         }
 
@@ -1179,6 +1238,107 @@ impl DdcEngine {
         } else {
             None
         }
+    }
+
+    /// Forza una rilettura hardware completa (OS + DDC/CI) di tutti i monitor, ignorando debounce `last_write_ms`.
+    pub fn refresh_all_monitors_live(&self) -> Vec<MonitorInfo> {
+        let _ = self.sync_os_display_state();
+
+        let targets: Vec<(usize, Arc<Mutex<PhysicalHandleWrap>>, bool, bool, u8, u8, u8, Vec<u8>)> = {
+            let guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .iter()
+                .filter(|m| !m.info.is_internal_wmi && m.info.ddc_supported)
+                .map(|m| {
+                    let extra_codes: Vec<u8> = m
+                        .info
+                        .discovered_vcps
+                        .iter()
+                        .filter(|v| !matches!(v.code, 0x04 | 0x05 | 0x06 | 0x08 | 0x0A | 0xFA))
+                        .map(|v| v.code)
+                        .collect();
+                    (
+                        m.info.id,
+                        Arc::clone(&m.handle),
+                        m.info.asus.is_asus,
+                        m.info.aoc.is_aoc,
+                        m.info.asus.vrr_vcp,
+                        m.info.asus.shadow_boost_vcp,
+                        m.info.asus.blue_light_vcp,
+                        extra_codes,
+                    )
+                })
+                .collect()
+        };
+
+        let mut all_readings: Vec<(usize, Vec<(u8, u32)>)> = Vec::with_capacity(targets.len());
+        for (mid, handle_arc, is_asus, is_aoc, asus_vrr_vcp, asus_sb_vcp, asus_bl_vcp, extra_codes) in targets {
+            let mut codes = vec![
+                VCP_BRIGHTNESS,
+                VCP_CONTRAST,
+                VCP_COLOR_TEMP,
+                VCP_RED_GAIN,
+                VCP_GREEN_GAIN,
+                VCP_BLUE_GAIN,
+                VCP_INPUT_SOURCE,
+                VCP_VOLUME,
+                VCP_SHARPNESS,
+                VCP_SATURATION,
+                crate::asus_vcp::vcp::GAMMA,
+                crate::asus_vcp::vcp::ASPECT_CONTROL,
+                crate::aoc_vcp::vcp::AUDIO_MUTE,
+                crate::asus_vcp::vcp::GAME_VISUAL,
+            ];
+            if is_asus {
+                codes.extend_from_slice(&[
+                    crate::asus_vcp::vcp::VARIABLE_OD,
+                    asus_bl_vcp,
+                    asus_sb_vcp,
+                    crate::asus_vcp::vcp::DYNAMIC_SHADOW_BOOST,
+                    crate::asus_vcp::vcp::ELMB,
+                    asus_vrr_vcp,
+                    crate::asus_vcp::vcp::COLOR_SPACE,
+                    crate::asus_vcp::vcp::UNIFORM_BRIGHTNESS,
+                    crate::asus_vcp::vcp::OLED_ANTI_FLICKER,
+                    crate::asus_vcp::vcp::GAMEPLUS_CROSSHAIR,
+                ]);
+            } else if is_aoc {
+                codes.extend_from_slice(&[
+                    crate::aoc_vcp::vcp::DCR,
+                    crate::aoc_vcp::vcp::GAME_MODE,
+                    crate::aoc_vcp::vcp::SHADOW_CONTROL,
+                    crate::aoc_vcp::vcp::LOW_BLUE,
+                    crate::aoc_vcp::vcp::OVERDRIVE,
+                ]);
+            }
+            for c in extra_codes {
+                if !codes.contains(&c) {
+                    codes.push(c);
+                }
+            }
+
+            let mut readings = Vec::new();
+            let h_guard = handle_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if !h_guard.0.is_null() {
+                for c in codes {
+                    let v = read_vcp(h_guard.0, c, 100);
+                    if v.supported {
+                        readings.push((c, v.current));
+                    }
+                }
+            }
+            all_readings.push((mid, readings));
+        }
+
+        let mut guard = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
+        for (mid, readings) in all_readings {
+            if let Some(m) = guard.iter_mut().find(|m| m.info.id == mid) {
+                for (code, val) in readings {
+                    update_cached_vcp(&mut m.info, code, val);
+                }
+            }
+        }
+        guard.iter().map(|m| m.info.clone()).collect()
     }
 }
 
@@ -1274,8 +1434,8 @@ fn update_cached_vcp(info: &mut MonitorInfo, vcp_code: u8, value: u32) -> bool {
                     changed = true;
                 }
             }
-            crate::asus_vcp::vcp::VRR_ENABLE => {
-                let next = value > 0;
+            code if code == info.asus.vrr_vcp => {
+                let next = (value & 0xFF) > 0;
                 if info.asus.vrr_enabled != next {
                     info.asus.vrr_enabled = next;
                     changed = true;
@@ -1334,7 +1494,7 @@ fn update_cached_vcp(info: &mut MonitorInfo, vcp_code: u8, value: u32) -> bool {
         match vcp_code {
             crate::aoc_vcp::vcp::ECO_MODE => {
                 if info.aoc.eco_hw {
-                    let next = crate::aoc_vcp::AocMonitorState::eco_vcp_to_ui(value);
+                    let next = info.aoc.eco_vcp_to_ui_instance(value);
                     if info.aoc.eco_mode != next {
                         info.aoc.eco_mode = next;
                         changed = true;
@@ -1412,7 +1572,7 @@ fn update_cached_vcp(info: &mut MonitorInfo, vcp_code: u8, value: u32) -> bool {
             }
             crate::aoc_vcp::vcp::GAMMA => {
                 if info.aoc.gamma_hw {
-                    let next = value as i32;
+                    let next = crate::aoc_vcp::AocMonitorState::decode_gamma_vcp(value);
                     if info.aoc.gamma_mode != next {
                         info.aoc.gamma_mode = next;
                         changed = true;
@@ -1425,14 +1585,14 @@ fn update_cached_vcp(info: &mut MonitorInfo, vcp_code: u8, value: u32) -> bool {
 
     match vcp_code {
         crate::aoc_vcp::vcp::AUDIO_MUTE => {
-            let next = value == 1;
+            let next = (value & 0xFF) == 1;
             if info.aoc.audio_mute != next {
                 info.aoc.audio_mute = next;
                 changed = true;
             }
         }
-        crate::aoc_vcp::vcp::INPUT_SOURCE => {
-            let next = value == 1;
+        crate::aoc_vcp::vcp::INPUT_SOURCE if info.aoc.is_aoc => {
+            let next = (value & 0xFF) == 1;
             if info.aoc.dsub_available != next {
                 info.aoc.dsub_available = next;
                 changed = true;
@@ -1497,17 +1657,23 @@ fn write_vcp_ddc_hi_fallback(mon_name: &str, vcp_code: u8, value: u32) {
 }
 
 fn readback_picture_and_asus(monitors_ref: &Arc<Mutex<Vec<ManagedMonitor>>>, monitor_id: usize) {
-    let handle_arc = {
+    let info_tuple = {
         let guard = monitors_ref.lock().unwrap_or_else(|e| e.into_inner());
-        guard
-            .iter()
-            .find(|m| m.info.id == monitor_id)
-            .map(|m| Arc::clone(&m.handle))
+        guard.iter().find(|m| m.info.id == monitor_id).map(|m| {
+            (
+                Arc::clone(&m.handle),
+                m.info.asus.is_asus,
+                m.info.aoc.is_aoc,
+                m.info.asus.vrr_vcp,
+                m.info.asus.shadow_boost_vcp,
+                m.info.asus.blue_light_vcp,
+            )
+        })
     };
-    let Some(handle_arc) = handle_arc else {
+    let Some((handle_arc, is_asus, is_aoc, asus_vrr_vcp, asus_sb_vcp, asus_bl_vcp)) = info_tuple else {
         return;
     };
-    let codes = [
+    let mut codes = vec![
         VCP_BRIGHTNESS,
         VCP_CONTRAST,
         VCP_COLOR_TEMP,
@@ -1520,22 +1686,33 @@ fn readback_picture_and_asus(monitors_ref: &Arc<Mutex<Vec<ManagedMonitor>>>, mon
         VCP_INPUT_SOURCE,
         crate::aoc_vcp::vcp::GAMMA,
         crate::aoc_vcp::vcp::AUDIO_MUTE,
-        crate::aoc_vcp::vcp::DCR,
         crate::asus_vcp::vcp::ASPECT_CONTROL,
         crate::asus_vcp::vcp::GAME_VISUAL,
-        crate::asus_vcp::vcp::VARIABLE_OD,
-        crate::asus_vcp::vcp::FRAME_RATE_BOOST,
-        crate::asus_vcp::vcp::SHADOW_BOOST_ALT,
-        crate::asus_vcp::vcp::GAMEPLUS_CROSSHAIR,
-        crate::asus_vcp::vcp::GAMEPLUS_TIMER,
-        crate::asus_vcp::vcp::SHADOW_BOOST,
-        crate::asus_vcp::vcp::BLUE_LIGHT_FILTER,
-        crate::asus_vcp::vcp::DYNAMIC_SHADOW_BOOST,
-        crate::asus_vcp::vcp::COLOR_SPACE,
-        crate::asus_vcp::vcp::ELMB,
-        crate::asus_vcp::vcp::VRR_ENABLE,
-        crate::asus_vcp::vcp::OLED_ANTI_FLICKER,
     ];
+    if is_asus {
+        codes.extend_from_slice(&[
+            crate::asus_vcp::vcp::VARIABLE_OD,
+            crate::asus_vcp::vcp::FRAME_RATE_BOOST,
+            asus_sb_vcp,
+            crate::asus_vcp::vcp::GAMEPLUS_CROSSHAIR,
+            crate::asus_vcp::vcp::GAMEPLUS_TIMER,
+            asus_bl_vcp,
+            crate::asus_vcp::vcp::DYNAMIC_SHADOW_BOOST,
+            crate::asus_vcp::vcp::COLOR_SPACE,
+            crate::asus_vcp::vcp::ELMB,
+            asus_vrr_vcp,
+            crate::asus_vcp::vcp::OLED_ANTI_FLICKER,
+        ]);
+    } else if is_aoc {
+        codes.extend_from_slice(&[
+            crate::aoc_vcp::vcp::DCR,
+            crate::aoc_vcp::vcp::LOW_BLUE,
+            crate::aoc_vcp::vcp::OVERDRIVE,
+            crate::aoc_vcp::vcp::GAME_MODE,
+            crate::aoc_vcp::vcp::DCB_MODE,
+            crate::aoc_vcp::vcp::SHADOW_CONTROL,
+        ]);
+    }
     let mut updates = Vec::new();
     {
         let h_guard = handle_arc.lock().unwrap_or_else(|e| e.into_inner());
@@ -1722,16 +1899,29 @@ fn read_vcp_raw(handle: HANDLE, code: u8, default_max: u32) -> (VcpFeatureState,
             &mut max,
         );
         if ok != 0 {
-            let safe_max = if max == 0 {
-                default_max.max(current).max(1)
+            // Molti firmware restituiscono flag ausiliari nel byte alto (SH) per codici discreti/vendor 8-bit.
+            // Preserviamo i 16-bit solo sui codici nativamente 16-bit (0x0C, 0x72, 0xAC, 0xAE, 0xDF).
+            let is_16bit_code = matches!(code, 0x0C | 0x72 | 0xAC | 0xAE | 0xDF);
+            let clean_cur = if !is_16bit_code
+                && matches!(code, 0x14 | 0x60 | 0x86 | 0x8D | 0xDC | 0xE0..=0xFF)
+            {
+                current & 0xFF
             } else {
-                max.max(current).max(1)
+                current
+            };
+            let safe_max = if max == 0 {
+                default_max.max(clean_cur).max(1)
+            } else if clean_cur == 0xFE || clean_cur == 0xFFFF {
+                // Non gonfiare max su valori sentinella di non-supporto (es. 0xFE su ASUS ELMB)
+                max.max(1)
+            } else {
+                max.max(clean_cur).max(1)
             };
             (
                 VcpFeatureState {
                     code,
                     supported: true,
-                    current,
+                    current: clean_cur,
                     max: safe_max,
                 },
                 max,
@@ -1759,25 +1949,28 @@ unsafe extern "system" fn monitor_enum_proc(
     _lprect: *mut RECT,
     lparam: LPARAM,
 ) -> BOOL {
-    let list = &mut *(lparam as *mut Vec<EnumMonitorEntry>);
-    let mut mi: MONITORINFOEXW = std::mem::zeroed();
-    mi.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let list = &mut *(lparam as *mut Vec<EnumMonitorEntry>);
+        let mut mi: MONITORINFOEXW = std::mem::zeroed();
+        mi.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
 
-    if GetMonitorInfoW(hmonitor, &mut mi as *mut _ as *mut _) != 0 {
-        let gdi_device = wide_to_string(&mi.szDevice);
-        let width = (mi.monitorInfo.rcMonitor.right - mi.monitorInfo.rcMonitor.left).abs();
-        let height = (mi.monitorInfo.rcMonitor.bottom - mi.monitorInfo.rcMonitor.top).abs();
-        let resolution = format!("{}×{}", width, height);
-        let is_primary = (mi.monitorInfo.dwFlags & 1) != 0;
+        if GetMonitorInfoW(hmonitor, &mut mi as *mut _ as *mut _) != 0 {
+            let gdi_device = wide_to_string(&mi.szDevice);
+            let width = (mi.monitorInfo.rcMonitor.right - mi.monitorInfo.rcMonitor.left).abs();
+            let height = (mi.monitorInfo.rcMonitor.bottom - mi.monitorInfo.rcMonitor.top).abs();
+            let resolution = format!("{}×{}", width, height);
+            let is_primary = (mi.monitorInfo.dwFlags & 1) != 0;
 
-        list.push(EnumMonitorEntry {
-            hmonitor,
-            gdi_device,
-            resolution,
-            is_primary,
-        });
-    }
-    TRUE
+            list.push(EnumMonitorEntry {
+                hmonitor,
+                gdi_device,
+                resolution,
+                is_primary,
+            });
+        }
+        TRUE
+    }));
+    res.unwrap_or(0)
 }
 
 fn enumerate_all_monitors() -> Vec<ManagedMonitor> {
@@ -1852,6 +2045,11 @@ fn enumerate_all_monitors() -> Vec<ManagedMonitor> {
             .map(|wid| wid.serial.clone())
             .unwrap_or_default();
 
+        let is_known_wmi_panel = !edid_path.is_empty()
+            && wmi_panels
+                .iter()
+                .any(|p| crate::wmi_brightness::matches_device_path(&p.instance_name, &edid_path));
+
         join_handles.push(thread::spawn(move || {
             let (brand, name, model_code) = parse_brand_and_model(edid.as_ref(), &desc, idx);
             let (cur_hz, avail_hz) = query_refresh_rates(&entry.gdi_device);
@@ -1867,6 +2065,7 @@ fn enumerate_all_monitors() -> Vec<ManagedMonitor> {
                 _ => entry.resolution,
             };
 
+            // Salta i 10 probe I2C DDC/CI sui pannelli laptop interni WMI (evita 300-1000ms di timeout all'avvio!)
             let (
                 brightness,
                 contrast,
@@ -1878,7 +2077,20 @@ fn enumerate_all_monitors() -> Vec<ManagedMonitor> {
                 color_temp,
                 volume,
                 input_source,
-            ) = {
+            ) = if is_known_wmi_panel {
+                (
+                    VcpFeatureState::unsupported(VCP_BRIGHTNESS, 100),
+                    VcpFeatureState::unsupported(VCP_CONTRAST, 100),
+                    VcpFeatureState::unsupported(VCP_SATURATION, 100),
+                    VcpFeatureState::unsupported(VCP_SHARPNESS, 100),
+                    VcpFeatureState::unsupported(VCP_RED_GAIN, 100),
+                    VcpFeatureState::unsupported(VCP_GREEN_GAIN, 100),
+                    VcpFeatureState::unsupported(VCP_BLUE_GAIN, 100),
+                    VcpFeatureState::unsupported(VCP_COLOR_TEMP, 20),
+                    VcpFeatureState::unsupported(VCP_VOLUME, 100),
+                    VcpFeatureState::unsupported(VCP_INPUT_SOURCE, 30),
+                )
+            } else {
                 let h_guard = handle_arc.lock().unwrap_or_else(|e| e.into_inner());
                 let h = h_guard.0;
                 (

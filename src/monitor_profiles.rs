@@ -38,22 +38,38 @@ pub struct VcpMeta {
 /// Parsifica in modo resiliente la stringa MCCS Capabilities restituita dal monitor.
 pub fn parse_capabilities_resilient(raw: &str) -> (Option<Capabilities>, Database) {
     let trimmed = raw.trim().trim_end_matches('\0').trim();
-    let parsed = mccs_caps::parse_capabilities(trimmed).ok().or_else(|| {
-        // Alcuni firmware inviano byte sporchi dopo l'ultima ')' o prima della prima '('
-        let start = trimmed.find('(')?;
-        let end = trimmed.rfind(')')?;
-        if end > start {
-            mccs_caps::parse_capabilities(&trimmed[start..=end]).ok()
-        } else {
-            None
-        }
-    });
+    let parsed = mccs_caps::parse_capabilities(trimmed)
+        .ok()
+        .or_else(|| {
+            // Alcuni firmware inviano byte sporchi dopo l'ultima ')' o prima della prima '('
+            let start = trimmed.find('(')?;
+            let end = trimmed.rfind(')')?;
+            if end > start {
+                mccs_caps::parse_capabilities(&trimmed[start..=end]).ok()
+            } else {
+                None
+            }
+        })
+        .or_else(|| {
+            // Auto-wrap o bilanciamento parentesi su stringhe Capabilities troncate dal bus I2C
+            if trimmed.is_empty() {
+                return None;
+            }
+            let mut candidate = if trimmed.starts_with('(') {
+                trimmed.to_string()
+            } else {
+                format!("({}", trimmed)
+            };
+            let opens = candidate.chars().filter(|&c| c == '(').count();
+            let closes = candidate.chars().filter(|&c| c == ')').count();
+            if opens > closes {
+                candidate.extend(std::iter::repeat_n(')', opens - closes));
+            }
+            mccs_caps::parse_capabilities(&candidate).ok()
+        });
 
     if let Some(ref caps) = parsed {
-        let ver = caps
-            .mccs_version
-            .clone()
-            .unwrap_or_else(|| Version::new(2, 2));
+        let ver = caps.mccs_version.unwrap_or_else(|| Version::new(2, 2));
         let mut db = Database::from_version(&ver);
         db.apply_capabilities(caps);
         (parsed, db)
@@ -142,13 +158,18 @@ pub fn collect_probe_codes(
             set.insert(c);
         }
     } else if b.contains("PHILIPS") || m == "PHL" {
-        // Philips Evnia / Momentum: SmartImage (0xDC), SmartResponse, SmartContrast, LowBlue
-        for c in [0xE0u8, 0xE1, 0xE2, 0xE3, 0xE4, 0xE6, 0xEA, 0xEB, 0xEC, 0xED] {
+        // Philips Evnia / Momentum: SmartImage (0xDC), SmartResponse, SmartContrast, LowBlue, Scaling (0x86)
+        for c in [0x72u8, 0x86, 0x87, 0x8A, 0x8D, 0xDC, 0xE0, 0xE1, 0xE2, 0xE3, 0xE4, 0xE6, 0xEA, 0xEB, 0xEC, 0xED, 0xF0] {
             set.insert(c);
         }
     } else if b.contains("KTC") || m == "KTC" {
-        // KTC: Picture/Gaming Mode (0xDC), Black Equalizer, Overdrive, Low Blue Light, MPRT
-        for c in [0xE0u8, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE8, 0xEA, 0xEB, 0xEC] {
+        // KTC: Picture/Gaming Mode (0xDC), Black Equalizer, Overdrive, Low Blue Light, MPRT, Scaling (0x86)
+        for c in [0x72u8, 0x86, 0x87, 0x8A, 0x8D, 0xDC, 0xE0, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE8, 0xEA, 0xEB, 0xEC, 0xEE, 0xF0] {
+            set.insert(c);
+        }
+    } else if b.contains("LENOVO") || m == "LEN" || b.contains("THINKVISION") || b.contains("LEGION") {
+        // Lenovo ThinkVision / Legion Gaming: Picture Mode (0xDC), Overdrive, Low Blue Light, Dark Boost, Scaling (0x86)
+        for c in [0x72u8, 0x86, 0x87, 0x8A, 0x8D, 0xDC, 0xE0, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xEA, 0xED, 0xF0] {
             set.insert(c);
         }
     } else if b.contains("SAMSUNG")
@@ -167,8 +188,6 @@ pub fn collect_probe_codes(
         || m == "ACR"
         || b.contains("VIEWSONIC")
         || m == "VSC"
-        || b.contains("LENOVO")
-        || m == "LEN"
         || b.contains("HP")
         || matches!(m.as_str(), "HWP" | "HPQ")
     {
@@ -197,8 +216,9 @@ fn friendly_category_and_names(code: u8, brand: &str) -> Option<(&'static str, &
     let b = brand.to_uppercase();
     let is_asus = b.contains("ASUS");
     let is_aoc = b.contains("AOC");
-    let is_philips = b.contains("PHILIPS");
+    let is_philips = b.contains("PHILIPS") || b.contains("EVNIA");
     let is_ktc = b.contains("KTC");
+    let is_lenovo = b.contains("LENOVO") || b.contains("THINKVISION") || b.contains("LEGION");
 
     Some(match code {
         // Immagine
@@ -239,6 +259,8 @@ fn friendly_category_and_names(code: u8, brand: &str) -> Option<(&'static str, &
                 ("gaming", "Philips SmartImage", "Philips SmartImage")
             } else if is_ktc {
                 ("gaming", "KTC Modalità Immagine/Gaming", "KTC Picture Mode")
+            } else if is_lenovo {
+                ("gaming", "Lenovo Modalità Immagine", "Lenovo Picture Mode")
             } else {
                 ("gaming", "Modalità Display / Applicazione", "Display Mode")
             }
@@ -267,6 +289,7 @@ fn friendly_category_and_names(code: u8, brand: &str) -> Option<(&'static str, &
                     0xF7 => ("system", "ASUS Screen Move OLED", "ASUS OLED Screen Move"),
                     0xFA => ("gaming", "ASUS Posizione GamePlus D-Pad", "ASUS GamePlus D-Pad"),
                     0xFB => ("gaming", "ASUS GamePlus Stili Extra", "ASUS GamePlus Extra Styles"),
+                    0xFD => ("gaming", "ASUS Freq. Agg. Variabile (VRR)", "ASUS Variable Refresh Rate (VRR)"),
                     _ => return None,
                 }
             } else if is_aoc {
@@ -282,16 +305,41 @@ fn friendly_category_and_names(code: u8, brand: &str) -> Option<(&'static str, &
                 }
             } else if is_philips {
                 match code {
+                    0xE0 => ("gaming", "Philips SmartFrame / Gamma", "Philips SmartFrame"),
                     0xE1 => ("gaming", "Philips LowBlue Mode", "Philips LowBlue Mode"),
-                    0xE2 => ("gaming", "Philips SmartResponse", "Philips SmartResponse"),
-                    0xE3 => ("gaming", "Philips SmartContrast", "Philips SmartContrast"),
+                    0xE2 => ("gaming", "Philips SmartResponse (Overdrive)", "Philips SmartResponse"),
+                    0xE3 => ("image", "Philips SmartContrast", "Philips SmartContrast"),
+                    0xE4 => ("gaming", "Philips Smart MBR / Stark ShadowBoost", "Philips ShadowBoost"),
+                    0xE6 => ("gaming", "Philips Controllo Ombre", "Philips Shadow Control"),
+                    0xEA => ("color", "Philips Spazio Colore (Gamut)", "Philips Color Space"),
+                    0xED => ("image", "Philips Contrasto Dinamico", "Philips Dynamic Contrast"),
+                    0xF0 => ("gaming", "Philips Adaptive-Sync / VRR", "Philips Adaptive-Sync"),
                     _ => return None,
                 }
             } else if is_ktc {
                 match code {
+                    0xE0 => ("gaming", "KTC Modalità Gioco", "KTC Game Mode"),
                     0xE1 => ("gaming", "KTC Low Blue Light", "KTC Low Blue Light"),
                     0xE2 => ("gaming", "KTC Overdrive / Risposta", "KTC Overdrive"),
+                    0xE3 => ("gaming", "KTC Mirino / Game Assist", "KTC Game Assist"),
                     0xE4 => ("gaming", "KTC Black Equalizer", "KTC Black Equalizer"),
+                    0xE5 => ("gaming", "KTC Controllo Ombre", "KTC Shadow Control"),
+                    0xEA => ("color", "KTC Spazio Colore", "KTC Color Space"),
+                    0xEE => ("gaming", "KTC MPRT (Motion Blur)", "KTC MPRT"),
+                    0xF0 => ("gaming", "KTC FreeSync / Adaptive-Sync", "KTC Adaptive-Sync"),
+                    _ => return None,
+                }
+            } else if is_lenovo {
+                match code {
+                    0xE0 => ("gaming", "Lenovo Overdrive (Tempo di Risposta)", "Lenovo Overdrive"),
+                    0xE1 => ("gaming", "Lenovo Natural Low Blue Light", "Lenovo Low Blue Light"),
+                    0xE2 => ("gaming", "Lenovo Livello Overdrive", "Lenovo Overdrive Level"),
+                    0xE3 => ("gaming", "Lenovo Modalità Gioco (Legion)", "Lenovo Game Mode"),
+                    0xE4 => ("gaming", "Lenovo Dark Boost (Ombre)", "Lenovo Dark Boost"),
+                    0xE6 => ("gaming", "Lenovo Contrasto Dinamico", "Lenovo Dynamic Contrast"),
+                    0xEA => ("color", "Lenovo Profilo Colore (sRGB/DCI-P3)", "Lenovo Color Space"),
+                    0xED => ("image", "Lenovo DCR (Contrasto Dinamico)", "Lenovo DCR"),
+                    0xF0 => ("gaming", "Lenovo FreeSync / Adaptive-Sync", "Lenovo Adaptive-Sync"),
                     _ => return None,
                 }
             } else {
@@ -349,6 +397,22 @@ fn default_options_for_code(code: u8, brand: &str) -> Vec<VcpValueOption> {
             VcpValueOption { value: 18, label: "HDMI 2".to_string() },
             VcpValueOption { value: 27, label: "USB-C".to_string() },
         ],
+        0x86 => {
+            if b.contains("ASUS") {
+                vec![
+                    VcpValueOption { value: 2, label: "Pieno (21:9)".to_string() },
+                    VcpValueOption { value: 16, label: "16:9 (27\")".to_string() },
+                    VcpValueOption { value: 40, label: "16:9 (24.5\")".to_string() },
+                    VcpValueOption { value: 11, label: "Quadrato (Equiv.)".to_string() },
+                ]
+            } else {
+                vec![
+                    VcpValueOption { value: 2, label: "Pieno (Full)".to_string() },
+                    VcpValueOption { value: 3, label: "Aspect (Proporzioni)".to_string() },
+                    VcpValueOption { value: 1, label: "1:1 (Originale)".to_string() },
+                ]
+            }
+        }
         0x8D => vec![
             VcpValueOption { value: 1, label: "Muto (Mute)".to_string() },
             VcpValueOption { value: 2, label: "Audio Attivo".to_string() },
@@ -365,7 +429,6 @@ fn default_options_for_code(code: u8, brand: &str) -> Vec<VcpValueOption> {
         0xDC => {
             if b.contains("ASUS") {
                 vec![
-                    VcpValueOption { value: 0, label: "Standard".to_string() },
                     VcpValueOption { value: 1, label: "RTS/RPG".to_string() },
                     VcpValueOption { value: 2, label: "FPS".to_string() },
                     VcpValueOption { value: 3, label: "Cinema".to_string() },
@@ -386,13 +449,36 @@ fn default_options_for_code(code: u8, brand: &str) -> Vec<VcpValueOption> {
                     VcpValueOption { value: 0x0F, label: "Sport".to_string() },
                     VcpValueOption { value: 0x10, label: "Lettura".to_string() },
                 ]
-            } else if b.contains("PHILIPS") {
+            } else if b.contains("PHILIPS") || b.contains("EVNIA") {
                 vec![
                     VcpValueOption { value: 0, label: "Standard".to_string() },
                     VcpValueOption { value: 1, label: "Office".to_string() },
                     VcpValueOption { value: 2, label: "Photo".to_string() },
                     VcpValueOption { value: 3, label: "Movie".to_string() },
-                    VcpValueOption { value: 5, label: "Game".to_string() },
+                    VcpValueOption { value: 5, label: "FPS / Game".to_string() },
+                    VcpValueOption { value: 6, label: "Racing".to_string() },
+                    VcpValueOption { value: 7, label: "RTS".to_string() },
+                ]
+            } else if b.contains("KTC") {
+                vec![
+                    VcpValueOption { value: 0, label: "Standard".to_string() },
+                    VcpValueOption { value: 1, label: "User".to_string() },
+                    VcpValueOption { value: 2, label: "Movie".to_string() },
+                    VcpValueOption { value: 3, label: "Photo".to_string() },
+                    VcpValueOption { value: 4, label: "RTS".to_string() },
+                    VcpValueOption { value: 5, label: "FPS1".to_string() },
+                    VcpValueOption { value: 6, label: "FPS2".to_string() },
+                    VcpValueOption { value: 7, label: "sRGB".to_string() },
+                ]
+            } else if b.contains("LENOVO") || b.contains("THINKVISION") || b.contains("LEGION") {
+                vec![
+                    VcpValueOption { value: 0, label: "Standard".to_string() },
+                    VcpValueOption { value: 1, label: "sRGB".to_string() },
+                    VcpValueOption { value: 2, label: "DCI-P3".to_string() },
+                    VcpValueOption { value: 3, label: "FPS".to_string() },
+                    VcpValueOption { value: 4, label: "Racing".to_string() },
+                    VcpValueOption { value: 5, label: "RTS".to_string() },
+                    VcpValueOption { value: 6, label: "Movie".to_string() },
                 ]
             } else {
                 vec![

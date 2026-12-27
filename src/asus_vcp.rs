@@ -80,7 +80,7 @@ impl GameVisualMode {
     }
 
     pub fn from_vcp_value(val: u32) -> Self {
-        match val {
+        match val & 0xFF {
             1 => Self::RtsRpg,
             2 => Self::Fps,
             3 => Self::Cinema,
@@ -132,15 +132,15 @@ impl GameVisualMode {
     #[allow(dead_code)]
     pub fn title_it(self) -> &'static str {
         match self {
-            Self::RtsRpg => "ModalitÃ  RTS/RPG",
-            Self::Fps => "ModalitÃ  FPS",
-            Self::Cinema => "ModalitÃ  Cinema",
-            Self::Scenery => "ModalitÃ  Scenario",
-            Self::Racing => "ModalitÃ  gara",
-            Self::Srgb => "ModalitÃ  sRGB",
-            Self::Moba => "ModalitÃ  MOBA",
-            Self::User => "ModalitÃ  Utente",
-            Self::Hdr => "ModalitÃ  HDR",
+            Self::RtsRpg => "Modalità RTS/RPG",
+            Self::Fps => "Modalità FPS",
+            Self::Cinema => "Modalità Cinema",
+            Self::Scenery => "Modalità Scenario",
+            Self::Racing => "Modalità Gara",
+            Self::Srgb => "Modalità sRGB",
+            Self::Moba => "Modalità MOBA",
+            Self::User => "Modalità Utente",
+            Self::Hdr => "Modalità HDR",
         }
     }
 
@@ -212,8 +212,10 @@ pub struct AsusMonitorState {
     pub vrr_vcp: u8,
     pub vrr_supported: bool,
 
-    pub aspect_control: u32, // 1=1:1, 2=Fill (1:1-Riempi), 3=Aspect, 5=Full
+    pub aspect_control: u32, // 1=1:1, 2=Fill (21:9/Full), 3=Aspect (16:9), 4=27" Sim, 5=24.5" Sim / Full
     pub aspect_control_supported: bool,
+    #[serde(default)]
+    pub aspect_control_options: Vec<crate::monitor_profiles::VcpValueOption>,
 
     // Colore (Right column in DisplayWidget Center)
     pub color_space: u32, // 0=Wide Gamut, 1=sRGB, 2=DCI-P3
@@ -281,6 +283,7 @@ impl Default for AsusMonitorState {
             vrr_supported: false,
             aspect_control: 2,
             aspect_control_supported: false,
+            aspect_control_options: Vec::new(),
             color_space: 0,
             color_space_supported: false,
             crosshair_style: 0,
@@ -297,6 +300,9 @@ impl Default for AsusMonitorState {
 impl AsusMonitorState {
     /// Converts UI crosshair index (`0..=6`) to the monitor's VCP value (e.g. `0x00`, `0x07..=0x0C`).
     pub fn crosshair_ui_to_vcp(&self, ui_idx: u32) -> u32 {
+        if ui_idx == 0 {
+            return 0x00;
+        }
         self.crosshair_vcp_values
             .get(ui_idx as usize)
             .copied()
@@ -367,14 +373,17 @@ pub fn resolve_asus_state(
             && (m_up.contains("VG")
                 || m_up.contains("PG")
                 || m_up.contains("XG")
-                || m_up.contains("PA")
+                || m_up.contains("PROART")
                 || m_up.contains("TUF")
                 || m_up.contains("ROG")
-                || m_up.contains("PROART")
                 || caps_low.contains("model(vg")
                 || caps_low.contains("model(pg")
                 || caps_low.contains("model(xg")
                 || caps_low.contains("model(pa")));
+
+    if !state.is_asus {
+        return state;
+    }
 
     state.is_oled_panel = m_up.contains("OLED")
         || caps_low.contains("type(oled)")
@@ -433,9 +442,11 @@ pub fn resolve_asus_state(
     }
 
     if let Some((_, cur, max, _)) = find(vcp::ELMB) {
-        state.elmb_supported = true;
-        state.elmb = *cur;
-        state.elmb_max = (*max).max(1);
+        if !(*cur == 254 && *max == 254) {
+            state.elmb_supported = true;
+            state.elmb = *cur;
+            state.elmb_max = (*max).max(1);
+        }
     }
 
     if let Some((_, cur, max, _)) = find(vcp::OLED_ANTI_FLICKER) {
@@ -492,7 +503,7 @@ pub fn resolve_asus_state(
         }
     }
 
-    // Prefer CAPS-declared 0xE5 Shadow Boost (0..4), fallback to 0xE2 (0..3)
+    // Prefer CAPS-declared 0xE5 Shadow Boost (0..4; 0..3 on VG34VQ3B), fallback to 0xE2 (0..3)
     if let Some((_, cur, max, enums)) = find(vcp::SHADOW_BOOST) {
         state.shadow_boost_supported = true;
         state.shadow_boost_vcp = vcp::SHADOW_BOOST;
@@ -521,15 +532,73 @@ pub fn resolve_asus_state(
         state.frame_rate_boost = *cur > 0 && state.dual_mode_supported;
     }
 
-    if let Some((_, cur, _, _)) = find(vcp::VRR_ENABLE) {
+    let is_vg34vq3b = m_up.contains("VG34VQ3B") || caps_low.contains("model(vg34vq3b)");
+
+    if is_vg34vq3b {
+        // Verified live: Dynamic Shadow Boost on VG34VQ3B is simply Shadow Boost level 3 (0xE5 = 3).
+        state.dynamic_shadow_boost_supported = false;
+        if let Some((_, cur, _, _)) = find(0xFD) {
+            state.vrr_supported = true;
+            state.vrr_vcp = 0xFD;
+            state.vrr_enabled = (*cur & 0xFF) > 0;
+        }
+    } else if let Some((_, cur, _, _)) = find(vcp::VRR_ENABLE) {
         state.vrr_supported = true;
         state.vrr_vcp = vcp::VRR_ENABLE;
-        state.vrr_enabled = *cur > 0;
+        state.vrr_enabled = (*cur & 0xFF) > 0;
     }
 
-    if let Some((_, cur, _, _)) = find(vcp::ASPECT_CONTROL) {
+    if let Some((_, cur, _, enums)) = find(vcp::ASPECT_CONTROL) {
         state.aspect_control_supported = true;
         state.aspect_control = *cur;
+        let is_ultrawide = m_up.contains("34")
+            || m_up.contains("38")
+            || m_up.contains("49")
+            || caps_raw.to_uppercase().contains("VG34")
+            || caps_raw.to_uppercase().contains("PG34");
+        let label_for_val = |v: u32| -> String {
+            if is_ultrawide {
+                match v {
+                    2 => "Pieno (21:9)".to_string(),
+                    16 => "16:9 (27\")".to_string(),
+                    40 => "16:9 (24.5\")".to_string(),
+                    11 => "Quadrato (Equiv.)".to_string(),
+                    1 => "1:1 / Quadrato".to_string(),
+                    3 => "16:9 (Aspect)".to_string(),
+                    4 => "16:9 (27\" Sim.)".to_string(),
+                    5 => "16:9 (24.5\" Sim.)".to_string(),
+                    6 => "Quadrato (1:1)".to_string(),
+                    other => format!("Formato {}", other),
+                }
+            } else {
+                match v {
+                    1 => "1:1".to_string(),
+                    2 => "Pieno (Full)".to_string(),
+                    3 => "Aspect (4:3 / 16:9)".to_string(),
+                    4 => "27\" Sim.".to_string(),
+                    5 => "24.5\" Sim.".to_string(),
+                    other => format!("Formato {}", other),
+                }
+            }
+        };
+        if !enums.is_empty() {
+            state.aspect_control_options = enums
+                .iter()
+                .map(|&v| crate::monitor_profiles::VcpValueOption {
+                    value: v as u32,
+                    label: label_for_val(v as u32),
+                })
+                .collect();
+        } else {
+            let defaults: &[u32] = if is_ultrawide { &[2, 16, 40, 11] } else { &[2, 3, 1] };
+            state.aspect_control_options = defaults
+                .iter()
+                .map(|&v| crate::monitor_profiles::VcpValueOption {
+                    value: v,
+                    label: label_for_val(v),
+                })
+                .collect();
+        }
     }
 
     if let Some((_, cur, _, _)) = find(vcp::COLOR_SPACE) {
@@ -690,19 +759,28 @@ impl Default for DwcConfig {
 impl DwcConfig {
     pub fn config_path() -> std::path::PathBuf {
         let base = std::env::var_os("APPDATA")
+            .or_else(|| std::env::var_os("LOCALAPPDATA"))
             .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| std::path::PathBuf::from("."));
+            .unwrap_or_else(std::env::temp_dir);
         base.join("MonitorManager").join("dwc_config.json")
     }
 
     pub fn load() -> Self {
+        const MAX_CFG_BYTES: u64 = 4 * 1024 * 1024;
         let path = Self::config_path();
+        if let Ok(meta) = std::fs::metadata(&path) {
+            if meta.len() > MAX_CFG_BYTES {
+                return Self::default();
+            }
+        }
         if let Ok(raw) = std::fs::read_to_string(&path) {
             if let Ok(mut cfg) = serde_json::from_str::<Self>(&raw) {
                 if cfg.hotkeys.is_empty() {
                     cfg.hotkeys = crate::automation::default_hotkeys();
                 }
                 cfg.preferred_crosshair_style = cfg.preferred_crosshair_style.clamp(1, 6);
+                cfg.ai_night_start_hour = cfg.ai_night_start_hour.min(23);
+                cfg.ai_night_end_hour = cfg.ai_night_end_hour.min(23);
                 return cfg;
             }
         }
@@ -719,12 +797,30 @@ impl DwcConfig {
     }
 
     pub fn save(&self) {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static DWC_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
         let path = Self::config_path();
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(&path, json);
+            let seq = DWC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let tmp = path.with_file_name(format!("dwc_config.{}.{}.tmp", std::process::id(), seq));
+            if let Ok(mut f) = std::fs::File::create(&tmp) {
+                if f.write_all(json.as_bytes()).is_ok() {
+                    let _ = f.sync_all();
+                    drop(f);
+                    for _ in 0..4 {
+                        if std::fs::rename(&tmp, &path).is_ok() {
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(15));
+                    }
+                }
+            }
+            let _ = std::fs::remove_file(&tmp);
         }
     }
 }

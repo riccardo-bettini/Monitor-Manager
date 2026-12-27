@@ -48,7 +48,7 @@ impl Default for CapabilitiesCache {
 }
 
 /// Genera una chiave stabile per il monitor basata su brand, modello e seriale EDID
-/// (con fallback sul nome se il seriale non Ã¨ disponibile).
+/// (con fallback sul nome se il seriale non è disponibile).
 pub fn monitor_cache_key(info: &MonitorInfo) -> String {
     let brand = info.brand.trim().to_uppercase();
     let model = info.model_code.trim().to_uppercase();
@@ -142,8 +142,9 @@ impl CachedMonitorCapabilities {
 impl CapabilitiesCache {
     pub fn cache_path() -> PathBuf {
         let base = env::var("APPDATA")
+            .or_else(|_| env::var("LOCALAPPDATA"))
             .map(PathBuf::from)
-            .unwrap_or_else(|_| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            .unwrap_or_else(|_| env::temp_dir());
         let dir = base.join("MonitorManager");
         let _ = fs::create_dir_all(&dir);
         dir.join("capabilities_cache.json")
@@ -155,6 +156,12 @@ impl CapabilitiesCache {
     }
 
     pub fn load_from_path(path: &Path) -> Self {
+        const MAX_CACHE_BYTES: u64 = 4 * 1024 * 1024;
+        if let Ok(meta) = fs::metadata(path) {
+            if meta.len() > MAX_CACHE_BYTES {
+                return Self::default();
+            }
+        }
         if let Ok(content) = fs::read_to_string(path) {
             if let Ok(cache) = serde_json::from_str::<CapabilitiesCache>(&content) {
                 if cache.schema_version == CACHE_SCHEMA_VERSION {
@@ -171,17 +178,43 @@ impl CapabilitiesCache {
     }
 
     pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static CACHE_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }
         let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        let tmp_path = path.with_extension("json.tmp");
-        fs::write(&tmp_path, &json).map_err(|e| e.to_string())?;
-        if fs::rename(&tmp_path, path).is_err() {
-            fs::write(path, &json).map_err(|e| e.to_string())?;
-            let _ = fs::remove_file(&tmp_path);
+        let seq = CACHE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_name = format!(
+            "{}.{}.{}.tmp",
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("capabilities_cache.json"),
+            std::process::id(),
+            seq
+        );
+        let tmp_path = path.with_file_name(tmp_name);
+        {
+            let mut f = fs::File::create(&tmp_path).map_err(|e| e.to_string())?;
+            f.write_all(json.as_bytes()).map_err(|e| e.to_string())?;
+            let _ = f.sync_all();
         }
-        Ok(())
+        let mut last_err = None;
+        for _ in 0..4 {
+            match fs::rename(&tmp_path, path) {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    last_err = Some(e);
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+            }
+        }
+        let _ = fs::remove_file(&tmp_path);
+        Err(last_err
+            .map(|e| e.to_string())
+            .unwrap_or_else(|| "Impossibile salvare capabilities_cache.json".to_string()))
     }
 }
 
@@ -221,7 +254,7 @@ mod tests {
             os_info: DisplayOsInfo::default(),
             discovered_vcps: vec![DiscoveredVcp {
                 code: VCP_BRIGHTNESS,
-                name_it: "LuminositÃ ".to_string(),
+                name_it: "Luminosità".to_string(),
                 name_en: "Brightness".to_string(),
                 category: "image".to_string(),
                 is_continuous: true,

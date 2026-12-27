@@ -1,4 +1,4 @@
-import { UiMonitor, UiPendingFlags, UiVcpOption, UiDiscoveredVcp } from "types.slint";
+import { SpringTheme, UiMonitor, UiPendingFlags, UiVcpOption, UiDiscoveredVcp } from "types.slint";
 
 component DashCard inherits Rectangle {
     in property <bool> dimmed: false;
@@ -100,7 +100,7 @@ component DashChip inherits Rectangle {
     background: !enabled ? #1a1e26 : (active ? accent.with-alpha(0.22) : (ta.has-hover ? #2f3644 : #191d25));
     border-width: active ? (glow-style == "intense" ? 2px : 1.5px) : 1px;
     border-color: !enabled ? #272c38 : (active ? accent : (ta.has-hover ? accent.with-alpha(0.42) : #343a49));
-    animate background, border-color { duration: 120ms; }
+    animate background, border-color { duration: SpringTheme.animations-enabled ? 120ms : 0ms; }
 
     HorizontalLayout {
         padding-left: 8px;
@@ -271,12 +271,13 @@ export component DashArcGauge inherits Rectangle {
     callback adjusted(int);
 
     property <int> safe-span: Math.max(1, root.maximum - root.minimum);
-    property <float> ratio: Math.clamp((root.value - root.minimum) / root.safe-span, 0.0, 1.0);
+    property <bool> is-dragging: false;
+    property <int> drag-val: root.value;
+    property <int> display-val: Math.clamp(root.is-dragging ? root.drag-val : root.value, root.minimum, root.maximum);
+    property <float> ratio: Math.clamp((root.display-val - root.minimum) / root.safe-span, 0.0, 1.0);
     property <angle> start-ang: 140deg;
     property <angle> sweep-ang: Math.max(0.5, root.ratio * 260.0) * 1deg;
     property <angle> end-ang: start-ang + sweep-ang;
-
-    property <bool> is-dragging: false;
 
     function update-from-pointer(mx: length, my: length) {
         let dx = (mx - root.width / 2) / 1px;
@@ -287,9 +288,16 @@ export component DashArcGauge inherits Rectangle {
         let raw = Math.atan2(dy, dx);
         let a = raw < 0deg ? raw + 360deg : raw;
         let rel = a - 90deg < 0deg ? (a - 90deg + 360deg) : (a - 90deg);
-        let t = Math.clamp((rel - 50deg) / 260deg, 0.0, 1.0);
+        // Dead-zone inferiore (0..50° = lato sinistro 0%, 310..360° = lato destro 100%)
+        // impedisce il salto improvviso 0% <-> 100% trascinando sotto l'arco.
+        let t = (rel < 50deg)
+            ? (root.ratio > 0.75 ? 1.0 : 0.0)
+            : ((rel > 310deg)
+                ? (root.ratio < 0.25 ? 0.0 : 1.0)
+                : Math.clamp((rel - 50deg) / 260deg, 0.0, 1.0));
         let nv = Math.clamp(root.minimum + Math.round(t * root.safe-span), root.minimum, root.maximum);
-        if (nv != root.value) {
+        if (nv != root.display-val) {
+            root.drag-val = nv;
             root.adjusted(nv);
         }
     }
@@ -304,6 +312,7 @@ export component DashArcGauge inherits Rectangle {
 
         pointer-event(ev) => {
             if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                root.drag-val = root.value;
                 root.is-dragging = true;
                 root.update-from-pointer(self.mouse-x, self.mouse-y);
             } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
@@ -827,7 +836,7 @@ export component UnifiedDashboardView inherits VerticalLayout {
             alignment: start;
 
             // SLOT 1: Contrasto (circolare)
-            DashCard {
+            if !root.hide-unsupported || mon.contrast-sup : DashCard {
                 width: dash-grid.col-w;
                 height: 224px;
                 dimmed: !mon.contrast-sup;
@@ -853,7 +862,7 @@ export component UnifiedDashboardView inherits VerticalLayout {
                             value: root.current-contrast;
                             minimum: 0;
                             maximum: Math.max(1, mon.contrast-max);
-                            value-text: mon.contrast-sup ? "\{root.current-contrast}%" : "--";
+                            value-text: mon.contrast-sup ? "\{Math.round(root.current-contrast * 100 / Math.max(1, mon.contrast-max))}%" : "--";
                             label: mon.contrast-sup ? (is-en ? "Contrast" : "Contrasto") : (is-en ? "N/A" : "N/D");
                             accent: root.accent;
                             glow-style: root.glow-style;
@@ -1080,7 +1089,7 @@ export component UnifiedDashboardView inherits VerticalLayout {
                             value: root.current-saturation;
                             minimum: 0;
                             maximum: Math.max(1, mon.saturation-max);
-                            value-text: mon.saturation-sup ? "\{root.current-saturation}%" : "--";
+                            value-text: mon.saturation-sup ? "\{Math.round(root.current-saturation * 100 / Math.max(1, mon.saturation-max))}%" : "--";
                             label: mon.saturation-sup ? (is-en ? "Saturation" : "Saturazione") : (is-en ? "N/A" : "N/D");
                             accent: root.accent;
                             glow-style: root.glow-style;
@@ -1104,7 +1113,11 @@ export component UnifiedDashboardView inherits VerticalLayout {
                     (mon.input-options.length > 2 && mon.input-options[2].value == mon.input-source) ? 2 :
                     (mon.input-options.length > 3 && mon.input-options[3].value == mon.input-source) ? 3 :
                     (mon.input-options.length > 4 && mon.input-options[4].value == mon.input-source) ? 4 :
-                    (mon.input-options.length > 5 && mon.input-options[5].value == mon.input-source) ? 5 : 0;
+                    (mon.input-options.length > 5 && mon.input-options[5].value == mon.input-source) ? 5 :
+                    (mon.input-options.length > 6 && mon.input-options[6].value == mon.input-source) ? 6 :
+                    (mon.input-options.length > 7 && mon.input-options[7].value == mon.input-source) ? 7 :
+                    (mon.input-options.length > 8 && mon.input-options[8].value == mon.input-source) ? 8 :
+                    (mon.input-options.length > 9 && mon.input-options[9].value == mon.input-source) ? 9 : 0;
 
                 property <int> active-hz-idx:
                     (mon.available-hz.length > 0 && mon.available-hz[0] == mon.current-hz) ? 0 :
@@ -1112,7 +1125,11 @@ export component UnifiedDashboardView inherits VerticalLayout {
                     (mon.available-hz.length > 2 && mon.available-hz[2] == mon.current-hz) ? 2 :
                     (mon.available-hz.length > 3 && mon.available-hz[3] == mon.current-hz) ? 3 :
                     (mon.available-hz.length > 4 && mon.available-hz[4] == mon.current-hz) ? 4 :
-                    (mon.available-hz.length > 5 && mon.available-hz[5] == mon.current-hz) ? 5 : 0;
+                    (mon.available-hz.length > 5 && mon.available-hz[5] == mon.current-hz) ? 5 :
+                    (mon.available-hz.length > 6 && mon.available-hz[6] == mon.current-hz) ? 6 :
+                    (mon.available-hz.length > 7 && mon.available-hz[7] == mon.current-hz) ? 7 :
+                    (mon.available-hz.length > 8 && mon.available-hz[8] == mon.current-hz) ? 8 :
+                    (mon.available-hz.length > 9 && mon.available-hz[9] == mon.current-hz) ? 9 : 0;
 
                 property <int> active-dpi-idx:
                     (mon.available-dpi-scales.length > 0 && mon.available-dpi-scales[0] == mon.dpi-scale-pct) ? 0 :
@@ -1120,11 +1137,9 @@ export component UnifiedDashboardView inherits VerticalLayout {
                     (mon.available-dpi-scales.length > 2 && mon.available-dpi-scales[2] == mon.dpi-scale-pct) ? 2 :
                     (mon.available-dpi-scales.length > 3 && mon.available-dpi-scales[3] == mon.dpi-scale-pct) ? 3 :
                     (mon.available-dpi-scales.length > 4 && mon.available-dpi-scales[4] == mon.dpi-scale-pct) ? 4 :
-                    (mon.available-dpi-scales.length > 5 && mon.available-dpi-scales[5] == mon.dpi-scale-pct) ? 5 : 0;
-
-                property <int> active-ori-idx:
-                    mon.orientation-deg == 90 ? 1 :
-                    (mon.orientation-deg == 180 ? 2 : (mon.orientation-deg == 270 ? 3 : 0));
+                    (mon.available-dpi-scales.length > 5 && mon.available-dpi-scales[5] == mon.dpi-scale-pct) ? 5 :
+                    (mon.available-dpi-scales.length > 6 && mon.available-dpi-scales[6] == mon.dpi-scale-pct) ? 6 :
+                    (mon.available-dpi-scales.length > 7 && mon.available-dpi-scales[7] == mon.dpi-scale-pct) ? 7 : 0;
 
                 VerticalLayout {
                     padding: 16px;
@@ -1263,8 +1278,66 @@ export component UnifiedDashboardView inherits VerticalLayout {
                             vertical-alignment: center;
                         }
                     }
+                }
+            }
+        }
 
-                    // Riga 4: Orientamento
+        // --------------------------------------------------------------------
+        // RIGA 3: Formato & Orientamento (Box Doppio)
+        // --------------------------------------------------------------------
+        HorizontalLayout {
+            spacing: 14px;
+            alignment: start;
+
+            DashCard {
+                width: dash-grid.col2-w;
+                height: mon.aspect-control-sup && mon.aspect-control-options.length > 0 ? 148px : 104px;
+
+                property <int> active-ori-idx:
+                    mon.orientation-deg == 90 ? 1 :
+                    (mon.orientation-deg == 180 ? 2 : (mon.orientation-deg == 270 ? 3 : 0));
+
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    alignment: space-between;
+
+                    Text {
+                        text: is-en ? "Aspect & Orientation" : "Formato & Orientamento";
+                        color: #ffffff;
+                        font-size: 15px;
+                        font-weight: 700;
+                    }
+
+                    // Rapporto Schermo (Aspect Control / 21:9, 16:9 27", 16:9 24.5", Quadrato)
+                    if mon.aspect-control-sup && mon.aspect-control-options.length > 0 : HorizontalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: is-en ? "Aspect Ratio" : "Rapporto Schermo";
+                            color: #9da5b4;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            width: 112px;
+                            vertical-alignment: center;
+                        }
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 6px;
+                            for opt in mon.aspect-control-options : DashChip {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                height: 30px;
+                                font-sz: 11px;
+                                text: opt.label;
+                                active: mon.aspect-control == opt.value;
+                                accent: root.accent;
+                                glow-style: root.glow-style;
+                                clicked => { root.set-vcp(mon.id, 134, opt.value); }
+                            }
+                        }
+                    }
+
+                    // Orientamento
                     HorizontalLayout {
                         spacing: 12px;
                         Text {

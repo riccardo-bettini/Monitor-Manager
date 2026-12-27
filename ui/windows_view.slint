@@ -1,4 +1,4 @@
-import { UiMonitor, UiDisplayMode } from "types.slint";
+import { SpringTheme, UiMonitor, UiDisplayMode } from "types.slint";
 
 component WinCard inherits Rectangle {
     background: #21252e;
@@ -100,12 +100,12 @@ component WinToggle inherits Rectangle {
         x: checked ? 25px : 3px;
         border-radius: 11px;
         background: #ffffff;
-        animate x { duration: 150ms; }
+        animate x { duration: SpringTheme.animations-enabled ? 150ms : 0ms; }
     }
 
     TouchArea {
         enabled: root.enabled;
-        mouse-cursor: pointer;
+        mouse-cursor: root.enabled ? pointer : default;
         clicked => { root.toggled(!root.checked); }
     }
 }
@@ -143,7 +143,7 @@ component WinSlider inherits Rectangle {
         Rectangle {
             height: 26px;
             Rectangle { x: 0; y: 9px; width: parent.width; height: 8px; border-radius: 4px; background: #2f3543; }
-            Rectangle { x: 0; y: 9px; width: Math.max(8px, parent.width * (clamped / safe-max)); height: 8px; border-radius: 4px; background: accent; }
+            Rectangle { x: 0; y: 9px; width: clamped > 0 ? Math.max(8px, parent.width * (clamped / safe-max)) : 0px; height: 8px; border-radius: 4px; background: accent; }
             Rectangle {
                 x: (parent.width - 20px) * (clamped / safe-max);
                 y: 3px; width: 20px; height: 20px; border-radius: 10px;
@@ -151,7 +151,7 @@ component WinSlider inherits Rectangle {
             }
             ta := TouchArea {
                 enabled: root.enabled;
-                mouse-cursor: pointer;
+                mouse-cursor: root.enabled ? pointer : default;
                 function apply-x(px: length) {
                     let ratio = Math.max(0.0, Math.min(1.0, (px - 10px) / Math.max(1px, parent.width - 20px)));
                     let v = Math.round(ratio * safe-max);
@@ -294,55 +294,21 @@ export component WindowsSettingsView inherits Rectangle {
                     padding: is-compact ? 16px : 22px;
                     spacing: 14px;
 
-                    HorizontalLayout {
-                        alignment: space-between;
-                        spacing: 12px;
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 3px;
-                            Text {
-                                text: is-it ? "Proiezione Schermi Windows" : "Windows Display Projection";
-                                color: #ffffff;
-                                font-size: 17px;
-                                font-weight: 700;
-                            }
-                            Text {
-                                text: is-it
-                                    ? "Scegli come Windows gestisce gli schermi collegati (Win+P)."
-                                    : "Choose how Windows projects across connected displays (Win+P).";
-                                color: #9aa3b5;
-                                font-size: 13px;
-                                wrap: word-wrap;
-                            }
+                    VerticalLayout {
+                        spacing: 3px;
+                        Text {
+                            text: is-it ? "Proiezione Schermi Windows" : "Windows Display Projection";
+                            color: #ffffff;
+                            font-size: 16.5px;
+                            font-weight: 700;
                         }
-                        Rectangle {
-                            height: 32px;
-                            y: (parent.height - self.height) / 2;
-                            border-radius: 8px;
-                            background: topo-det-ta.has-hover ? #2a303e : #191d25;
-                            border-width: 1px;
-                            border-color: topo-det-ta.has-hover ? root.accent : #343a49;
-                            HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 12px;
-                                spacing: 7px;
-                                alignment: center;
-                                WinRefreshGlyph {
-                                    y: (parent.height - self.height) / 2;
-                                    icon-color: topo-det-ta.has-hover ? root.accent : #dce1ec;
-                                }
-                                Text {
-                                    text: is-it ? "Rileva" : "Detect";
-                                    color: #dce1ec;
-                                    font-size: 12.5px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
-                            topo-det-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.refresh-monitors(); }
-                            }
+                        Text {
+                            text: is-it
+                                ? "Scegli come Windows gestisce gli schermi collegati (Win+P)."
+                                : "Choose how Windows projects across connected displays (Win+P).";
+                            color: #9aa3b5;
+                            font-size: 12.5px;
+                            wrap: word-wrap;
                         }
                     }
 
@@ -712,7 +678,7 @@ export component WindowsSettingsView inherits Rectangle {
                             }
                             Rectangle {
                                 width: 56px;
-                                height: 32px;
+                                height: 36px;
                                 Text {
                                     text: (root.night-care-start-hour < 10 ? "0" : "") + root.night-care-start-hour + ":00";
                                     color: #ffffff;
@@ -763,7 +729,7 @@ export component WindowsSettingsView inherits Rectangle {
                             }
                             Rectangle {
                                 width: 56px;
-                                height: 32px;
+                                height: 36px;
                                 Text {
                                     text: (root.night-care-end-hour < 10 ? "0" : "") + root.night-care-end-hour + ":00";
                                     color: #ffffff;

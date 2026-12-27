@@ -4,7 +4,7 @@
 use std::ffi::c_void;
 use std::time::Instant;
 use windows_sys::Win32::Foundation::{FILETIME, HMODULE};
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
 
 #[link(name = "kernel32")]
 extern "system" {
@@ -29,7 +29,7 @@ pub struct TelemetrySnapshot {
     pub ram_pct: u32,
 }
 
-#[repr(C)]
+#[repr(C, packed(1))]
 struct DwmTimingInfo {
     cb_size: u32,
     rate_refresh_num: u32,
@@ -112,51 +112,128 @@ struct NvmlApi {
 
 unsafe impl Send for NvmlApi {}
 
+struct NvmlLoadGuard {
+    module: HMODULE,
+    shutdown: Option<NvmlShutdownFn>,
+    initialized: bool,
+}
+
+impl Drop for NvmlLoadGuard {
+    fn drop(&mut self) {
+        unsafe {
+            if self.initialized {
+                if let Some(sd) = self.shutdown {
+                    let _ = sd();
+                }
+            }
+            if !self.module.is_null() {
+                FreeLibrary(self.module);
+            }
+        }
+    }
+}
+
+unsafe fn load_nvml_trusted() -> HMODULE {
+    use windows_sys::Win32::System::LibraryLoader::{
+        LoadLibraryExW, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    };
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+
+    // 1. Carica nvml.dll esclusivamente da System32 (previene DLL search-order hijacking CWE-427)
+    let name: Vec<u16> = "nvml.dll\0".encode_utf16().collect();
+    let module = LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if !module.is_null() {
+        return module;
+    }
+
+    // 2. Percorso esplicito tramite GetSystemDirectoryW (funziona anche su Windows non su C:\)
+    let mut sys_buf = [0u16; 260];
+    let len = GetSystemDirectoryW(sys_buf.as_mut_ptr(), sys_buf.len() as u32) as usize;
+    if len > 0 && len < sys_buf.len() {
+        let sys_dir = String::from_utf16_lossy(&sys_buf[..len]);
+        let full: Vec<u16> = format!("{}\\nvml.dll\0", sys_dir).encode_utf16().collect();
+        let m = LoadLibraryExW(full.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if !m.is_null() {
+            return m;
+        }
+    }
+
+    // 3. Fallback cartella NVIDIA NVSMI in ProgramFiles
+    if let Ok(pf) = std::env::var("ProgramFiles") {
+        let nvsmi: Vec<u16> = format!("{}\\NVIDIA Corporation\\NVSMI\\nvml.dll\0", pf)
+            .encode_utf16()
+            .collect();
+        let m = LoadLibraryExW(
+            nvsmi.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+        );
+        if !m.is_null() {
+            return m;
+        }
+    }
+
+    std::ptr::null_mut()
+}
+
 impl NvmlApi {
     fn try_load() -> Option<Self> {
         unsafe {
-            let name: Vec<u16> = "nvml.dll\0".encode_utf16().collect();
-            let mut module = LoadLibraryW(name.as_ptr());
-            if module.is_null() {
-                // Fallback standard NVIDIA System32 / NVSMI path
-                let fallback: Vec<u16> =
-                    "C:\\Windows\\System32\\nvml.dll\0".encode_utf16().collect();
-                module = LoadLibraryW(fallback.as_ptr());
-            }
+            let module = load_nvml_trusted();
             if module.is_null() {
                 return None;
             }
 
-            let init_fn: NvmlInitFn = std::mem::transmute(GetProcAddress(module, b"nvmlInit_v2\0".as_ptr())?);
+            let mut guard = NvmlLoadGuard {
+                module,
+                shutdown: None,
+                initialized: false,
+            };
+
+            let init_fn: NvmlInitFn =
+                std::mem::transmute(GetProcAddress(guard.module, c"nvmlInit_v2".as_ptr() as *const u8)?);
             if init_fn() != 0 {
-                FreeLibrary(module);
                 return None;
             }
+            guard.initialized = true;
 
-            let shutdown: Option<NvmlShutdownFn> = GetProcAddress(module, b"nvmlShutdown\0".as_ptr())
+            guard.shutdown = GetProcAddress(guard.module, c"nvmlShutdown".as_ptr() as *const u8)
                 .map(|f| std::mem::transmute(f));
-            let get_handle: NvmlGetHandleFn =
-                std::mem::transmute(GetProcAddress(module, b"nvmlDeviceGetHandleByIndex_v2\0".as_ptr())?);
+            let get_handle: NvmlGetHandleFn = std::mem::transmute(GetProcAddress(
+                guard.module,
+                c"nvmlDeviceGetHandleByIndex_v2".as_ptr() as *const u8,
+            )?);
             let mut device: *mut c_void = std::ptr::null_mut();
             if get_handle(0, &mut device) != 0 || device.is_null() {
-                if let Some(sd) = shutdown {
-                    let _ = sd();
-                }
-                FreeLibrary(module);
                 return None;
             }
 
-            let get_util = GetProcAddress(module, b"nvmlDeviceGetUtilizationRates\0".as_ptr())
-                .map(|f| std::mem::transmute(f));
-            let get_temp = GetProcAddress(module, b"nvmlDeviceGetTemperature\0".as_ptr())
-                .map(|f| std::mem::transmute(f));
-            let get_mem = GetProcAddress(module, b"nvmlDeviceGetMemoryInfo\0".as_ptr())
-                .map(|f| std::mem::transmute(f));
+            let get_util = GetProcAddress(
+                guard.module,
+                c"nvmlDeviceGetUtilizationRates".as_ptr() as *const u8,
+            )
+            .map(|f| std::mem::transmute(f));
+            let get_temp = GetProcAddress(
+                guard.module,
+                c"nvmlDeviceGetTemperature".as_ptr() as *const u8,
+            )
+            .map(|f| std::mem::transmute(f));
+            let get_mem = GetProcAddress(
+                guard.module,
+                c"nvmlDeviceGetMemoryInfo".as_ptr() as *const u8,
+            )
+            .map(|f| std::mem::transmute(f));
+
+            let loaded_module = guard.module;
+            let loaded_shutdown = guard.shutdown;
+            // Disarma il guard: ownership trasferito a Self
+            guard.module = std::ptr::null_mut();
+            guard.initialized = false;
 
             Some(Self {
-                module,
+                module: loaded_module,
                 device,
-                shutdown,
+                shutdown: loaded_shutdown,
                 get_util,
                 get_temp,
                 get_mem,

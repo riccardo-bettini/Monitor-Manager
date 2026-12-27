@@ -43,7 +43,7 @@ pub struct AocMonitorState {
     pub serial_number: String,
     pub model_desc: String,
 
-    // ModalitÃ  Gioco: 0=Off, 1=FPS, 2=RTS, 3=Corsa, 4=G1, 5=G2, 6=G3, 7=Personalizzato
+    // Modalità Gioco: 0=Off, 1=FPS, 2=RTS, 3=Corsa, 4=G1, 5=G2, 6=G3, 7=Personalizzato
     pub game_mode: i32,
     pub game_mode_hw: bool,
 
@@ -69,7 +69,7 @@ pub struct AocMonitorState {
     pub low_blue_mode: i32,
     pub low_blue_hw: bool,
 
-    // Eco Mode: 0=Standard, 1=Testo, 2=Internet, 3=Gioco, 4=Film, 5=Sport, 6=Lettura, 7=UniformitÃ 
+    // Eco Mode: 0=Standard, 1=Testo, 2=Internet, 3=Gioco, 4=Film, 5=Sport, 6=Lettura, 7=Uniformità
     pub eco_mode: i32,
     pub eco_hw: bool,
     pub eco_vcp_values: Vec<u32>,
@@ -185,7 +185,7 @@ impl AocMonitorState {
     }
 
     pub fn eco_vcp_to_ui(vcp_val: u32) -> i32 {
-        match vcp_val {
+        match vcp_val & 0xFF {
             0x00 => 0,
             0x0B => 1,
             0x0C => 2,
@@ -195,6 +195,29 @@ impl AocMonitorState {
             0x10 => 6,
             0x11 => 7,
             _ => 0,
+        }
+    }
+
+    pub fn eco_vcp_to_ui_instance(&self, vcp_val: u32) -> i32 {
+        let low = vcp_val & 0xFF;
+        if let Some(pos) = self.eco_vcp_values.iter().position(|&v| (v & 0xFF) == low) {
+            return pos as i32;
+        }
+        Self::eco_vcp_to_ui(low)
+    }
+
+    pub fn decode_gamma_vcp(val: u32) -> i32 {
+        if val <= 2 {
+            val as i32
+        } else {
+            let scaled = if val > 255 { (val >> 8) as i32 } else { val as i32 };
+            if scaled <= 108 {
+                1 // Gamma2 (2.0)
+            } else if scaled >= 132 {
+                2 // Gamma3 (2.4)
+            } else {
+                0 // Gamma1 (2.2)
+            }
         }
     }
 }
@@ -209,7 +232,7 @@ pub fn eco_label(vcp_val: u32) -> &'static str {
         0x0E => "Film",
         0x0F => "Sport",
         0x10 => "Lettura",
-        0x11 => "UniformitÃ ",
+        0x11 => "Uniformità",
         _ => "Standard",
     }
 }
@@ -299,6 +322,9 @@ pub fn resolve_aoc_state(
     if state.model_desc.is_empty() {
         state.model_desc = model_name.trim().to_string();
     }
+    if !state.is_aoc {
+        return state;
+    }
 
     let find = |code: u8| -> Option<&(u8, u32, u32, Vec<u16>)> {
         vcp_readings.iter().find(|r| r.0 == code)
@@ -307,25 +333,25 @@ pub fn resolve_aoc_state(
     // Eco Mode (0xDC)
     if let Some((_, cur, _, enums)) = find(vcp::ECO_MODE) {
         state.eco_hw = true;
-        state.eco_mode = AocMonitorState::eco_vcp_to_ui(*cur);
         if !enums.is_empty() {
             state.eco_vcp_values = enums.iter().map(|&v| v as u32).collect();
         }
+        state.eco_mode = state.eco_vcp_to_ui_instance(*cur);
     }
 
     // DCR (0xED)
     if let Some((_, cur, max, _)) = find(vcp::DCR) {
         if *max >= 1 {
             state.dcr_hw = true;
-            state.dcr_enabled = *cur > 0;
+            state.dcr_enabled = (*cur & 0xFF) > 0;
         }
     }
 
-    // Gamma (0x72)
+    // Gamma (0x72) — gestisce sia indici AOC (0..2) sia valori MCCS 16-bit/percentuali (es. 100, 120, 0x7800)
     if let Some((_, cur, max, _)) = find(vcp::GAMMA) {
         if *max >= 1 {
             state.gamma_hw = true;
-            state.gamma_mode = (*cur as i32).clamp(0, 2);
+            state.gamma_mode = AocMonitorState::decode_gamma_vcp(*cur);
         }
     }
 
@@ -644,13 +670,20 @@ impl Default for AocConfig {
 impl AocConfig {
     pub fn config_path() -> std::path::PathBuf {
         let base = std::env::var_os("APPDATA")
+            .or_else(|| std::env::var_os("LOCALAPPDATA"))
             .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| std::path::PathBuf::from("."));
+            .unwrap_or_else(std::env::temp_dir);
         base.join("MonitorManager").join("aoc_config.json")
     }
 
     pub fn load() -> Self {
+        const MAX_CFG_BYTES: u64 = 4 * 1024 * 1024;
         let path = Self::config_path();
+        if let Ok(meta) = std::fs::metadata(&path) {
+            if meta.len() > MAX_CFG_BYTES {
+                return Self::default();
+            }
+        }
         if let Ok(raw) = std::fs::read_to_string(&path) {
             if let Ok(mut cfg) = serde_json::from_str::<Self>(&raw) {
                 if cfg.profiles.is_empty() {
@@ -666,12 +699,30 @@ impl AocConfig {
     }
 
     pub fn save(&self) {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static AOC_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
         let path = Self::config_path();
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(&path, json);
+            let seq = AOC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let tmp = path.with_file_name(format!("aoc_config.{}.{}.tmp", std::process::id(), seq));
+            if let Ok(mut f) = std::fs::File::create(&tmp) {
+                if f.write_all(json.as_bytes()).is_ok() {
+                    let _ = f.sync_all();
+                    drop(f);
+                    for _ in 0..4 {
+                        if std::fs::rename(&tmp, &path).is_ok() {
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(15));
+                    }
+                }
+            }
+            let _ = std::fs::remove_file(&tmp);
         }
     }
 

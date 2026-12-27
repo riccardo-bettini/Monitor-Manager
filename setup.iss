@@ -3,9 +3,9 @@
 
 #define MyAppName "Monitor Manager"
 #ifndef MyAppVersion
-  #define MyAppVersion "2.02"
+  #define MyAppVersion "2.1.0"
 #endif
-#define MyAppVersionQuad "2.0.2.0"
+#define MyAppVersionQuad MyAppVersion + ".0"
 #define MyAppPublisher "Riccardo Bettini"
 #define MyAppURL "https://github.com/riccardo-bettini/Monitor-Manager"
 #define MyAppExeName "monitor-manager.exe"
@@ -63,7 +63,7 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment:
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon; Comment: "Monitor Manager - Universal DDC/CI Display Controller"
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Code]
 procedure StopRunningMonitorManager();

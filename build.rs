@@ -119,13 +119,13 @@ fn render_vector_monitor_rgba(size: u32) -> Vec<u8> {
 }
 
 fn build_ico_bytes() -> Vec<u8> {
-    let sizes: [u32; 5] = [16, 24, 32, 48, 64];
+    let sizes: [u32; 6] = [16, 24, 32, 48, 64, 128];
     let mut entries: Vec<(u32, Vec<u8>)> = Vec::with_capacity(sizes.len());
 
     for &size in &sizes {
         let rgba = render_vector_monitor_rgba(size);
         let xor_size = size * size * 4;
-        let and_row_bytes = ((size + 31) / 32) * 4;
+        let and_row_bytes = size.div_ceil(32) * 4;
         let and_size = and_row_bytes * size;
         let bmp_size = 40 + xor_size + and_size;
 
@@ -152,7 +152,7 @@ fn build_ico_bytes() -> Vec<u8> {
             }
         }
 
-        bmp.extend(std::iter::repeat(0u8).take(and_size as usize));
+        bmp.extend(std::iter::repeat_n(0u8, and_size as usize));
         entries.push((size, bmp));
     }
 
@@ -183,20 +183,68 @@ fn build_ico_bytes() -> Vec<u8> {
     ico
 }
 
-fn find_windres() -> Option<&'static str> {
-    for tool in ["windres", "x86_64-w64-mingw32-windres", "llvm-windres"] {
-        if Command::new(tool).arg("--version").output().is_ok() {
-            return Some(tool);
+enum RcCompiler {
+    MsvcRc(PathBuf),
+    Windres(&'static str),
+}
+
+fn find_msvc_rc() -> Option<PathBuf> {
+    if Command::new("rc.exe").arg("/?").output().is_ok() {
+        return Some(PathBuf::from("rc.exe"));
+    }
+    let kits_roots = [
+        env::var("ProgramFiles(x86)")
+            .ok()
+            .map(|p| PathBuf::from(p).join("Windows Kits").join("10").join("bin")),
+        env::var("ProgramFiles")
+            .ok()
+            .map(|p| PathBuf::from(p).join("Windows Kits").join("10").join("bin")),
+    ];
+    for root in kits_roots.into_iter().flatten() {
+        if let Ok(entries) = fs::read_dir(&root) {
+            let mut versions: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect();
+            versions.sort();
+            versions.reverse();
+            for ver_dir in versions {
+                let candidate = ver_dir.join("x64").join("rc.exe");
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        let direct = root.join("x64").join("rc.exe");
+        if direct.is_file() {
+            return Some(direct);
         }
     }
     None
+}
+
+fn find_rc_compiler() -> Option<RcCompiler> {
+    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    if target_env == "msvc" {
+        if let Some(rc) = find_msvc_rc() {
+            return Some(RcCompiler::MsvcRc(rc));
+        }
+    }
+    if let Some(tool) = ["windres", "x86_64-w64-mingw32-windres", "llvm-windres"]
+        .into_iter()
+        .find(|&tool| Command::new(tool).arg("--version").output().is_ok())
+    {
+        return Some(RcCompiler::Windres(tool));
+    }
+    find_msvc_rc().map(RcCompiler::MsvcRc)
 }
 
 fn build_manifest(assembly_name: &str, version_quad: &str, description: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="{version_quad}" processorArchitecture="amd64" name="{assembly_name}" type="win32"/>
+  <assemblyIdentity version="{version_quad}" processorArchitecture="*" name="{assembly_name}" type="win32"/>
   <description>{description}</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
@@ -265,39 +313,66 @@ END
     )
 }
 
-fn compile_rc_for_bin(windres: &str, out_dir: &Path, rc_name: &str, obj_name: &str, bin_name: &str) {
-    let status = Command::new(windres)
-        .current_dir(out_dir)
-        .args([
-            "--input-format=rc",
-            "--output-format=coff",
-            rc_name,
-            "-o",
-            obj_name,
-        ])
-        .status();
+fn compile_rc_for_bin(compiler: &RcCompiler, out_dir: &Path, rc_name: &str, obj_name: &str, bin_name: &str) {
+    match compiler {
+        RcCompiler::MsvcRc(rc_path) => {
+            let res_name = Path::new(obj_name)
+                .with_extension("res")
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| format!("{}.res", bin_name));
+            let res_path = out_dir.join(&res_name);
+            let status = Command::new(rc_path)
+                .current_dir(out_dir)
+                .args(["/nologo", "/fo", &res_name, rc_name])
+                .status();
+            match status {
+                Ok(s) if s.success() => {
+                    println!("cargo:rustc-link-arg-bin={}={}", bin_name, res_path.display());
+                }
+                Ok(s) => {
+                    println!("cargo:warning=rc.exe terminato con codice {:?} per {}", s.code(), bin_name);
+                }
+                Err(e) => {
+                    println!("cargo:warning=impossibile eseguire rc.exe per {}: {}", bin_name, e);
+                }
+            }
+        }
+        RcCompiler::Windres(windres) => {
+            let status = Command::new(windres)
+                .current_dir(out_dir)
+                .args([
+                    "--input-format=rc",
+                    "--output-format=coff",
+                    rc_name,
+                    "-o",
+                    obj_name,
+                ])
+                .status();
 
-    match status {
-        Ok(s) if s.success() => {
-            let obj_path = out_dir.join(obj_name);
-            println!("cargo:rustc-link-arg-bin={}={}", bin_name, obj_path.display());
-        }
-        Ok(s) => {
-            println!(
-                "cargo:warning=windres terminato con codice {:?} per {}",
-                s.code(),
-                bin_name
-            );
-        }
-        Err(e) => {
-            println!("cargo:warning=impossibile eseguire windres per {}: {}", bin_name, e);
+            match status {
+                Ok(s) if s.success() => {
+                    let obj_path = out_dir.join(obj_name);
+                    println!("cargo:rustc-link-arg-bin={}={}", bin_name, obj_path.display());
+                }
+                Ok(s) => {
+                    println!(
+                        "cargo:warning=windres terminato con codice {:?} per {}",
+                        s.code(),
+                        bin_name
+                    );
+                }
+                Err(e) => {
+                    println!("cargo:warning=impossibile eseguire windres per {}: {}", bin_name, e);
+                }
+            }
         }
     }
 }
 
 fn embed_windows_resources() {
-    let Some(windres) = find_windres() else {
-        println!("cargo:warning=windres non trovato nel PATH: metadati PE Windows non incorporati");
+    let Some(compiler) = find_rc_compiler() else {
+        println!("cargo:warning=né rc.exe né windres trovati: metadati PE Windows non incorporati");
         return;
     };
 
@@ -343,7 +418,7 @@ fn embed_windows_resources() {
     fs::write(out_dir.join("monitor_manager.rc"), app_rc)
         .expect("Scrittura monitor_manager.rc fallita");
     compile_rc_for_bin(
-        windres,
+        &compiler,
         &out_dir,
         "monitor_manager.rc",
         "monitor_manager_res.o",

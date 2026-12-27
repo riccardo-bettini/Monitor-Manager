@@ -1,3 +1,7 @@
+export global SpringTheme {
+    in-out property <bool> animations-enabled: true;
+}
+
 export struct UiVcpOption {
     value: int,
     label: string,
@@ -140,6 +144,7 @@ export struct UiMonitor {
     vrr-sup: bool,
     aspect-control: int,
     aspect-control-sup: bool,
+    aspect-control-options: [UiVcpOption],
     color-space: int,
     color-space-sup: bool,
     crosshair-style: int,
@@ -210,4 +215,50 @@ export struct UiHotkeyItem {
     label-en: string,
     shortcut: string,
     enabled: bool,
+}
+
+export struct UiPresetSummary {
+    id: string,
+    name: string,
+    icon: string,
+    summary: string,
+}
+
+export struct UiPresetTarget {
+    monitor-name: string,
+    enabled: bool,
+    ddc-supported: bool,
+    hdr-supported: bool,
+    is-asus: bool,
+    is-aoc: bool,
+    blue-light-supported: bool,
+    aspect-control-supported: bool,
+    gamevisual-supported: bool,
+    input-options: [UiVcpOption],
+    aspect-control-options: [UiVcpOption],
+    available-hz: [int],
+    brightness-on: bool,
+    brightness: int,
+    contrast-on: bool,
+    contrast: int,
+    sharpness-on: bool,
+    sharpness: int,
+    volume-on: bool,
+    volume: int,
+    input-source-on: bool,
+    input-source: int,
+    game-visual-on: bool,
+    game-visual: int,
+    blue-light-on: bool,
+    blue-light: int,
+    aspect-control-on: bool,
+    aspect-control: int,
+    hdr-on: bool,
+    hdr-enabled: bool,
+    refresh-rate-on: bool,
+    refresh-rate: int,
+    orientation-on: bool,
+    orientation-deg: int,
+    dpi-scale-on: bool,
+    dpi-scale-pct: int,
 }

@@ -151,8 +151,12 @@ fn call_atk_acpi(in_buf: &[u8]) -> Option<u32> {
 
 pub fn query_asus_panel_overdrive() -> Option<bool> {
     let status = call_atk_acpi(&build_atk_dsts_packet(DEV_PANEL_OVERDRIVE))?;
-    // Bit 16 (0x10000) indicates presence/support in ASUS ATK DSTS
-    if (status & 0x0001_0000) != 0 {
+    // Rigetta codici errore BIOS ATKACPI (0xFFFF_FFFE / 0xFFFF_FFFF) che hanno il bit 16 alto
+    if status == 0xFFFF_FFFE || status == 0xFFFF_FFFF {
+        return None;
+    }
+    // Bit 16 (0x0001_0000) indica presenza/supporto in ASUS ATK DSTS (high word == 0x0001)
+    if (status & 0xFFFF_0000) == 0x0001_0000 {
         Some((status & 0x1) != 0)
     } else {
         None
@@ -162,7 +166,7 @@ pub fn query_asus_panel_overdrive() -> Option<bool> {
 pub fn set_asus_panel_overdrive(enabled: bool) -> Result<(), String> {
     let val = if enabled { 1 } else { 0 };
     match call_atk_acpi(&build_atk_devs_packet(DEV_PANEL_OVERDRIVE, val)) {
-        Some(res) if res != 0 => Ok(()),
+        Some(res) if res != 0 && res < 0x8000_0000 => Ok(()),
         Some(_) => Err("ASUS ATKACPI ha rifiutato il comando Panel Overdrive".to_string()),
         None => Err("Interfaccia ASUS ATKACPI non accessibile".to_string()),
     }
@@ -181,7 +185,7 @@ pub fn detect_asus_laptop_info() -> AsusLaptopInfo {
     } else {
         (false, false)
     };
-    let is_asus_laptop = is_asus_mfr && (has_internal_wmi || panel_overdrive_supported);
+    let is_asus_laptop = is_asus_mfr && has_internal_wmi;
     AsusLaptopInfo {
         is_asus_laptop,
         model_name: prod,

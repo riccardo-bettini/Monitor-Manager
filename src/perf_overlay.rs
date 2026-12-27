@@ -212,11 +212,11 @@ struct PerfLifecycle {
 
 impl Drop for PerfLifecycle {
     fn drop(&mut self) {
-        self.shutdown.store(true, Ordering::Relaxed);
-        let h = self.hwnd.load(Ordering::Acquire);
+        self.shutdown.store(true, Ordering::SeqCst);
+        let h = self.hwnd.load(Ordering::SeqCst);
         if h != 0 {
             unsafe {
-                PostMessageW(h, WM_QUIT, 0, 0);
+                PostMessageW(h, WM_APP_UPDATE_PERF, 0, 0);
             }
         }
     }
@@ -300,7 +300,7 @@ fn build_stat_items(cfg: &PerfOverlayConfig, snap: &TelemetrySnapshot) -> Vec<St
         items.push(StatItem { label: "GPU".into(), value: val, accent: false });
     }
     if cfg.show_gpu_temp {
-        let val = snap.gpu_temp_c.map(|v| format!("{}Â°C", v)).unwrap_or_else(|| "--Â°C".into());
+        let val = snap.gpu_temp_c.map(|v| format!("{}°C", v)).unwrap_or_else(|| "--°C".into());
         items.push(StatItem { label: "GPU T".into(), value: val, accent: false });
     }
     if cfg.show_gpu_vram {
@@ -315,7 +315,7 @@ fn build_stat_items(cfg: &PerfOverlayConfig, snap: &TelemetrySnapshot) -> Vec<St
         items.push(StatItem { label: "CPU".into(), value: val, accent: false });
     }
     if cfg.show_cpu_temp {
-        let val = snap.cpu_temp_c.map(|v| format!("{}Â°C", v)).unwrap_or_else(|| "--Â°C".into());
+        let val = snap.cpu_temp_c.map(|v| format!("{}°C", v)).unwrap_or_else(|| "--°C".into());
         items.push(StatItem { label: "CPU T".into(), value: val, accent: false });
     }
     if cfg.show_ram {
@@ -328,7 +328,7 @@ fn build_stat_items(cfg: &PerfOverlayConfig, snap: &TelemetrySnapshot) -> Vec<St
     if items.is_empty() {
         items.push(StatItem {
             label: "HUD".into(),
-            value: "ATTIVO".into(),
+            value: "ON".into(),
             accent: true,
         });
     }
@@ -510,12 +510,25 @@ fn perf_overlay_thread(
         let mut scratch_hbmp = 0isize;
         let mut scratch_bits: *mut u32 = std::ptr::null_mut();
 
+        // Cached GDI fonts & rounded card background to avoid per-tick allocations and sqrt rasterization
+        let mut cached_scale: u8 = 0;
+        let mut font_lbl: isize = 0;
+        let mut font_val: isize = 0;
+        let mut cached_bg_key: (i32, i32, u8, (u8, u8, u8), u16) = (0, 0, 0, (0, 0, 0), 0);
+        let mut cached_bg_buf: Vec<u32> = Vec::new();
+        let mut last_win_rect: (i32, i32, i32, i32) = (i32::MIN, i32::MIN, 0, 0);
+        let mut last_rendered_sig: Option<(Vec<(String, String, bool)>, String, String, i32, i32, u8, u8, String)> = None;
+
+        if shutdown.load(Ordering::SeqCst) {
+            DestroyWindow(hwnd);
+            return;
+        }
         PostMessageW(hwnd, WM_APP_UPDATE_PERF, 0, 0);
 
         let mut msg: Msg = std::mem::zeroed();
-        while !shutdown.load(Ordering::Relaxed) {
+        while !shutdown.load(Ordering::SeqCst) {
             let ret = GetMessageW(&mut msg, 0, 0, 0);
-            if ret <= 0 || msg.message == WM_QUIT {
+            if ret <= 0 || msg.message == WM_QUIT || shutdown.load(Ordering::SeqCst) {
                 break;
             }
             if msg.message != WM_APP_UPDATE_PERF && msg.message != WM_TIMER {
@@ -535,6 +548,33 @@ fn perf_overlay_thread(
                     visible = false;
                 }
                 collector = None;
+                // Free DIBs, fonts & cached background buffer when HUD is turned off (0 retained GDI handles)
+                if hbmp != 0 {
+                    DeleteObject(hbmp);
+                    hbmp = 0;
+                    bits = std::ptr::null_mut();
+                }
+                if scratch_hbmp != 0 {
+                    DeleteObject(scratch_hbmp);
+                    scratch_hbmp = 0;
+                    scratch_bits = std::ptr::null_mut();
+                }
+                if font_lbl != 0 {
+                    DeleteObject(font_lbl);
+                    font_lbl = 0;
+                }
+                if font_val != 0 {
+                    DeleteObject(font_val);
+                    font_val = 0;
+                }
+                cached_scale = 0;
+                dib_w = 0;
+                dib_h = 0;
+                cached_bg_buf.clear();
+                cached_bg_buf.shrink_to_fit();
+                cached_bg_key = (0, 0, 0, (0, 0, 0), 0);
+                last_win_rect = (i32::MIN, i32::MIN, 0, 0);
+                last_rendered_sig = None;
                 continue;
             }
 
@@ -552,20 +592,51 @@ fn perf_overlay_thread(
             let snap = col.sample(want_gpu, cfg.show_fps);
             let items = build_stat_items(&cfg, &snap);
 
-            let scale = (cfg.scale.clamp(80, 150) as f32) / 100.0;
-            let font_face = to_wide_null("Segoe UI");
-            let lbl_h = (13.0 * scale).round() as i32;
-            let val_h = (15.0 * scale).round() as i32;
-            let font_lbl = CreateFontW(-lbl_h, 0, 0, 0, FW_NORMAL, 0, 0, 0, 0, 0, 0, ANTIALIASED_QUALITY, 0, font_face.as_ptr());
-            let font_val = CreateFontW(-val_h, 0, 0, 0, FW_BOLD, 0, 0, 0, 0, 0, 0, ANTIALIASED_QUALITY, 0, font_face.as_ptr());
+            let sig = (
+                items
+                    .iter()
+                    .map(|it| (it.label.clone(), it.value.clone(), it.accent))
+                    .collect::<Vec<_>>(),
+                cfg.layout.clone(),
+                cfg.position.clone(),
+                cfg.offset_x,
+                cfg.offset_y,
+                cfg.opacity,
+                cfg.scale,
+                cfg.accent_color.clone(),
+            );
+            if visible && last_rendered_sig.as_ref() == Some(&sig) {
+                continue;
+            }
+
+            let dpi = windows_sys::Win32::UI::HiDpi::GetDpiForWindow(hwnd as _).max(96);
+            let scale_u8 = cfg.scale.clamp(80, 150);
+            let effective_scale_key = ((scale_u8 as u16) * (dpi as u16) / 96).max(80);
+            let scale = (effective_scale_key as f32) / 100.0;
+            if (effective_scale_key.min(255) as u8) != cached_scale || font_lbl == 0 || font_val == 0 {
+                if font_lbl != 0 {
+                    DeleteObject(font_lbl);
+                }
+                if font_val != 0 {
+                    DeleteObject(font_val);
+                }
+                let font_face = to_wide_null("Segoe UI");
+                let lbl_h = (13.0 * scale).round() as i32;
+                let val_h = (15.0 * scale).round() as i32;
+                font_lbl = CreateFontW(-lbl_h, 0, 0, 0, FW_NORMAL, 0, 0, 0, 0, 0, 0, ANTIALIASED_QUALITY, 0, font_face.as_ptr());
+                font_val = CreateFontW(-val_h, 0, 0, 0, FW_BOLD, 0, 0, 0, 0, 0, 0, ANTIALIASED_QUALITY, 0, font_face.as_ptr());
+                cached_scale = effective_scale_key.min(255) as u8;
+            }
 
             let screen_dc = GetDC(0);
             if screen_dc == 0 {
-                DeleteObject(font_lbl);
-                DeleteObject(font_val);
                 continue;
             }
             let mem_dc = CreateCompatibleDC(screen_dc);
+            if mem_dc == 0 {
+                ReleaseDC(0, screen_dc);
+                continue;
+            }
 
             let pad_x = (14.0 * scale).round() as i32;
             let pad_y = (9.0 * scale).round() as i32;
@@ -573,6 +644,7 @@ fn perf_overlay_thread(
             let gap_item = (14.0 * scale).round() as i32;
             let row_h = (22.0 * scale).round() as i32;
 
+            let orig_font = SelectObject(mem_dc, font_lbl);
             let mut item_dims: Vec<(i32, i32)> = Vec::with_capacity(items.len());
             for it in &items {
                 SelectObject(mem_dc, font_lbl);
@@ -600,7 +672,7 @@ fn perf_overlay_thread(
                 (total_w, total_h)
             };
 
-            if w != dib_w || h != dib_h || hbmp == 0 {
+            if w != dib_w || h != dib_h || hbmp == 0 || scratch_hbmp == 0 {
                 if hbmp != 0 {
                     DeleteObject(hbmp);
                 }
@@ -622,7 +694,13 @@ fn perf_overlay_thread(
                 let dst_buf = std::slice::from_raw_parts_mut(bits, px_count);
                 let bg_alpha = ((cfg.opacity.clamp(15, 100) as f32 / 100.0) * 240.0).round() as u8;
                 let acc = accent_rgb(&cfg);
-                draw_rounded_card(dst_buf, w, h, 9.0 * scale, bg_alpha, acc);
+                let bg_key = (w, h, bg_alpha, acc, effective_scale_key);
+                if cached_bg_key != bg_key || cached_bg_buf.len() != px_count {
+                    cached_bg_buf.resize(px_count, 0);
+                    draw_rounded_card(&mut cached_bg_buf, w, h, 9.0 * scale, bg_alpha, acc);
+                    cached_bg_key = bg_key;
+                }
+                dst_buf.copy_from_slice(&cached_bg_buf);
 
                 let old_bmp = SelectObject(mem_dc, scratch_hbmp);
                 SetBkMode(mem_dc, TRANSPARENT_BK);
@@ -635,8 +713,9 @@ fn perf_overlay_thread(
                 SelectObject(mem_dc, font_lbl);
                 if is_vertical {
                     let mut cy = pad_y;
+                    let max_lw = item_dims.iter().map(|d| d.0).max().unwrap_or(60) + 8;
                     for it in &items {
-                        draw_text_scratch(mem_dc, &it.label, pad_x, cy, 120, row_h);
+                        draw_text_scratch(mem_dc, &it.label, pad_x, cy, max_lw, row_h);
                         cy += row_h;
                     }
                 } else {
@@ -710,23 +789,35 @@ fn perf_overlay_thread(
                     alpha_format: AC_SRC_ALPHA,
                 };
                 UpdateLayeredWindow(hwnd, screen_dc, &pt_dst, &sz, mem_dc, &pt_src, 0, &bf, ULW_ALPHA);
-                SetWindowPos(hwnd, HWND_TOPMOST, pos_x, pos_y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                let win_rect = (pos_x, pos_y, w, h);
+                if !visible || win_rect != last_win_rect {
+                    SetWindowPos(hwnd, HWND_TOPMOST, pos_x, pos_y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    last_win_rect = win_rect;
+                }
                 SelectObject(mem_dc, old_bmp);
 
                 if !visible {
                     ShowWindow(hwnd, SW_SHOWNA);
                     visible = true;
                 }
+                last_rendered_sig = Some(sig);
             }
 
+            if orig_font != 0 {
+                SelectObject(mem_dc, orig_font);
+            }
             DeleteDC(mem_dc);
             ReleaseDC(0, screen_dc);
-            DeleteObject(font_lbl);
-            DeleteObject(font_val);
         }
 
         if active_timer_ms != 0 {
             KillTimer(hwnd, TIMER_ID_PERF);
+        }
+        if font_lbl != 0 {
+            DeleteObject(font_lbl);
+        }
+        if font_val != 0 {
+            DeleteObject(font_val);
         }
         if hbmp != 0 {
             DeleteObject(hbmp);

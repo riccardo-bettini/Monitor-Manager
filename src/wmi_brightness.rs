@@ -311,7 +311,18 @@ pub fn matches_device_path(wmi_instance: &str, edid_device_path: &str) -> bool {
     let edid_parts: Vec<&str> = norm_edid.split('\\').collect();
     if wmi_parts.len() >= 2 && edid_parts.len() >= 3 {
         let wmi_pnp = wmi_parts[1];
-        if !wmi_pnp.is_empty() && edid_parts.iter().any(|p| *p == wmi_pnp) {
+        if !wmi_pnp.is_empty() && edid_parts.contains(&wmi_pnp) {
+            // Se entrambi hanno il segmento istanza/UID (wmi_parts[2]), richiedi corrispondenza
+            // per evitare collisioni tra due monitor fisicamente identici!
+            if wmi_parts.len() >= 3 {
+                let wmi_uid = wmi_parts[2]
+                    .rsplit_once('_')
+                    .map(|(head, _)| head)
+                    .unwrap_or(wmi_parts[2]);
+                if !wmi_uid.is_empty() {
+                    return edid_parts.iter().any(|p| *p == wmi_uid);
+                }
+            }
             return true;
         }
     }
@@ -419,8 +430,9 @@ unsafe fn decode_wmi_u16_array(v: &VARIANT) -> String {
     match elem_vt {
         // VT_I4 (3) or VT_UI4 (19): WMI often marshals uint16[] as 32-bit ints
         3 | 19 => {
-            let slice = std::slice::from_raw_parts(data_ptr as *const u32, count);
-            for &val in slice {
+            let base = data_ptr as *const u32;
+            for i in 0..count {
+                let val = std::ptr::read_unaligned(base.add(i));
                 if val == 0 {
                     break;
                 }
@@ -429,8 +441,9 @@ unsafe fn decode_wmi_u16_array(v: &VARIANT) -> String {
         }
         // VT_I2 (2) or VT_UI2 (18)
         2 | 18 => {
-            let slice = std::slice::from_raw_parts(data_ptr as *const u16, count);
-            for &val in slice {
+            let base = data_ptr as *const u16;
+            for i in 0..count {
+                let val = std::ptr::read_unaligned(base.add(i));
                 if val == 0 {
                     break;
                 }

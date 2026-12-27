@@ -1,5 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
-import { UiMonitor, UiPendingFlags } from "types.slint";
+import { SpringTheme, UiMonitor, UiPendingFlags } from "types.slint";
 import { ParamActionBar } from "param_action_bar.slint";
 
 component AdvCard inherits Rectangle {
@@ -30,7 +30,7 @@ component AdvChip inherits Rectangle {
     border-color: !enabled ? #242833 : (active ? accent : (ta.has-hover ? #4d5466 : #343a49));
     background: !enabled ? #181b22 : (active ? accent.with-alpha(0.22) : (ta.has-hover ? #2a303e : #191d25));
     opacity: enabled ? 1.0 : 0.45;
-    animate background, border-color { duration: 120ms; }
+    animate background, border-color { duration: SpringTheme.animations-enabled ? 120ms : 0ms; }
 
     HorizontalLayout {
         padding-left: 12px;
@@ -72,7 +72,7 @@ component AdvToggle inherits Rectangle {
     border-radius: 14px;
     background: checked ? accent : #323846;
     opacity: enabled ? 1.0 : 0.45;
-    animate background { duration: 150ms; }
+    animate background { duration: SpringTheme.animations-enabled ? 150ms : 0ms; }
 
     Rectangle {
         width: 22px;
@@ -81,7 +81,7 @@ component AdvToggle inherits Rectangle {
         x: checked ? 25px : 3px;
         border-radius: 11px;
         background: #ffffff;
-        animate x { duration: 150ms; }
+        animate x { duration: SpringTheme.animations-enabled ? 150ms : 0ms; }
     }
 
     TouchArea {
@@ -148,6 +148,16 @@ component AdvSlider inherits Rectangle {
         }
     }
 
+    // Lightweight halo (zero drop-shadow-blur overhead during scrolling)
+    if root.enabled && root.glow-style != "none" : Rectangle {
+        x: 10px + Math.max(0px, parent.width - 20px) * root.ratio - (ta.pressed ? 14px : 12px);
+        y: (parent.height - (ta.pressed ? 28px : 24px)) / 2;
+        width: ta.pressed ? 28px : 24px;
+        height: ta.pressed ? 28px : 24px;
+        border-radius: ta.pressed ? 14px : 12px;
+        background: root.track-color.with-alpha(ta.pressed ? 0.28 : 0.16);
+    }
+
     Rectangle {
         x: 10px + Math.max(0px, parent.width - 20px) * root.ratio - 9px;
         y: (parent.height - 18px) / 2;
@@ -157,8 +167,6 @@ component AdvSlider inherits Rectangle {
         background: root.enabled ? #ffffff : #7a8294;
         border-width: 2px;
         border-color: root.enabled ? root.track-color : #4b5263;
-        drop-shadow-blur: !root.enabled || root.glow-style == "none" ? 0px : (ta.pressed ? 8px : 4px);
-        drop-shadow-color: root.track-color.with-alpha(0.45);
         animate x { duration: root.instant-track ? 0ms : 60ms; }
     }
 
@@ -543,43 +551,47 @@ export component MonitorAdvancedView inherits Rectangle {
                             AdvDivider {}
 
                             // Riga: Temperatura Colore
-                            HorizontalLayout {
-                                spacing: 12px;
+                            VerticalLayout {
+                                spacing: 6px;
                                 opacity: mon.color-temp-sup ? 1.0 : 0.42;
                                 property <[int]> ct-vals: [5, 6, 8, 11];
                                 property <int> ct-idx:
                                     mon.color-temp == 6 ? 1 :
                                     (mon.color-temp == 8 ? 2 : (mon.color-temp == 11 ? 3 : 0));
-                                Text { text: is-en ? "Color Temp" : "Temperatura Colore"; color: #e4e8f2; font-size: 14px; font-weight: 600; width: 150px; vertical-alignment: center; }
                                 HorizontalLayout {
-                                    horizontal-stretch: 1;
-                                    spacing: 6px;
-                                    for lbl[idx] in (is-en ? ["Warm", "Normal", "Cool", "User"] : ["Caldo", "Normale", "Freddo", "Utente"]) : AdvChip {
-                                        property <int> val: ct-vals[idx];
+                                    spacing: 12px;
+                                    Text { text: is-en ? "Color Temp" : "Temperatura Colore"; color: #e4e8f2; font-size: 14px; font-weight: 600; width: 150px; vertical-alignment: center; }
+                                    HorizontalLayout {
                                         horizontal-stretch: 1;
-                                        min-width: 0px;
-                                        text: lbl;
-                                        active: mon.color-temp == val;
-                                        enabled: mon.color-temp-sup;
-                                        wheel-enabled: true;
-                                        accent: root.accent;
-                                        clicked => {
-                                            if (mon.is-asus) {
-                                                root.set-gamevisual-setting(mon.id, "color_preset", val);
-                                            } else {
-                                                root.set-vcp-preview(mon.id, 20, val);
+                                        spacing: 6px;
+                                        for lbl[idx] in (is-en ? ["Warm", "Normal", "Cool", "User"] : ["Caldo", "Normale", "Freddo", "Utente"]) : AdvChip {
+                                            property <int> val: ct-vals[idx];
+                                            horizontal-stretch: 1;
+                                            min-width: 0px;
+                                            text: lbl;
+                                            active: mon.color-temp == val;
+                                            enabled: mon.color-temp-sup;
+                                            wheel-enabled: true;
+                                            accent: root.accent;
+                                            clicked => {
+                                                if (mon.is-asus) {
+                                                    root.set-gamevisual-setting(mon.id, "color_preset", val);
+                                                } else {
+                                                    root.set-vcp-preview(mon.id, 20, val);
+                                                }
                                             }
-                                        }
-                                        wheel-step(d) => {
-                                            let nv = ct-vals[Math.clamp(ct-idx + d, 0, 3)];
-                                            if (mon.is-asus) {
-                                                root.set-gamevisual-setting(mon.id, "color_preset", nv);
-                                            } else {
-                                                root.set-vcp-preview(mon.id, 20, nv);
+                                            wheel-step(d) => {
+                                                let nv = ct-vals[Math.clamp(ct-idx + d, 0, 3)];
+                                                if (mon.is-asus) {
+                                                    root.set-gamevisual-setting(mon.id, "color_preset", nv);
+                                                } else {
+                                                    root.set-vcp-preview(mon.id, 20, nv);
+                                                }
                                             }
                                         }
                                     }
                                 }
+                                if mon.color-temp-sup : ParamActionBar { dirty: pending-flags.color-temp; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "color_temp"); } undo-clicked => { root.undo-param(mon.id, "color_temp"); } save-clicked => { root.save-param(mon.id, "color_temp"); } }
                             }
 
                             // Riga: ASUS Panel Overdrive (Laptop)
@@ -657,114 +669,132 @@ export component MonitorAdvancedView inherits Rectangle {
                                 if mon.shadow-boost-sup : ParamActionBar { dirty: pending-flags.shadow-boost; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "shadow_boost"); } undo-clicked => { root.undo-param(mon.id, "shadow_boost"); } save-clicked => { root.save-param(mon.id, "shadow_boost"); } }
                             }
 
-                            AdvDivider {}
-
                             // ELMB
-                            VerticalLayout {
-                                spacing: 6px;
-                                opacity: mon.elmb-sup ? 1.0 : 0.42;
-                                HorizontalLayout {
-                                    spacing: 16px;
-                                    Text { text: "ELMB"; color: #e4e8f2; font-size: 14px; font-weight: 600; width: 190px; vertical-alignment: center; }
-                                    AdvSlider { horizontal-stretch: 1; value: mon.elmb; minimum: 0; maximum: Math.max(1, mon.elmb-max); enabled: mon.elmb-sup; track-color: root.accent; glow-style: root.glow-style; changed(v) => { root.set-gamevisual-setting(mon.id, "elmb", v); } }
-                                    Text { text: mon.elmb-sup ? "\{mon.elmb}" : "--"; color: mon.elmb-sup ? #ffffff : #6b7280; font-size: 13.5px; font-weight: 700; width: 42px; horizontal-alignment: right; vertical-alignment: center; }
+                            if mon.elmb-sup : VerticalLayout {
+                                spacing: 10px;
+                                AdvDivider {}
+                                VerticalLayout {
+                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        spacing: 16px;
+                                        Text { text: "ELMB"; color: #e4e8f2; font-size: 14px; font-weight: 600; width: 190px; vertical-alignment: center; }
+                                        AdvSlider { horizontal-stretch: 1; value: mon.elmb; minimum: 0; maximum: Math.max(1, mon.elmb-max); enabled: mon.elmb-sup; track-color: root.accent; glow-style: root.glow-style; changed(v) => { root.set-gamevisual-setting(mon.id, "elmb", v); } }
+                                        Text { text: "\{mon.elmb}"; color: #ffffff; font-size: 13.5px; font-weight: 700; width: 42px; horizontal-alignment: right; vertical-alignment: center; }
+                                    }
+                                    ParamActionBar { dirty: pending-flags.elmb; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "elmb"); } undo-clicked => { root.undo-param(mon.id, "elmb"); } save-clicked => { root.save-param(mon.id, "elmb"); } }
                                 }
-                                if mon.elmb-sup : ParamActionBar { dirty: pending-flags.elmb; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "elmb"); } undo-clicked => { root.undo-param(mon.id, "elmb"); } save-clicked => { root.save-param(mon.id, "elmb"); } }
                             }
-
-                            AdvDivider {}
 
                             // Uniform Brightness (OLED)
-                            VerticalLayout {
-                                spacing: 6px;
-                                opacity: mon.uniform-brightness-sup ? 1.0 : 0.42;
-                                HorizontalLayout {
-                                    alignment: space-between;
-                                    Text { text: is-en ? "Uniform Brightness (OLED)" : "Luminosità Uniforme (OLED)"; color: #e4e8f2; font-size: 14px; font-weight: 600; vertical-alignment: center; }
-                                    AdvToggle { checked: mon.uniform-brightness; enabled: mon.uniform-brightness-sup; accent: root.accent; toggled(v) => { root.set-gamevisual-setting(mon.id, "uniform_brightness", v ? 1 : 0); } }
+                            if mon.uniform-brightness-sup : VerticalLayout {
+                                spacing: 10px;
+                                AdvDivider {}
+                                VerticalLayout {
+                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        alignment: space-between;
+                                        Text { text: is-en ? "Uniform Brightness (OLED)" : "Luminosità Uniforme (OLED)"; color: #e4e8f2; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                                        AdvToggle { checked: mon.uniform-brightness; enabled: mon.uniform-brightness-sup; accent: root.accent; toggled(v) => { root.set-gamevisual-setting(mon.id, "uniform_brightness", v ? 1 : 0); } }
+                                    }
+                                    ParamActionBar { dirty: pending-flags.uniform-brightness; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "uniform_brightness"); } undo-clicked => { root.undo-param(mon.id, "uniform_brightness"); } save-clicked => { root.save-param(mon.id, "uniform_brightness"); } }
                                 }
-                                if mon.uniform-brightness-sup : ParamActionBar { dirty: pending-flags.uniform-brightness; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "uniform_brightness"); } undo-clicked => { root.undo-param(mon.id, "uniform_brightness"); } save-clicked => { root.save-param(mon.id, "uniform_brightness"); } }
                             }
-
-                            AdvDivider {}
 
                             // OLED Anti-Flicker
-                            HorizontalLayout {
-                                spacing: 16px;
-                                opacity: mon.is-oled ? 1.0 : 0.42;
-                                Text { text: is-en ? "OLED Anti-Flicker" : "Anti sfarfallio OLED"; color: #e4e8f2; font-size: 14px; font-weight: 600; width: 190px; vertical-alignment: center; }
-                                AdvSlider { horizontal-stretch: 1; value: mon.oled-flicker; minimum: 0; maximum: Math.max(2, mon.oled-flicker-max); enabled: mon.is-oled; track-color: root.accent; glow-style: root.glow-style; changed(v) => { root.set-gamevisual-setting(mon.id, "oled_flicker", v); } }
-                                Text { text: mon.is-oled ? "\{mon.oled-flicker}" : "--"; color: mon.is-oled ? #ffffff : #6b7280; font-size: 13.5px; font-weight: 700; width: 42px; horizontal-alignment: right; vertical-alignment: center; }
-                            }
-
-                            AdvDivider {}
-
-                            // Dynamic Shadow Boost
-                            HorizontalLayout {
-                                alignment: space-between;
-                                opacity: mon.dynamic-shadow-boost-sup ? 1.0 : 0.42;
-                                Text { text: is-en ? "Dynamic Shadow Boost" : "Shadow Boost dinamico"; color: #e4e8f2; font-size: 14px; font-weight: 600; vertical-alignment: center; }
-                                AdvToggle { checked: mon.dynamic-shadow-boost; enabled: mon.dynamic-shadow-boost-sup; accent: root.accent; toggled(v) => { root.set-gamevisual-setting(mon.id, "dynamic_shadow_boost", v ? 1 : 0); } }
-                            }
-
-                            AdvDivider {}
-
-                            // Frame Rate Boost
-                            HorizontalLayout {
-                                alignment: space-between;
-                                opacity: mon.dual-mode-sup ? 1.0 : 0.42;
-                                Text { text: is-en ? "Frame Rate Boost" : "Potenziamento freq. foto"; color: #e4e8f2; font-size: 14px; font-weight: 600; vertical-alignment: center; }
-                                AdvToggle { checked: mon.frame-rate-boost; enabled: mon.dual-mode-sup; accent: root.accent; toggled(v) => { root.set-gamevisual-setting(mon.id, "frame_rate_boost", v ? 1 : 0); } }
-                            }
-
-                            AdvDivider {}
-
-                            // VRR (Variable Refresh Rate)
-                            HorizontalLayout {
-                                alignment: space-between;
-                                opacity: mon.vrr-sup ? 1.0 : 0.42;
-                                Text { text: is-en ? "Variable Refresh Rate (VRR)" : "Freq. di agg. var. (VRR)"; color: #e4e8f2; font-size: 14px; font-weight: 600; vertical-alignment: center; }
-                                AdvToggle { checked: mon.vrr-enabled; enabled: mon.vrr-sup; accent: root.accent; toggled(v) => { root.set-gamevisual-setting(mon.id, "vrr_enabled", v ? 1 : 0); } }
-                            }
-
-                            AdvDivider {}
-
-                            // Aspect Control
-                            HorizontalLayout {
-                                spacing: 12px;
-                                opacity: mon.aspect-control-sup ? 1.0 : 0.42;
-                                property <[int]> ac-vals: [1, 2, 3, 5];
-                                property <int> ac-idx:
-                                    mon.aspect-control == 2 ? 1 :
-                                    (mon.aspect-control == 3 ? 2 : (mon.aspect-control == 5 ? 3 : 0));
-                                Text { text: is-en ? "Aspect Control" : "Controllo del formato"; color: #e4e8f2; font-size: 14px; font-weight: 600; width: 150px; vertical-alignment: center; }
-                                HorizontalLayout {
-                                    horizontal-stretch: 1;
+                            if mon.is-oled : VerticalLayout {
+                                spacing: 10px;
+                                AdvDivider {}
+                                VerticalLayout {
                                     spacing: 6px;
-                                    for lbl[idx] in (is-en ? ["1:1", "Fill", "Aspect", "Full"] : ["1:1", "Riempi", "Rapporto", "Pieno"]) : AdvChip {
-                                        property <int> val: ac-vals[idx];
-                                        horizontal-stretch: 1; min-width: 0px; text: lbl; active: mon.aspect-control == val; enabled: mon.aspect-control-sup; wheel-enabled: true; accent: root.accent;
-                                        clicked => { root.set-gamevisual-setting(mon.id, "aspect_control", val); }
-                                        wheel-step(d) => { root.set-gamevisual-setting(mon.id, "aspect_control", ac-vals[Math.clamp(ac-idx + d, 0, 3)]); }
+                                    HorizontalLayout {
+                                        spacing: 16px;
+                                        Text { text: is-en ? "OLED Anti-Flicker" : "Anti sfarfallio OLED"; color: #e4e8f2; font-size: 14px; font-weight: 600; width: 190px; vertical-alignment: center; }
+                                        AdvSlider { horizontal-stretch: 1; value: mon.oled-flicker; minimum: 0; maximum: Math.max(2, mon.oled-flicker-max); enabled: mon.is-oled; track-color: root.accent; glow-style: root.glow-style; changed(v) => { root.set-gamevisual-setting(mon.id, "oled_flicker", v); } }
+                                        Text { text: "\{mon.oled-flicker}"; color: #ffffff; font-size: 13.5px; font-weight: 700; width: 42px; horizontal-alignment: right; vertical-alignment: center; }
                                     }
+                                    ParamActionBar { dirty: pending-flags.oled-flicker; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "oled_flicker"); } undo-clicked => { root.undo-param(mon.id, "oled_flicker"); } save-clicked => { root.save-param(mon.id, "oled_flicker"); } }
                                 }
                             }
 
-                            AdvDivider {}
+                            // Dynamic Shadow Boost
+                            if mon.dynamic-shadow-boost-sup : VerticalLayout {
+                                spacing: 10px;
+                                AdvDivider {}
+                                VerticalLayout {
+                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        alignment: space-between;
+                                        Text { text: is-en ? "Dynamic Shadow Boost" : "Shadow Boost dinamico"; color: #e4e8f2; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                                        AdvToggle { checked: mon.dynamic-shadow-boost; enabled: mon.dynamic-shadow-boost-sup; accent: root.accent; toggled(v) => { root.set-gamevisual-setting(mon.id, "dynamic_shadow_boost", v ? 1 : 0); } }
+                                    }
+                                    ParamActionBar { dirty: pending-flags.dynamic-shadow-boost; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "dynamic_shadow_boost"); } undo-clicked => { root.undo-param(mon.id, "dynamic_shadow_boost"); } save-clicked => { root.save-param(mon.id, "dynamic_shadow_boost"); } }
+                                }
+                            }
+
+                            // Frame Rate Boost
+                            if mon.dual-mode-sup : VerticalLayout {
+                                spacing: 10px;
+                                AdvDivider {}
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text { text: is-en ? "Frame Rate Boost" : "Potenziamento freq. foto"; color: #e4e8f2; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                                    AdvToggle { checked: mon.frame-rate-boost; enabled: mon.dual-mode-sup; accent: root.accent; toggled(v) => { root.set-gamevisual-setting(mon.id, "frame_rate_boost", v ? 1 : 0); } }
+                                }
+                            }
+
+                            // VRR (Variable Refresh Rate)
+                            if mon.vrr-sup : VerticalLayout {
+                                spacing: 10px;
+                                AdvDivider {}
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text { text: is-en ? "Variable Refresh Rate (VRR)" : "Freq. di agg. var. (VRR)"; color: #e4e8f2; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                                    AdvToggle { checked: mon.vrr-enabled; enabled: mon.vrr-sup; accent: root.accent; toggled(v) => { root.set-gamevisual-setting(mon.id, "vrr_enabled", v ? 1 : 0); } }
+                                }
+                            }
+
+                            // Aspect Control (usa le opzioni reali del profilo monitor, es. VG34VQ3B: 2, 16, 40, 11)
+                            if mon.aspect-control-sup && mon.aspect-control-options.length > 0 : VerticalLayout {
+                                spacing: 10px;
+                                AdvDivider {}
+                                VerticalLayout {
+                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        Text { text: is-en ? "Aspect Control" : "Controllo del formato"; color: #e4e8f2; font-size: 14px; font-weight: 600; width: 150px; vertical-alignment: center; }
+                                        HorizontalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 6px;
+                                            for opt in mon.aspect-control-options : AdvChip {
+                                                horizontal-stretch: 1; min-width: 0px; text: opt.label; active: mon.aspect-control == opt.value; enabled: mon.aspect-control-sup; accent: root.accent;
+                                                clicked => { root.set-gamevisual-setting(mon.id, "aspect_control", opt.value); }
+                                            }
+                                        }
+                                    }
+                                    ParamActionBar { dirty: pending-flags.aspect-control; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "aspect_control"); } undo-clicked => { root.undo-param(mon.id, "aspect_control"); } save-clicked => { root.save-param(mon.id, "aspect_control"); } }
+                                }
+                            }
 
                             // Color Space
-                            HorizontalLayout {
-                                spacing: 12px;
-                                opacity: mon.color-space-sup ? 1.0 : 0.42;
-                                Text { text: is-en ? "Color Space" : "Spazio Colore"; color: #e4e8f2; font-size: 14px; font-weight: 600; width: 150px; vertical-alignment: center; }
-                                HorizontalLayout {
-                                    horizontal-stretch: 1;
+                            if mon.color-space-sup : VerticalLayout {
+                                spacing: 10px;
+                                AdvDivider {}
+                                VerticalLayout {
                                     spacing: 6px;
-                                    for lbl[idx] in (is-en ? ["Wide Gamut", "sRGB", "DCI-P3"] : ["Gamma ampia", "sRGB", "DCI-P3"]) : AdvChip {
-                                        horizontal-stretch: 1; min-width: 0px; text: lbl; active: mon.color-space == idx; enabled: mon.color-space-sup; wheel-enabled: true; accent: root.accent;
-                                        clicked => { root.set-gamevisual-setting(mon.id, "color_space", idx); }
-                                        wheel-step(d) => { root.set-gamevisual-setting(mon.id, "color_space", Math.clamp(mon.color-space + d, 0, 2)); }
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        Text { text: is-en ? "Color Space" : "Spazio Colore"; color: #e4e8f2; font-size: 14px; font-weight: 600; width: 150px; vertical-alignment: center; }
+                                        HorizontalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 6px;
+                                            for lbl[idx] in (is-en ? ["Wide Gamut", "sRGB", "DCI-P3"] : ["Gamma ampia", "sRGB", "DCI-P3"]) : AdvChip {
+                                                horizontal-stretch: 1; min-width: 0px; text: lbl; active: mon.color-space == idx; enabled: mon.color-space-sup; wheel-enabled: true; accent: root.accent;
+                                                clicked => { root.set-gamevisual-setting(mon.id, "color_space", idx); }
+                                                wheel-step(d) => { root.set-gamevisual-setting(mon.id, "color_space", Math.clamp(mon.color-space + d, 0, 2)); }
+                                            }
+                                        }
                                     }
+                                    ParamActionBar { dirty: pending-flags.color-space; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "color_space"); } undo-clicked => { root.undo-param(mon.id, "color_space"); } save-clicked => { root.save-param(mon.id, "color_space"); } }
                                 }
                             }
                         }
@@ -880,52 +910,66 @@ export component MonitorAdvancedView inherits Rectangle {
                             AdvDivider {}
 
                             // Dynamic Color Boost (DCB)
-                            HorizontalLayout {
-                                spacing: 12px;
-                                Text { text: "Dynamic Color Boost"; color: #e4e8f2; font-size: 14px; font-weight: 600; width: 150px; vertical-alignment: center; }
+                            VerticalLayout {
+                                spacing: 6px;
+                                opacity: mon.aoc-dcb-hw ? 1.0 : 0.42;
                                 HorizontalLayout {
-                                    horizontal-stretch: 1;
-                                    spacing: 6px;
-                                    for dcb[idx] in (is-en
-                                        ? ["Off", "Full", "Nature", "Green", "Sky", "Auto", "Demo"]
-                                        : ["Off", "Comp.", "Nat.", "Verde", "Cielo", "Auto", "Demo"]) : AdvChip {
-                                        horizontal-stretch: 1; min-width: 0px; text: dcb; active: mon.aoc-dcb-mode == idx; wheel-enabled: true; accent: root.accent;
-                                        clicked => { root.aoc-set-setting(mon.id, "dcb_mode", idx); }
-                                        wheel-step(d) => { root.aoc-set-setting(mon.id, "dcb_mode", Math.clamp(mon.aoc-dcb-mode + d, 0, 6)); }
+                                    spacing: 12px;
+                                    Text { text: "Dynamic Color Boost"; color: #e4e8f2; font-size: 14px; font-weight: 600; width: 150px; vertical-alignment: center; }
+                                    HorizontalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 6px;
+                                        for dcb[idx] in (is-en
+                                            ? ["Off", "Full", "Nature", "Green", "Sky", "Auto", "Demo"]
+                                            : ["Off", "Comp.", "Nat.", "Verde", "Cielo", "Auto", "Demo"]) : AdvChip {
+                                            horizontal-stretch: 1; min-width: 0px; text: dcb; active: mon.aoc-dcb-mode == idx; enabled: mon.aoc-dcb-hw; wheel-enabled: true; accent: root.accent;
+                                            clicked => { root.aoc-set-setting(mon.id, "dcb_mode", idx); }
+                                            wheel-step(d) => { root.aoc-set-setting(mon.id, "dcb_mode", Math.clamp(mon.aoc-dcb-mode + d, 0, 6)); }
+                                        }
                                     }
                                 }
+                                if mon.aoc-dcb-hw : ParamActionBar { dirty: pending-flags.aoc-dcb-mode; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "aoc_dcb_mode"); } undo-clicked => { root.undo-param(mon.id, "aoc_dcb_mode"); } save-clicked => { root.save-param(mon.id, "aoc_dcb_mode"); } }
                             }
 
                             AdvDivider {}
 
                             // Gamma AOC
-                            HorizontalLayout {
-                                spacing: 12px;
-                                Text { text: "Gamma"; color: #e4e8f2; font-size: 14px; font-weight: 600; width: 150px; vertical-alignment: center; }
+                            VerticalLayout {
+                                spacing: 6px;
+                                opacity: mon.aoc-gamma-hw ? 1.0 : 0.42;
                                 HorizontalLayout {
-                                    horizontal-stretch: 1;
-                                    spacing: 6px;
-                                    for gm[idx] in ["Gamma1 (2.2)", "Gamma2 (2.0)", "Gamma3 (2.4)"] : AdvChip {
-                                        horizontal-stretch: 1; min-width: 0px; text: gm; active: mon.aoc-gamma-mode == idx; wheel-enabled: true; accent: root.accent;
-                                        clicked => { root.aoc-set-setting(mon.id, "gamma", idx); }
-                                        wheel-step(d) => { root.aoc-set-setting(mon.id, "gamma", Math.clamp(mon.aoc-gamma-mode + d, 0, 2)); }
+                                    spacing: 12px;
+                                    Text { text: "Gamma"; color: #e4e8f2; font-size: 14px; font-weight: 600; width: 150px; vertical-alignment: center; }
+                                    HorizontalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 6px;
+                                        for gm[idx] in ["Gamma1 (2.2)", "Gamma2 (2.0)", "Gamma3 (2.4)"] : AdvChip {
+                                            horizontal-stretch: 1; min-width: 0px; text: gm; active: mon.aoc-gamma-mode == idx; enabled: mon.aoc-gamma-hw; wheel-enabled: true; accent: root.accent;
+                                            clicked => { root.aoc-set-setting(mon.id, "gamma", idx); }
+                                            wheel-step(d) => { root.aoc-set-setting(mon.id, "gamma", Math.clamp(mon.aoc-gamma-mode + d, 0, 2)); }
+                                        }
                                     }
                                 }
+                                if mon.aoc-gamma-hw : ParamActionBar { dirty: pending-flags.aoc-gamma-mode; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "aoc_gamma_mode"); } undo-clicked => { root.undo-param(mon.id, "aoc_gamma_mode"); } save-clicked => { root.save-param(mon.id, "aoc_gamma_mode"); } }
                             }
 
                             if mon.aoc-image-ratio-options.length > 0 : AdvDivider {}
 
-                            if mon.aoc-image-ratio-options.length > 0 : HorizontalLayout {
-                                spacing: 12px;
-                                Text { text: is-en ? "Image Ratio" : "Rapporto Immagine"; color: #e4e8f2; font-size: 14px; font-weight: 600; width: 150px; vertical-alignment: center; }
+                            if mon.aoc-image-ratio-options.length > 0 : VerticalLayout {
+                                spacing: 6px;
                                 HorizontalLayout {
-                                    horizontal-stretch: 1;
-                                    spacing: 6px;
-                                    for opt in mon.aoc-image-ratio-options : AdvChip {
-                                        horizontal-stretch: 1; min-width: 0px; text: opt.label; active: mon.aoc-image-ratio == opt.value; accent: root.accent;
-                                        clicked => { root.aoc-set-image-ratio(mon.id, opt.value); }
+                                    spacing: 12px;
+                                    Text { text: is-en ? "Image Ratio" : "Rapporto Immagine"; color: #e4e8f2; font-size: 14px; font-weight: 600; width: 150px; vertical-alignment: center; }
+                                    HorizontalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 6px;
+                                        for opt in mon.aoc-image-ratio-options : AdvChip {
+                                            horizontal-stretch: 1; min-width: 0px; text: opt.label; active: mon.aoc-image-ratio == opt.value; accent: root.accent;
+                                            clicked => { root.aoc-set-image-ratio(mon.id, opt.value); }
+                                        }
                                     }
                                 }
+                                ParamActionBar { dirty: pending-flags.aoc-image-ratio; lang-en: root.is-en; accent-color: root.accent; compact: root.is-compact; reset-clicked => { root.reset-param(mon.id, "aoc_image_ratio"); } undo-clicked => { root.undo-param(mon.id, "aoc_image_ratio"); } save-clicked => { root.save-param(mon.id, "aoc_image_ratio"); } }
                             }
 
                             AdvDivider {}
@@ -967,10 +1011,12 @@ export component MonitorAdvancedView inherits Rectangle {
                             // D-Sub Auto Adjust
                             HorizontalLayout {
                                 alignment: space-between;
+                                opacity: mon.aoc-dsub-avail ? 1.0 : 0.42;
                                 Text { text: is-en ? "D-Sub / VGA Auto Adjust" : "Regolazione Auto D-Sub / VGA"; color: #e4e8f2; font-size: 14px; font-weight: 600; vertical-alignment: center; }
                                 AdvChip {
                                     width: 140px;
                                     text: is-en ? "Auto Adjust" : "Regola Auto";
+                                    enabled: mon.aoc-dsub-avail;
                                     accent: root.accent;
                                     clicked => { root.aoc-dsub-auto(mon.id); }
                                 }
@@ -1148,6 +1194,16 @@ export component MonitorAdvancedView inherits Rectangle {
                                         text: vcp.is-read-only ? (is-en ? "Read-Only (\{vcp.current})" : "Solo Lettura (\{vcp.current})") : "\{vcp.current} / \{vcp.max}";
                                         color: #9aa3b5; font-size: 12.5px; vertical-alignment: center; horizontal-alignment: right;
                                     }
+                                }
+
+                                if !vcp.is-read-only : ParamActionBar {
+                                    dirty: vcp.dirty;
+                                    lang-en: root.is-en;
+                                    accent-color: root.accent;
+                                    compact: root.is-compact;
+                                    reset-clicked => { root.reset-param(mon.id, "vcp_" + vcp.code); }
+                                    undo-clicked => { root.undo-param(mon.id, "vcp_" + vcp.code); }
+                                    save-clicked => { root.save-param(mon.id, "vcp_" + vcp.code); }
                                 }
                             }
                         }

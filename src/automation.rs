@@ -46,6 +46,7 @@ extern "system" {
     fn RegisterHotKey(hwnd: isize, id: i32, fs_modifiers: u32, vk: u32) -> i32;
     fn UnregisterHotKey(hwnd: isize, id: i32) -> i32;
     fn GetMessageW(lp_msg: *mut Msg, hwnd: isize, min: u32, max: u32) -> i32;
+    fn PeekMessageW(lp_msg: *mut Msg, hwnd: isize, min: u32, max: u32, remove_msg: u32) -> i32;
     fn PostThreadMessageW(id_thread: u32, msg: u32, w_param: usize, l_param: isize) -> i32;
 }
 
@@ -228,6 +229,9 @@ impl GlobalHotkeyService {
         std::thread::Builder::new()
             .name("global-hotkeys".into())
             .spawn(move || unsafe {
+                // Force Win32 message queue creation BEFORE publishing thread ID
+                let mut init_msg: Msg = std::mem::zeroed();
+                let _ = PeekMessageW(&mut init_msg, 0, 0, 0, 0);
                 let tid = GetCurrentThreadId();
                 worker_tid.store(tid, std::sync::atomic::Ordering::Release);
 

@@ -6,7 +6,7 @@ use windows_sys::Win32::Devices::Display::{
     DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE,
     DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
     DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE, DISPLAYCONFIG_SOURCE_DEVICE_NAME,
-    DISPLAYCONFIG_TOPOLOGY_CLONE, DISPLAYCONFIG_TOPOLOGY_EXTEND,
+    DISPLAYCONFIG_TOPOLOGY_CLONE,
     DISPLAYCONFIG_TOPOLOGY_EXTERNAL, DISPLAYCONFIG_TOPOLOGY_ID,
     DISPLAYCONFIG_TOPOLOGY_INTERNAL, QDC_DATABASE_CURRENT, QDC_ONLY_ACTIVE_PATHS,
     SDC_APPLY, SDC_TOPOLOGY_CLONE, SDC_TOPOLOGY_EXTEND, SDC_TOPOLOGY_EXTERNAL,
@@ -171,8 +171,23 @@ pub fn set_refresh_rate(gdi_device: &str, hz: u32) -> Result<(), String> {
     }
 
     const DM_DISPLAYFREQUENCY_FLAG: u32 = 0x00400000;
+    const CDS_TEST_FLAG: u32 = 0x00000002;
     dm.dmDisplayFrequency = hz;
     dm.dmFields |= DM_DISPLAYFREQUENCY_FLAG;
+
+    // Pre-validazione sicura con CDS_TEST per evitare schermate nere su frequenze non supportate
+    let test_res = unsafe {
+        ChangeDisplaySettingsExW(
+            dev_w.as_ptr(),
+            &dm,
+            std::ptr::null_mut(),
+            CDS_TEST_FLAG,
+            std::ptr::null(),
+        )
+    };
+    if test_res != DISP_CHANGE_SUCCESSFUL {
+        return Err(format!("Frequenza {}Hz non supportata dal driver (test {})", hz, test_res));
+    }
 
     let res = unsafe {
         ChangeDisplaySettingsExW(
@@ -188,6 +203,27 @@ pub fn set_refresh_rate(gdi_device: &str, hz: u32) -> Result<(), String> {
     } else {
         Err(format!("Cambio refresh rate {}Hz fallito (codice {})", hz, res))
     }
+}
+
+/// Lettura ultra-leggera della modalità corrente (1 sola chiamata Win32, zero allocazioni).
+pub fn query_current_display_settings(gdi_device: &str) -> Option<(u32, u32, u32, u32)> {
+    if gdi_device.is_empty() {
+        return None;
+    }
+    let dev_w = utf16_z(gdi_device);
+    let mut dm: DEVMODEW = unsafe { std::mem::zeroed() };
+    dm.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+    if unsafe { EnumDisplaySettingsExW(dev_w.as_ptr(), ENUM_CURRENT_SETTINGS, &mut dm, 0) } == 0 {
+        return None;
+    }
+    let cur_orient = unsafe { dm.Anonymous1.Anonymous2.dmDisplayOrientation };
+    let orientation_deg = match cur_orient {
+        1 => 90,
+        2 => 180,
+        3 => 270,
+        _ => 0,
+    };
+    Some((dm.dmPelsWidth, dm.dmPelsHeight, dm.dmDisplayFrequency, orientation_deg))
 }
 
 pub fn query_display_modes(gdi_device: &str) -> (u32, u32, u32, Vec<DisplayModeOption>) {
@@ -220,8 +256,8 @@ pub fn query_display_modes(gdi_device: &str) -> (u32, u32, u32, Vec<DisplayModeO
             break;
         }
         if dm.dmBitsPerPel >= 32
-            && dm.dmPelsWidth >= 800
-            && dm.dmPelsHeight >= 600
+            && dm.dmPelsWidth.max(dm.dmPelsHeight) >= 800
+            && dm.dmPelsWidth.min(dm.dmPelsHeight) >= 600
             && dm.dmDisplayFrequency > 0
         {
             seen.insert((dm.dmPelsWidth, dm.dmPelsHeight, dm.dmDisplayFrequency));
@@ -268,10 +304,24 @@ pub fn set_display_mode(gdi_device: &str, width: u32, height: u32, hz: u32) -> R
     const DM_PELSWIDTH_FLAG: u32 = 0x00080000;
     const DM_PELSHEIGHT_FLAG: u32 = 0x00100000;
     const DM_DISPLAYFREQUENCY_FLAG: u32 = 0x00400000;
+    const CDS_TEST_FLAG: u32 = 0x00000002;
     dm.dmPelsWidth = width;
     dm.dmPelsHeight = height;
     dm.dmDisplayFrequency = hz;
     dm.dmFields |= DM_PELSWIDTH_FLAG | DM_PELSHEIGHT_FLAG | DM_DISPLAYFREQUENCY_FLAG;
+
+    let test_res = unsafe {
+        ChangeDisplaySettingsExW(
+            dev_w.as_ptr(),
+            &dm,
+            std::ptr::null_mut(),
+            CDS_TEST_FLAG,
+            std::ptr::null(),
+        )
+    };
+    if test_res != DISP_CHANGE_SUCCESSFUL {
+        return Err(format!("Modalità {}x{} {}Hz non supportata (test {})", width, height, hz, test_res));
+    }
 
     let res = unsafe {
         ChangeDisplaySettingsExW(
@@ -418,15 +468,19 @@ pub fn query_dpi_scale(gdi_device: &str) -> (u32, Vec<u32>) {
             pkt.header.adapterId = path.sourceInfo.adapterId;
             pkt.header.id = path.sourceInfo.id;
             if DisplayConfigGetDeviceInfo(&mut pkt.header) == 0 {
-                let min_r = pkt.min_scale_rel;
-                let max_r = pkt.max_scale_rel.max(min_r);
+                let min_r = pkt.min_scale_rel.clamp(-12, 12);
+                let max_r = pkt.max_scale_rel.clamp(min_r, 12);
                 let zero_idx = min_r.saturating_neg().clamp(0, (DPI_SCALE_TABLE.len() as i32) - 1);
-                let cur_idx = (zero_idx + pkt.cur_scale_rel).clamp(0, (DPI_SCALE_TABLE.len() as i32) - 1) as usize;
+                let cur_idx = zero_idx
+                    .saturating_add(pkt.cur_scale_rel)
+                    .clamp(0, (DPI_SCALE_TABLE.len() as i32) - 1) as usize;
                 let cur_pct = DPI_SCALE_TABLE[cur_idx];
 
                 let mut avail = Vec::new();
                 for rel in min_r..=max_r {
-                    let idx = (zero_idx + rel).clamp(0, (DPI_SCALE_TABLE.len() as i32) - 1) as usize;
+                    let idx = zero_idx
+                        .saturating_add(rel)
+                        .clamp(0, (DPI_SCALE_TABLE.len() as i32) - 1) as usize;
                     let pct = DPI_SCALE_TABLE[idx];
                     if pct <= 500 && !avail.contains(&pct) {
                         avail.push(pct);
@@ -523,7 +577,9 @@ fn read_reg_binary(subkey: &str, value_name: &str) -> Option<Vec<u8>> {
             std::ptr::null_mut(),
             &mut len,
         ) != 0
+            || kind != windows_sys::Win32::System::Registry::REG_BINARY
             || len == 0
+            || len > 65_536
         {
             let _ = RegCloseKey(hkey);
             return None;
@@ -578,11 +634,17 @@ fn write_reg_binary(subkey: &str, value_name: &str, data: &[u8]) -> Result<(), S
 }
 
 fn bump_cloudstore_timestamp(data: &mut [u8]) {
+    // I timestamp CloudStore sono varint protobuf 7-bit (bit 7 = flag di continuazione).
+    // Preserviamo intatto il bit 7 di ogni byte per non corrompere il framing protobuf.
     if data.len() >= 15 {
-        for i in 10..15 {
-            if data[i] != 0xFF {
-                data[i] = data[i].wrapping_add(1);
+        for b in &mut data[10..15] {
+            let cont = *b & 0x80;
+            let low7 = *b & 0x7F;
+            if low7 < 0x7F {
+                *b = cont | (low7 + 1);
                 break;
+            } else {
+                *b = cont;
             }
         }
     }
@@ -796,10 +858,10 @@ pub fn build_gamma_ramp(cfg: &SoftwareLutSettings) -> [u16; 768] {
         let norm = (i as f64) / 255.0;
         let mut adj = norm.powf(inv_gamma);
 
-        // Shadow Control: non-linear lift/crush focused on shadows (norm < 0.6) without clipping highlights
-        if shadow_delta.abs() > 0.001 {
-            let shadow_weight = (1.0 - adj).powf(2.1);
-            adj = (adj + shadow_delta * 0.22 * shadow_weight).clamp(0.0, 1.0);
+        // Shadow Control: non-linear lift/crush focused on shadows while keeping pure black (i=0) anchored at 0
+        if shadow_delta.abs() > 0.001 && adj > 0.0 {
+            let shadow_weight = adj.powf(0.45) * (1.0 - adj).powf(2.1);
+            adj = (adj + shadow_delta * 0.28 * shadow_weight).clamp(0.0, 1.0);
         }
 
         // Game Color: S-curve punch around midpoint
@@ -826,14 +888,23 @@ pub fn apply_software_lut(gdi_device: &str, cfg: &SoftwareLutSettings) -> bool {
         return false;
     }
     let ramp = build_gamma_ramp(cfg);
+    let drv_w = utf16_z("DISPLAY");
     let dev_w = utf16_z(gdi_device);
     unsafe {
-        let hdc = CreateDCW(
-            std::ptr::null(),
+        let mut hdc = CreateDCW(
+            drv_w.as_ptr(),
             dev_w.as_ptr(),
             std::ptr::null(),
             std::ptr::null(),
         );
+        if hdc.is_null() {
+            hdc = CreateDCW(
+                std::ptr::null(),
+                dev_w.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+            );
+        }
         if hdc.is_null() {
             return false;
         }
@@ -848,39 +919,44 @@ pub fn reset_software_lut(gdi_device: &str) -> bool {
 }
 
 pub fn query_display_topology() -> &'static str {
+    const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
     unsafe {
-        let mut path_count = 0u32;
-        let mut mode_count = 0u32;
-        if GetDisplayConfigBufferSizes(QDC_DATABASE_CURRENT, &mut path_count, &mut mode_count) != 0
-            || path_count == 0
-        {
-            return "extend";
+        for _ in 0..4 {
+            let mut path_count = 0u32;
+            let mut mode_count = 0u32;
+            if GetDisplayConfigBufferSizes(QDC_DATABASE_CURRENT, &mut path_count, &mut mode_count) != 0
+                || path_count == 0
+            {
+                return "extend";
+            }
+            let mut paths = vec![std::mem::zeroed::<DISPLAYCONFIG_PATH_INFO>(); path_count as usize];
+            let mut modes = vec![std::mem::zeroed::<DISPLAYCONFIG_MODE_INFO>(); mode_count as usize];
+            let mut topology_id: DISPLAYCONFIG_TOPOLOGY_ID = 0;
+            let status = QueryDisplayConfig(
+                QDC_DATABASE_CURRENT,
+                &mut path_count,
+                paths.as_mut_ptr(),
+                &mut mode_count,
+                modes.as_mut_ptr(),
+                &mut topology_id,
+            );
+            if status == ERROR_INSUFFICIENT_BUFFER {
+                continue;
+            }
+            if status != 0 {
+                return "extend";
+            }
+            return if topology_id == DISPLAYCONFIG_TOPOLOGY_INTERNAL {
+                "internal"
+            } else if topology_id == DISPLAYCONFIG_TOPOLOGY_CLONE {
+                "clone"
+            } else if topology_id == DISPLAYCONFIG_TOPOLOGY_EXTERNAL {
+                "external"
+            } else {
+                "extend"
+            };
         }
-        let mut paths = vec![std::mem::zeroed::<DISPLAYCONFIG_PATH_INFO>(); path_count as usize];
-        let mut modes = vec![std::mem::zeroed::<DISPLAYCONFIG_MODE_INFO>(); mode_count as usize];
-        let mut topology_id: DISPLAYCONFIG_TOPOLOGY_ID = 0;
-        let status = QueryDisplayConfig(
-            QDC_DATABASE_CURRENT,
-            &mut path_count,
-            paths.as_mut_ptr(),
-            &mut mode_count,
-            modes.as_mut_ptr(),
-            &mut topology_id,
-        );
-        if status != 0 {
-            return "extend";
-        }
-        if topology_id == DISPLAYCONFIG_TOPOLOGY_INTERNAL {
-            "internal"
-        } else if topology_id == DISPLAYCONFIG_TOPOLOGY_CLONE {
-            "clone"
-        } else if topology_id == DISPLAYCONFIG_TOPOLOGY_EXTERNAL {
-            "external"
-        } else if topology_id == DISPLAYCONFIG_TOPOLOGY_EXTEND {
-            "extend"
-        } else {
-            "extend"
-        }
+        "extend"
     }
 }
 

@@ -56,6 +56,13 @@ fn make_sample_monitors() -> Vec<UiMonitor> {
         variable_od_sup: true,
         elmb_sup: true,
         aspect_control_sup: true,
+        aspect_control_options: ModelRc::from(Rc::new(VecModel::from(vec![
+            UiVcpOption { value: 2, label: "Pieno (21:9)".into() },
+            UiVcpOption { value: 3, label: "16:9 (Aspect)".into() },
+            UiVcpOption { value: 1, label: "1:1 / Quadrato".into() },
+            UiVcpOption { value: 4, label: "16:9 (27\" Sim.)".into() },
+            UiVcpOption { value: 5, label: "16:9 (24.5\" Sim.)".into() },
+        ]))),
         color_space_sup: true,
         bright_preset_1: 100,
         bright_preset_2: 65,

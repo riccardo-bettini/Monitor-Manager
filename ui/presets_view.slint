@@ -1,0 +1,1222 @@
+import { ScrollView } from "std-widgets.slint";
+import { UiPresetSummary, UiPresetTarget } from "types.slint";
+
+// ============================================================================
+// ICONE VETTORIALI STANDARD PER PRESET MULTI-MONITOR
+// ============================================================================
+export component PresetIconGlyph inherits Rectangle {
+    in property <string> icon-id: "monitor";
+    in property <color> icon-color: #c3c9d5;
+    width: 18px;
+    height: 18px;
+    background: transparent;
+
+    // 1. Monitor
+    if icon-id == "monitor" || (icon-id != "gaming" && icon-id != "work" && icon-id != "cinema" && icon-id != "moon" && icon-id != "sun" && icon-id != "bolt" && icon-id != "star") : Rectangle {
+        width: 18px;
+        height: 18px;
+        background: transparent;
+        Rectangle {
+            x: 1px; y: 2px; width: 16px; height: 11px;
+            border-radius: 2px; border-width: 1.6px; border-color: root.icon-color;
+        }
+        Rectangle { x: 8px; y: 13px; width: 2px; height: 2px; background: root.icon-color; }
+        Rectangle { x: 5px; y: 15px; width: 8px; height: 1.6px; border-radius: 0.8px; background: root.icon-color; }
+    }
+
+    // 2. Gaming (Gamepad / Crosshair)
+    if icon-id == "gaming" : Path {
+        width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 1.9px; stroke-line-cap: round;
+        MoveTo { x: 12; y: 3; } LineTo { x: 12; y: 7; }
+        MoveTo { x: 12; y: 17; } LineTo { x: 12; y: 21; }
+        MoveTo { x: 3; y: 12; } LineTo { x: 7; y: 12; }
+        MoveTo { x: 17; y: 12; } LineTo { x: 21; y: 12; }
+        MoveTo { x: 12; y: 6; }
+        ArcTo { radius-x: 6; radius-y: 6; large-arc: true; sweep: true; x: 11.99; y: 6; }
+    }
+
+    // 3. Work (Briefcase)
+    if icon-id == "work" : Path {
+        width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 1.8px; stroke-line-cap: round; stroke-line-join: round;
+        MoveTo { x: 3; y: 8; } LineTo { x: 21; y: 8; } LineTo { x: 21; y: 19; } LineTo { x: 3; y: 19; } Close {}
+        MoveTo { x: 8; y: 8; } LineTo { x: 8; y: 5; } LineTo { x: 16; y: 5; } LineTo { x: 16; y: 8; }
+    }
+
+    // 4. Cinema (Play / Film)
+    if icon-id == "cinema" : Path {
+        width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 1.8px; stroke-line-cap: round; stroke-line-join: round;
+        MoveTo { x: 3; y: 5; } LineTo { x: 21; y: 5; } LineTo { x: 21; y: 19; } LineTo { x: 3; y: 19; } Close {}
+        MoveTo { x: 10; y: 9; } LineTo { x: 16; y: 12; } LineTo { x: 10; y: 15; } Close {}
+    }
+
+    // 5. Moon (Night)
+    if icon-id == "moon" : Path {
+        width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 1.9px; stroke-line-cap: round; stroke-line-join: round;
+        MoveTo { x: 19; y: 14.5; }
+        ArcTo { radius-x: 7.5; radius-y: 7.5; large-arc: true; sweep: true; x: 10.5; y: 4.5; }
+        ArcTo { radius-x: 6.0; radius-y: 6.0; large-arc: false; sweep: false; x: 19; y: 14.5; }
+    }
+
+    // 6. Sun (Day)
+    if icon-id == "sun" : Path {
+        width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 1.8px; stroke-line-cap: round;
+        MoveTo { x: 12; y: 7.5; }
+        ArcTo { radius-x: 4.5; radius-y: 4.5; large-arc: true; sweep: true; x: 11.99; y: 7.5; }
+        MoveTo { x: 12; y: 2.5; } LineTo { x: 12; y: 5; }
+        MoveTo { x: 12; y: 19; } LineTo { x: 12; y: 21.5; }
+        MoveTo { x: 2.5; y: 12; } LineTo { x: 5; y: 12; }
+        MoveTo { x: 19; y: 12; } LineTo { x: 21.5; y: 12; }
+        MoveTo { x: 5.3; y: 5.3; } LineTo { x: 7.1; y: 7.1; }
+        MoveTo { x: 16.9; y: 16.9; } LineTo { x: 18.7; y: 18.7; }
+        MoveTo { x: 18.7; y: 5.3; } LineTo { x: 16.9; y: 7.1; }
+        MoveTo { x: 7.1; y: 16.9; } LineTo { x: 5.3; y: 18.7; }
+    }
+
+    // 7. Bolt (Performance / Turbo)
+    if icon-id == "bolt" : Path {
+        width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 1.9px; stroke-line-cap: round; stroke-line-join: round;
+        MoveTo { x: 13; y: 2.5; } LineTo { x: 5; y: 13.5; } LineTo { x: 12; y: 13.5; }
+        LineTo { x: 11; y: 21.5; } LineTo { x: 19; y: 10.5; } LineTo { x: 12; y: 10.5; } Close {}
+    }
+
+    // 8. Star (Favorite)
+    if icon-id == "star" : Path {
+        width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 1.8px; stroke-line-cap: round; stroke-line-join: round;
+        MoveTo { x: 12; y: 3; } LineTo { x: 14.8; y: 8.8; } LineTo { x: 21; y: 9.7; }
+        LineTo { x: 16.5; y: 14.1; } LineTo { x: 17.6; y: 20.3; } LineTo { x: 12; y: 17.3; }
+        LineTo { x: 6.4; y: 20.3; } LineTo { x: 7.5; y: 14.1; } LineTo { x: 3; y: 9.7; }
+        LineTo { x: 9.2; y: 8.8; } Close {}
+    }
+}
+
+component PresetToggle inherits Rectangle {
+    in property <bool> checked: false;
+    in property <color> accent: #f05a46;
+    callback toggled(bool);
+
+    width: 34px;
+    height: 18px;
+    border-radius: 9px;
+    background: root.checked ? root.accent : #2c3240;
+    border-width: 1px;
+    border-color: root.checked ? root.accent : #3f4758;
+
+    Rectangle {
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        y: 3px;
+        x: root.checked ? 19px : 3px;
+        background: #ffffff;
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(!root.checked); }
+    }
+}
+
+component PresetStepper inherits Rectangle {
+    in property <int> value: 50;
+    in property <int> min-val: 0;
+    in property <int> max-val: 100;
+    in property <int> step: 5;
+    in property <string> suffix: "%";
+    in property <bool> enabled: true;
+    in property <color> accent: #f05a46;
+    callback value-changed(int);
+
+    height: 26px;
+    border-radius: 6px;
+    background: #171a21;
+    border-width: 1px;
+    border-color: root.enabled ? #343b4a : #232732;
+    opacity: root.enabled ? 1.0 : 0.45;
+
+    HorizontalLayout {
+        spacing: 2px;
+        padding: 2px;
+
+        Rectangle {
+            width: 24px;
+            border-radius: 4px;
+            background: minus-ta.has-hover && root.enabled ? #2d3342 : transparent;
+            Text { text: "-"; color: #d8dee9; font-size: 14px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            minus-ta := TouchArea {
+                mouse-cursor: root.enabled ? pointer : default;
+                clicked => {
+                    if root.enabled {
+                        root.value-changed(Math.max(root.min-val, root.value - root.step));
+                    }
+                }
+            }
+        }
+
+        Text {
+            min-width: 48px;
+            text: "\{root.value}\{root.suffix}";
+            color: root.enabled ? #ffffff : #7c8596;
+            font-size: 12px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        Rectangle {
+            width: 24px;
+            border-radius: 4px;
+            background: plus-ta.has-hover && root.enabled ? #2d3342 : transparent;
+            Text { text: "+"; color: #d8dee9; font-size: 13px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            plus-ta := TouchArea {
+                mouse-cursor: root.enabled ? pointer : default;
+                clicked => {
+                    if root.enabled {
+                        root.value-changed(Math.min(root.max-val, root.value + root.step));
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component PresetsView inherits Rectangle {
+    in property <bool> is-en: false;
+    in property <color> accent: #f05a46;
+    in property <[UiPresetSummary]> presets: [];
+    in-out property <string> selected-preset-id: "";
+    in-out property <string> edit-name: "";
+    in-out property <string> edit-icon: "monitor";
+    in property <[UiPresetTarget]> edit-targets: [];
+    in property <string> status-message: "";
+
+    callback select-preset(string /* id */);
+    callback create-preset(bool /* capture_live */);
+    callback apply-preset-by-id(string /* id */);
+    callback duplicate-selected-preset();
+    callback delete-selected-preset();
+    callback save-preset-meta(string /* name */, string /* icon */);
+    callback toggle-target-monitor(int /* target_idx */, bool /* enabled */);
+    callback set-target-param(int /* target_idx */, string /* key */, bool /* enabled */, int /* value */);
+
+    background: transparent;
+
+    property <[string]> icon-list: ["monitor", "gaming", "work", "cinema", "moon", "sun", "bolt", "star"];
+    property <bool> confirm-delete: false;
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        padding: 20px;
+        spacing: 14px;
+
+        // Header
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 12px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 3px;
+                Text {
+                    text: root.is-en ? "Multi-Monitor Presets" : "Preset Multi-Monitor";
+                    color: #ffffff;
+                    font-size: 22px;
+                    font-weight: 700;
+                }
+                Text {
+                    text: root.is-en
+                        ? "Apply custom settings across multiple displays simultaneously — only enabled parameters are modified."
+                        : "Applica impostazioni personalizzate su più schermi contemporaneamente — vengono modificati solo i parametri selezionati.";
+                    color: #8f98a8;
+                    font-size: 12.5px;
+                    wrap: word-wrap;
+                }
+            }
+
+            // Cattura stato attuale
+            Rectangle {
+                horizontal-stretch: 0;
+                height: 34px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 8px;
+                background: cap-ta.has-hover ? #2a303e : #1f242e;
+                border-width: 1px;
+                border-color: root.accent.with-alpha(0.55);
+                HorizontalLayout {
+                    padding-left: 12px; padding-right: 12px; spacing: 6px; alignment: center;
+                    Text {
+                        text: root.is-en ? "+ Capture Current" : "+ Cattura attuale";
+                        color: #ffffff;
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+                cap-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.confirm-delete = false;
+                        root.create-preset(true);
+                    }
+                }
+            }
+
+            // Nuovo vuoto
+            Rectangle {
+                horizontal-stretch: 0;
+                height: 34px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 8px;
+                background: new-ta.has-hover ? root.accent.brighter(0.1) : root.accent;
+                HorizontalLayout {
+                    padding-left: 14px; padding-right: 14px; alignment: center;
+                    Text {
+                        text: root.is-en ? "+ New Preset" : "+ Nuovo Preset";
+                        color: #ffffff;
+                        font-size: 12.5px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+                new-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.confirm-delete = false;
+                        root.create-preset(false);
+                    }
+                }
+            }
+        }
+
+        // Banner stato applicazione
+        if root.status-message != "" : Rectangle {
+            vertical-stretch: 0;
+            height: 32px;
+            border-radius: 8px;
+            background: root.accent.with-alpha(0.14);
+            border-width: 1px;
+            border-color: root.accent.with-alpha(0.45);
+            HorizontalLayout {
+                padding-left: 12px; padding-right: 12px;
+                Text {
+                    text: root.status-message;
+                    color: #f3f6fb;
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Corpo a due colonne: Lista Preset (sinistra) + Editor Selettivo (destra)
+        HorizontalLayout {
+            vertical-stretch: 1;
+            preferred-height: 100%;
+            min-height: 260px;
+            spacing: 14px;
+
+            // --- COLONNA SINISTRA: LISTA PRESET ---
+            Rectangle {
+                width: 280px;
+                height: 100%;
+                vertical-stretch: 1;
+                preferred-height: 100%;
+                border-radius: 12px;
+                background: #1b1f27;
+                border-width: 1px;
+                border-color: #2b303c;
+
+                VerticalLayout {
+                    width: 100%;
+                    height: 100%;
+                    padding: 12px;
+                    spacing: 8px;
+
+                    Text {
+                        vertical-stretch: 0;
+                        text: root.is-en ? "SAVED PRESETS" : "PRESET SALVATI";
+                        color: #7d8696;
+                        font-size: 11px;
+                        font-weight: 700;
+                        letter-spacing: 0.8px;
+                    }
+
+                    if root.presets.length == 0 : Rectangle {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            padding: 12px;
+                            Text {
+                                text: root.is-en ? "No presets yet" : "Nessun preset creato";
+                                color: #c3c9d5;
+                                font-size: 13.5px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: root.is-en
+                                    ? "Click '+ Capture Current' to snapshot all displays in one click."
+                                    : "Premi '+ Cattura attuale' per salvare in un click lo stato dei tuoi schermi.";
+                                color: #7d8696;
+                                font-size: 12px;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    if root.presets.length > 0 : list-sv := ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            width: Math.max(self.min-width, list-sv.visible-width);
+                            spacing: 8px;
+                            alignment: start;
+                            for p in root.presets : Rectangle {
+                                height: 64px;
+                                border-radius: 10px;
+                                background: p.id == root.selected-preset-id ? #272d3a : (row-ta.has-hover ? #212632 : #161920);
+                                border-width: 1px;
+                                border-color: p.id == root.selected-preset-id ? root.accent.with-alpha(0.7) : #282d38;
+
+                                row-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.confirm-delete = false;
+                                        root.select-preset(p.id);
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding: 10px;
+                                    spacing: 10px;
+
+                                    Rectangle {
+                                        width: 36px;
+                                        height: 36px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 8px;
+                                        background: p.id == root.selected-preset-id ? root.accent.with-alpha(0.22) : #222733;
+                                        PresetIconGlyph {
+                                            x: (parent.width - self.width) / 2;
+                                            y: (parent.height - self.height) / 2;
+                                            icon-id: p.icon;
+                                            icon-color: p.id == root.selected-preset-id ? root.accent : #b8c0cf;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text {
+                                            text: p.name;
+                                            color: #ffffff;
+                                            font-size: 13.5px;
+                                            font-weight: 600;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: p.summary;
+                                            color: #8892a3;
+                                            font-size: 11px;
+                                            overflow: elide;
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        width: 60px;
+                                        height: 28px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 6px;
+                                        background: apply-ta.has-hover ? root.accent.brighter(0.1) : root.accent.with-alpha(0.85);
+                                        Text {
+                                            text: root.is-en ? "Apply" : "Applica";
+                                            color: #ffffff;
+                                            font-size: 11.5px;
+                                            font-weight: 700;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        apply-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.apply-preset-by-id(p.id); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- COLONNA DESTRA: EDITOR PRESET SELEZIONATO ---
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 100%;
+                vertical-stretch: 1;
+                preferred-height: 100%;
+                border-radius: 12px;
+                background: #1b1f27;
+                border-width: 1px;
+                border-color: #2b303c;
+
+                VerticalLayout {
+                    width: 100%;
+                    height: 100%;
+                    padding: 10px;
+
+                if root.selected-preset-id == "" : VerticalLayout {
+                    vertical-stretch: 1;
+                    alignment: center;
+                    spacing: 8px;
+                    padding: 24px;
+                    Text {
+                        text: root.is-en ? "Select or create a preset" : "Seleziona o crea un preset";
+                        color: #d8dee9;
+                        font-size: 16px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: root.is-en
+                            ? "You can customize name, icon, target monitors and pick exactly which settings to apply."
+                            : "Potrai scegliere nome, icona, monitor coinvolti e spuntare esattamente le impostazioni da modificare.";
+                        color: #7d8696;
+                        font-size: 12.5px;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+
+                if root.selected-preset-id != "" : editor-sv := ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        width: Math.max(self.min-width, editor-sv.visible-width);
+                        padding: 6px;
+                        spacing: 14px;
+                        alignment: start;
+
+                        // Barra Nome + Azioni
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 36px;
+                                border-radius: 8px;
+                                background: #14171d;
+                                border-width: 1px;
+                                border-color: #323948;
+                                HorizontalLayout {
+                                    padding-left: 10px; padding-right: 10px;
+                                    TextInput {
+                                        text <=> root.edit-name;
+                                        color: #ffffff;
+                                        font-size: 14px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                        accepted => {
+                                            root.confirm-delete = false;
+                                            root.save-preset-meta(root.edit-name, root.edit-icon);
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                height: 36px;
+                                border-radius: 8px;
+                                background: sv-ta.has-hover ? root.accent.brighter(0.1) : root.accent;
+                                HorizontalLayout {
+                                    padding-left: 12px; padding-right: 12px; alignment: center;
+                                    Text { text: root.is-en ? "Save Name" : "Salva"; color: #ffffff; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                                }
+                                sv-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.confirm-delete = false;
+                                        root.save-preset-meta(root.edit-name, root.edit-icon);
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                height: 36px;
+                                border-radius: 8px;
+                                background: dup-ta.has-hover ? #2a303e : #222733;
+                                border-width: 1px; border-color: #343b4a;
+                                HorizontalLayout {
+                                    padding-left: 10px; padding-right: 10px; alignment: center;
+                                    Text { text: root.is-en ? "Duplicate" : "Duplica"; color: #c3c9d5; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                                }
+                                dup-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.confirm-delete = false;
+                                        root.duplicate-selected-preset();
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                height: 36px;
+                                border-radius: 8px;
+                                background: root.confirm-delete
+                                    ? (del-ta.has-hover ? #c5221f : #9e1f1c)
+                                    : (del-ta.has-hover ? #4d2228 : #2b1d21);
+                                border-width: 1px; border-color: root.confirm-delete ? #ff6b6b : #6b2b33;
+                                HorizontalLayout {
+                                    padding-left: 10px; padding-right: 10px; alignment: center;
+                                    Text {
+                                        text: root.confirm-delete
+                                            ? (root.is-en ? "Confirm?" : "Conferma?")
+                                            : (root.is-en ? "Delete" : "Elimina");
+                                        color: root.confirm-delete ? #ffffff : #ff8a93;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                del-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        if root.confirm-delete {
+                                            root.confirm-delete = false;
+                                            root.delete-selected-preset();
+                                        } else {
+                                            root.confirm-delete = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Selettore Icona Standard
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: 8px;
+                            Text {
+                                text: root.is-en ? "Icon:" : "Icona:";
+                                color: #9da5b4;
+                                font-size: 12.5px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                            for ic in root.icon-list : Rectangle {
+                                width: 34px;
+                                height: 34px;
+                                border-radius: 8px;
+                                background: root.edit-icon == ic ? root.accent.with-alpha(0.22) : (ic-ta.has-hover ? #252b38 : #161920);
+                                border-width: 1px;
+                                border-color: root.edit-icon == ic ? root.accent : #2c3240;
+
+                                PresetIconGlyph {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    icon-id: ic;
+                                    icon-color: root.edit-icon == ic ? root.accent : #b8c0cf;
+                                }
+
+                                ic-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.edit-icon = ic;
+                                        root.save-preset-meta(root.edit-name, ic);
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: #2b303c; }
+
+                        // Card per ogni monitor collegato
+                        for t[t-idx] in root.edit-targets : Rectangle {
+                            border-radius: 10px;
+                            background: #15181f;
+                            border-width: 1px;
+                            border-color: t.enabled ? root.accent.with-alpha(0.45) : #262b36;
+
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 10px;
+
+                                // Header monitor
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: t.monitor-name;
+                                        color: t.enabled ? #ffffff : #7d8696;
+                                        font-size: 14px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        text: t.enabled ? (root.is-en ? "Included" : "Incluso") : (root.is-en ? "Skipped" : "Escluso");
+                                        color: t.enabled ? root.accent : #6b7280;
+                                        font-size: 11.5px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                    PresetToggle {
+                                        y: (parent.height - self.height) / 2;
+                                        checked: t.enabled;
+                                        accent: root.accent;
+                                        toggled(v) => { root.toggle-target-monitor(t-idx, v); }
+                                    }
+                                }
+
+                                // Parametri selettivi del monitor
+                                if t.enabled : VerticalLayout {
+                                    spacing: 8px;
+
+                                    // Luminosità
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        PresetToggle {
+                                            y: (parent.height - self.height) / 2;
+                                            checked: t.brightness-on;
+                                            accent: root.accent;
+                                            toggled(v) => { root.set-target-param(t-idx, "brightness", v, t.brightness); }
+                                        }
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: root.is-en ? "Brightness" : "Luminosità";
+                                            color: t.brightness-on ? #e5e9f0 : #6b7280;
+                                            font-size: 12.5px;
+                                            vertical-alignment: center;
+                                        }
+                                        PresetStepper {
+                                            value: t.brightness; min-val: 0; max-val: 100; step: 5; suffix: "%";
+                                            enabled: t.brightness-on; accent: root.accent;
+                                            value-changed(v) => { root.set-target-param(t-idx, "brightness", true, v); }
+                                        }
+                                    }
+
+                                    // Contrasto (solo DDC)
+                                    if t.ddc-supported : HorizontalLayout {
+                                        spacing: 10px;
+                                        PresetToggle {
+                                            y: (parent.height - self.height) / 2;
+                                            checked: t.contrast-on;
+                                            accent: root.accent;
+                                            toggled(v) => { root.set-target-param(t-idx, "contrast", v, t.contrast); }
+                                        }
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: root.is-en ? "Contrast" : "Contrasto";
+                                            color: t.contrast-on ? #e5e9f0 : #6b7280;
+                                            font-size: 12.5px;
+                                            vertical-alignment: center;
+                                        }
+                                        PresetStepper {
+                                            value: t.contrast; min-val: 0; max-val: 100; step: 5; suffix: "%";
+                                            enabled: t.contrast-on; accent: root.accent;
+                                            value-changed(v) => { root.set-target-param(t-idx, "contrast", true, v); }
+                                        }
+                                    }
+
+                                    // Nitidezza / VividPixel (solo DDC)
+                                    if t.ddc-supported : HorizontalLayout {
+                                        spacing: 10px;
+                                        PresetToggle {
+                                            y: (parent.height - self.height) / 2;
+                                            checked: t.sharpness-on;
+                                            accent: root.accent;
+                                            toggled(v) => { root.set-target-param(t-idx, "sharpness", v, t.sharpness); }
+                                        }
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: root.is-en ? "Sharpness / VividPixel" : "Nitidezza / VividPixel";
+                                            color: t.sharpness-on ? #e5e9f0 : #6b7280;
+                                            font-size: 12.5px;
+                                            vertical-alignment: center;
+                                        }
+                                        PresetStepper {
+                                            value: t.sharpness; min-val: 0; max-val: 100; step: 10; suffix: "";
+                                            enabled: t.sharpness-on; accent: root.accent;
+                                            value-changed(v) => { root.set-target-param(t-idx, "sharpness", true, v); }
+                                        }
+                                    }
+
+                                    // Volume (solo DDC)
+                                    if t.ddc-supported : HorizontalLayout {
+                                        spacing: 10px;
+                                        PresetToggle {
+                                            y: (parent.height - self.height) / 2;
+                                            checked: t.volume-on;
+                                            accent: root.accent;
+                                            toggled(v) => { root.set-target-param(t-idx, "volume", v, t.volume); }
+                                        }
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: root.is-en ? "Speaker Volume" : "Volume Altoparlanti";
+                                            color: t.volume-on ? #e5e9f0 : #6b7280;
+                                            font-size: 12.5px;
+                                            vertical-alignment: center;
+                                        }
+                                        PresetStepper {
+                                            value: t.volume; min-val: 0; max-val: 100; step: 5; suffix: "%";
+                                            enabled: t.volume-on; accent: root.accent;
+                                            value-changed(v) => { root.set-target-param(t-idx, "volume", true, v); }
+                                        }
+                                    }
+
+                                    // Sorgente Video (Input Source)
+                                    if t.ddc-supported && t.input-options.length > 0 : VerticalLayout {
+                                        spacing: 6px;
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            PresetToggle {
+                                                y: (parent.height - self.height) / 2;
+                                                checked: t.input-source-on;
+                                                accent: root.accent;
+                                                toggled(v) => {
+                                                    root.set-target-param(
+                                                        t-idx,
+                                                        "input_source",
+                                                        v,
+                                                        t.input-source > 0 ? t.input-source : t.input-options[0].value
+                                                    );
+                                                }
+                                            }
+                                            Text {
+                                                horizontal-stretch: 1;
+                                                text: root.is-en ? "Video Input" : "Sorgente Video";
+                                                color: t.input-source-on ? #e5e9f0 : #6b7280;
+                                                font-size: 12.5px;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            padding-left: 44px;
+                                            spacing: 5px;
+                                            alignment: start;
+                                            for opt in t.input-options : Rectangle {
+                                                height: 26px;
+                                                border-radius: 6px;
+                                                background: t.input-source-on && t.input-source == opt.value ? root.accent.with-alpha(0.22) : #171a21;
+                                                border-width: 1px;
+                                                border-color: t.input-source-on ? (t.input-source == opt.value ? root.accent : #343b4a) : #232732;
+                                                opacity: t.input-source-on ? 1.0 : 0.45;
+                                                HorizontalLayout {
+                                                    padding-left: 9px; padding-right: 9px;
+                                                    Text {
+                                                        text: opt.label;
+                                                        color: t.input-source-on ? #ffffff : #7c8596;
+                                                        font-size: 11px;
+                                                        font-weight: 600;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                                TouchArea {
+                                                    mouse-cursor: t.input-source-on ? pointer : default;
+                                                    clicked => {
+                                                        if t.input-source-on {
+                                                            root.set-target-param(t-idx, "input_source", true, opt.value);
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Filtro Luce Blu (brand-aware chips)
+                                    if t.blue-light-supported : VerticalLayout {
+                                        spacing: 6px;
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            PresetToggle {
+                                                y: (parent.height - self.height) / 2;
+                                                checked: t.blue-light-on;
+                                                accent: root.accent;
+                                                toggled(v) => { root.set-target-param(t-idx, "blue_light", v, t.blue-light); }
+                                            }
+                                            Text {
+                                                horizontal-stretch: 1;
+                                                text: root.is-en ? "Blue Light Filter" : "Filtro Luce Blu";
+                                                color: t.blue-light-on ? #e5e9f0 : #6b7280;
+                                                font-size: 12.5px;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            padding-left: 44px;
+                                            spacing: 5px;
+                                            alignment: start;
+                                            for lv in [0, 1, 2, 3, 4] : Rectangle {
+                                                height: 26px;
+                                                border-radius: 6px;
+                                                background: t.blue-light-on && t.blue-light == lv ? root.accent.with-alpha(0.22) : #171a21;
+                                                border-width: 1px;
+                                                border-color: t.blue-light-on ? (t.blue-light == lv ? root.accent : #343b4a) : #232732;
+                                                opacity: t.blue-light-on ? 1.0 : 0.45;
+                                                HorizontalLayout {
+                                                    padding-left: 9px; padding-right: 9px;
+                                                    Text {
+                                                        text: t.is-aoc
+                                                            ? (lv == 0 ? "Off" : (lv == 1 ? "Multi" : (lv == 2 ? "Web" : (lv == 3 ? (root.is-en ? "Office" : "Ufficio") : (root.is-en ? "Read" : "Lettura")))))
+                                                            : (lv == 0 ? "Off" : (root.is-en ? "Lv. \{lv}" : "Liv. \{lv}"));
+                                                        color: t.blue-light-on ? #ffffff : #7c8596;
+                                                        font-size: 11px;
+                                                        font-weight: 600;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                                TouchArea {
+                                                    mouse-cursor: t.blue-light-on ? pointer : default;
+                                                    clicked => {
+                                                        if t.blue-light-on {
+                                                            root.set-target-param(t-idx, "blue_light", true, lv);
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Rapporto Schermo (Aspect Control 0x86 — chip reali del monitor)
+                                    if t.aspect-control-supported && t.aspect-control-options.length > 0 : VerticalLayout {
+                                        spacing: 6px;
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            PresetToggle {
+                                                y: (parent.height - self.height) / 2;
+                                                checked: t.aspect-control-on;
+                                                accent: root.accent;
+                                                toggled(v) => {
+                                                    root.set-target-param(
+                                                        t-idx,
+                                                        "aspect_control",
+                                                        v,
+                                                        t.aspect-control > 0 ? t.aspect-control : t.aspect-control-options[0].value
+                                                    );
+                                                }
+                                            }
+                                            Text {
+                                                horizontal-stretch: 1;
+                                                text: root.is-en ? "Aspect Control" : "Rapporto Schermo";
+                                                color: t.aspect-control-on ? #e5e9f0 : #6b7280;
+                                                font-size: 12.5px;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            padding-left: 44px;
+                                            spacing: 5px;
+                                            alignment: start;
+                                            for opt in t.aspect-control-options : Rectangle {
+                                                height: 26px;
+                                                border-radius: 6px;
+                                                background: t.aspect-control-on && t.aspect-control == opt.value ? root.accent.with-alpha(0.22) : #171a21;
+                                                border-width: 1px;
+                                                border-color: t.aspect-control-on ? (t.aspect-control == opt.value ? root.accent : #343b4a) : #232732;
+                                                opacity: t.aspect-control-on ? 1.0 : 0.45;
+                                                HorizontalLayout {
+                                                    padding-left: 9px; padding-right: 9px;
+                                                    Text {
+                                                        text: opt.label;
+                                                        color: t.aspect-control-on ? #ffffff : #7c8596;
+                                                        font-size: 11px;
+                                                        font-weight: 600;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                                TouchArea {
+                                                    mouse-cursor: t.aspect-control-on ? pointer : default;
+                                                    clicked => {
+                                                        if t.aspect-control-on {
+                                                            root.set-target-param(t-idx, "aspect_control", true, opt.value);
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Modalità Display / GameVisual (0xDC — nomi leggibili su 2 righe)
+                                    if t.gamevisual-supported : VerticalLayout {
+                                        spacing: 6px;
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            PresetToggle {
+                                                y: (parent.height - self.height) / 2;
+                                                checked: t.game-visual-on;
+                                                accent: root.accent;
+                                                toggled(v) => { root.set-target-param(t-idx, "game_visual", v, Math.max(1, t.game-visual)); }
+                                            }
+                                            Text {
+                                                horizontal-stretch: 1;
+                                                text: root.is-en ? "GameVisual Mode" : "Modalità GameVisual";
+                                                color: t.game-visual-on ? #e5e9f0 : #6b7280;
+                                                font-size: 12.5px;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            padding-left: 44px;
+                                            spacing: 5px;
+                                            alignment: start;
+                                            for gv in [
+                                                { v: 1, it: "Scenario", en: "Scenery" },
+                                                { v: 2, it: "Gara", en: "Racing" },
+                                                { v: 3, it: "Cinema", en: "Cinema" },
+                                                { v: 4, it: "RTS/RPG", en: "RTS/RPG" },
+                                                { v: 5, it: "FPS", en: "FPS" },
+                                            ] : Rectangle {
+                                                height: 26px;
+                                                border-radius: 6px;
+                                                background: t.game-visual-on && t.game-visual == gv.v ? root.accent.with-alpha(0.22) : #171a21;
+                                                border-width: 1px;
+                                                border-color: t.game-visual-on ? (t.game-visual == gv.v ? root.accent : #343b4a) : #232732;
+                                                opacity: t.game-visual-on ? 1.0 : 0.45;
+                                                HorizontalLayout {
+                                                    padding-left: 8px; padding-right: 8px;
+                                                    Text {
+                                                        text: root.is-en ? gv.en : gv.it;
+                                                        color: t.game-visual-on ? #ffffff : #7c8596;
+                                                        font-size: 11px;
+                                                        font-weight: 600;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                                TouchArea {
+                                                    mouse-cursor: t.game-visual-on ? pointer : default;
+                                                    clicked => {
+                                                        if t.game-visual-on {
+                                                            root.set-target-param(t-idx, "game_visual", true, gv.v);
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            padding-left: 44px;
+                                            spacing: 5px;
+                                            alignment: start;
+                                            for gv in [
+                                                { v: 6, it: "sRGB", en: "sRGB" },
+                                                { v: 7, it: "MOBA", en: "MOBA" },
+                                                { v: 8, it: "Notte", en: "Night" },
+                                                { v: 9, it: "Utente", en: "User" },
+                                            ] : Rectangle {
+                                                height: 26px;
+                                                border-radius: 6px;
+                                                background: t.game-visual-on && t.game-visual == gv.v ? root.accent.with-alpha(0.22) : #171a21;
+                                                border-width: 1px;
+                                                border-color: t.game-visual-on ? (t.game-visual == gv.v ? root.accent : #343b4a) : #232732;
+                                                opacity: t.game-visual-on ? 1.0 : 0.45;
+                                                HorizontalLayout {
+                                                    padding-left: 8px; padding-right: 8px;
+                                                    Text {
+                                                        text: root.is-en ? gv.en : gv.it;
+                                                        color: t.game-visual-on ? #ffffff : #7c8596;
+                                                        font-size: 11px;
+                                                        font-weight: 600;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                                TouchArea {
+                                                    mouse-cursor: t.game-visual-on ? pointer : default;
+                                                    clicked => {
+                                                        if t.game-visual-on {
+                                                            root.set-target-param(t-idx, "game_visual", true, gv.v);
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // HDR Windows
+                                    if t.hdr-supported : HorizontalLayout {
+                                        spacing: 10px;
+                                        PresetToggle {
+                                            y: (parent.height - self.height) / 2;
+                                            checked: t.hdr-on;
+                                            accent: root.accent;
+                                            toggled(v) => { root.set-target-param(t-idx, "hdr", v, t.hdr-enabled ? 1 : 0); }
+                                        }
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: root.is-en ? "Windows HDR" : "HDR Windows";
+                                            color: t.hdr-on ? #e5e9f0 : #6b7280;
+                                            font-size: 12.5px;
+                                            vertical-alignment: center;
+                                        }
+                                        Rectangle {
+                                            width: 96px;
+                                            height: 26px;
+                                            border-radius: 6px;
+                                            background: t.hdr-on && t.hdr-enabled ? root.accent.with-alpha(0.22) : #171a21;
+                                            border-width: 1px;
+                                            border-color: t.hdr-on ? (t.hdr-enabled ? root.accent : #343b4a) : #232732;
+                                            opacity: t.hdr-on ? 1.0 : 0.45;
+                                            Text {
+                                                text: t.hdr-enabled ? "HDR ON" : "HDR OFF";
+                                                color: t.hdr-on ? #ffffff : #7c8596;
+                                                font-size: 11.5px;
+                                                font-weight: 700;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                            TouchArea {
+                                                mouse-cursor: t.hdr-on ? pointer : default;
+                                                clicked => {
+                                                    if t.hdr-on {
+                                                        root.set-target-param(t-idx, "hdr", true, t.hdr-enabled ? 0 : 1);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Frequenza di aggiornamento Windows (Hz reali del monitor, include 144Hz/165Hz/180Hz/240Hz)
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            PresetToggle {
+                                                y: (parent.height - self.height) / 2;
+                                                checked: t.refresh-rate-on;
+                                                accent: root.accent;
+                                                toggled(v) => {
+                                                    root.set-target-param(
+                                                        t-idx,
+                                                        "refresh_rate",
+                                                        v,
+                                                        t.refresh-rate > 0 ? t.refresh-rate : (t.available-hz.length > 0 ? t.available-hz[0] : 60)
+                                                    );
+                                                }
+                                            }
+                                            Text {
+                                                horizontal-stretch: 1;
+                                                text: root.is-en ? "Refresh Rate (Windows)" : "Frequenza Refresh (Windows)";
+                                                color: t.refresh-rate-on ? #e5e9f0 : #6b7280;
+                                                font-size: 12.5px;
+                                                vertical-alignment: center;
+                                            }
+                                            if t.available-hz.length == 0 : PresetStepper {
+                                                value: t.refresh-rate > 0 ? t.refresh-rate : 60; min-val: 30; max-val: 360; step: 1; suffix: "Hz";
+                                                enabled: t.refresh-rate-on; accent: root.accent;
+                                                value-changed(v) => { root.set-target-param(t-idx, "refresh_rate", true, v); }
+                                            }
+                                        }
+                                        if t.available-hz.length > 0 : HorizontalLayout {
+                                            padding-left: 44px;
+                                            spacing: 5px;
+                                            alignment: start;
+                                            for hz in t.available-hz : Rectangle {
+                                                height: 26px;
+                                                border-radius: 6px;
+                                                background: t.refresh-rate-on && t.refresh-rate == hz ? root.accent.with-alpha(0.22) : #171a21;
+                                                border-width: 1px;
+                                                border-color: t.refresh-rate-on ? (t.refresh-rate == hz ? root.accent : #343b4a) : #232732;
+                                                opacity: t.refresh-rate-on ? 1.0 : 0.45;
+                                                HorizontalLayout {
+                                                    padding-left: 8px; padding-right: 8px;
+                                                    Text {
+                                                        text: "\{hz}Hz";
+                                                        color: t.refresh-rate-on ? #ffffff : #7c8596;
+                                                        font-size: 11px;
+                                                        font-weight: 600;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                                TouchArea {
+                                                    mouse-cursor: t.refresh-rate-on ? pointer : default;
+                                                    clicked => {
+                                                        if t.refresh-rate-on {
+                                                            root.set-target-param(t-idx, "refresh_rate", true, hz);
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Orientamento Windows (°)
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        PresetToggle {
+                                            y: (parent.height - self.height) / 2;
+                                            checked: t.orientation-on;
+                                            accent: root.accent;
+                                            toggled(v) => { root.set-target-param(t-idx, "orientation", v, t.orientation-deg); }
+                                        }
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: root.is-en ? "Orientation (Windows)" : "Orientamento (Windows)";
+                                            color: t.orientation-on ? #e5e9f0 : #6b7280;
+                                            font-size: 12.5px;
+                                            vertical-alignment: center;
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 4px;
+                                            for deg in [0, 90, 180, 270] : Rectangle {
+                                                width: 38px;
+                                                height: 26px;
+                                                border-radius: 6px;
+                                                background: t.orientation-on && t.orientation-deg == deg ? root.accent.with-alpha(0.22) : #171a21;
+                                                border-width: 1px;
+                                                border-color: t.orientation-on ? (t.orientation-deg == deg ? root.accent : #343b4a) : #232732;
+                                                opacity: t.orientation-on ? 1.0 : 0.45;
+                                                Text {
+                                                    text: "\{deg}°";
+                                                    color: t.orientation-on ? #ffffff : #7c8596;
+                                                    font-size: 11px;
+                                                    font-weight: 600;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                                TouchArea {
+                                                    mouse-cursor: t.orientation-on ? pointer : default;
+                                                    clicked => {
+                                                        if t.orientation-on {
+                                                            root.set-target-param(t-idx, "orientation", true, deg);
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Scala DPI Windows (%)
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        PresetToggle {
+                                            y: (parent.height - self.height) / 2;
+                                            checked: t.dpi-scale-on;
+                                            accent: root.accent;
+                                            toggled(v) => { root.set-target-param(t-idx, "dpi_scale", v, t.dpi-scale-pct > 0 ? t.dpi-scale-pct : 100); }
+                                        }
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: root.is-en ? "DPI Scale (Windows)" : "Scala DPI (Windows)";
+                                            color: t.dpi-scale-on ? #e5e9f0 : #6b7280;
+                                            font-size: 12.5px;
+                                            vertical-alignment: center;
+                                        }
+                                        PresetStepper {
+                                            value: t.dpi-scale-pct > 0 ? t.dpi-scale-pct : 100; min-val: 100; max-val: 250; step: 25; suffix: "%";
+                                            enabled: t.dpi-scale-on; accent: root.accent;
+                                            value-changed(v) => { root.set-target-param(t-idx, "dpi_scale", true, v); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                }
+            }
+        }
+    }
+}
